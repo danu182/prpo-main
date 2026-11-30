@@ -8,6 +8,7 @@ use App\Models\VendorInvoice;
 use App\Models\VendorInvoiceItem;
 use App\Models\PaymentMethod;
 use Illuminate\Support\Facades\DB;
+use App\Services\DocumentNumberService;
 use PDF;
 
 class VendorInvoiceController extends Controller
@@ -87,7 +88,7 @@ class VendorInvoiceController extends Controller
             $statusDraft = \App\Models\Status::where('type', 'INV')->where('slug', 'draft')->first();
 
             $invoice = VendorInvoice::create([
-                'invoice_number'    => $this->generateInvoiceNumber($po->bill_to_company_id),
+                'invoice_number' => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
                 'purchase_order_id' => $po->id,
                 'goods_receipt_id'  => $gr->id,
                 'vendor_id'         => $po->vendor_id,
@@ -201,7 +202,7 @@ class VendorInvoiceController extends Controller
             $statusDraft = \App\Models\Status::where('type', 'INV')->where('slug', 'draft')->first();
 
             $invoice = VendorInvoice::create([
-                'invoice_number'    => $this->generateInvoiceNumber($po->bill_to_company_id),
+                'invoice_number' => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
                 'purchase_order_id' => $po->id,
                 'goods_receipt_id'  => null,
                 'vendor_id'         => $po->vendor_id,
@@ -381,7 +382,7 @@ class VendorInvoiceController extends Controller
             }
 
             // Format angka menjadi 4 digit (contoh: 0001, 0002, 0010)
-            $paymentNumber = $prefix . str_pad($newSequence, 4, '0', STR_PAD_LEFT);
+            $paymentNumber = DocumentNumberService::vendorPayment($invoice->company_id, $request->payment_date);
 
             $payment = \App\Models\VendorPayment::create([
                 'payment_number'    => $paymentNumber,

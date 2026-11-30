@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use App\Exports\InventoryTemplateExport;
 use App\Imports\InventoryImport;
+use App\Services\DocumentNumberService;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Services\LabelService;
@@ -141,13 +142,15 @@ class InventoryController extends Controller
                 $item = Item::lockForUpdate()->findOrFail($request->item_id);
                 $item->update(['current_stock' => $item->current_stock - $request->qty]);
 
+                $usageRef = DocumentNumberService::stockUsage();
+
                 if (class_exists(InventoryMovement::class)) {
                     InventoryMovement::create([
                         'inventory_stock_id' => $stock->id,
                         'warehouse_id'       => $request->warehouse_id,
                         'type'               => 'OUT',
                         'qty'                => $request->qty,
-                        'reference_number'   => 'USE/' . date('YmdHis'),
+                        'reference_number'   => $usageRef,
                         'notes'              => $request->notes,
                         'created_by'         => auth()->id()
                     ]);
@@ -160,7 +163,7 @@ class InventoryController extends Controller
                     'qty'              => $request->qty,
                     'balance_before'   => $trueQty,
                     'balance_after'    => $trueQty - $request->qty,
-                    'reference_number' => 'USE/' . date('YmdHis'),
+                    'reference_number' => $usageRef,
                     'notes'            => $request->notes,
                     'created_by'       => auth()->id()
                 ]);
@@ -387,7 +390,7 @@ class InventoryController extends Controller
                         if ($rtvDoc) {
                             $realSns = \DB::table('item_serials')->where('return_to_vendor_id', $rtvDoc->id)->where('item_id', $mut->item_id)->where('warehouse_id', $mut->warehouse_id)->pluck('serial_number')->toArray();
                         }
-                    } elseif (str_starts_with($mut->reference_number, 'ADJ/')) {
+                    } elseif (str_starts_with($mut->reference_number, 'ADJ-') || str_starts_with($mut->reference_number, 'ADJ/')) {
                         $adjDoc = \DB::table('stock_adjustments')->where('adjustment_number', $mut->reference_number)->first();
                         if ($adjDoc) {
                             $realSns = \DB::table('item_serials')
@@ -505,6 +508,8 @@ class InventoryController extends Controller
                 $trueOut = \App\Models\StockMutation::where('item_id', $request->item_id)->where('warehouse_id', $request->warehouse_id)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
                 $trueQty = $trueIn - $trueOut;
 
+                $openingRef = DocumentNumberService::stockOpening();
+
                 StockMutation::create([
                     'item_id'          => $request->item_id,
                     'warehouse_id'     => $request->warehouse_id,
@@ -512,7 +517,7 @@ class InventoryController extends Controller
                     'qty'              => $request->qty,
                     'balance_before'   => $trueQty,
                     'balance_after'    => $trueQty + $request->qty,
-                    'reference_number' => 'SA/' . date('YmdHis'),
+                    'reference_number' => $openingRef,
                     'notes'            => $request->notes,
                     'created_by'       => auth()->id()
                 ]);
@@ -523,7 +528,7 @@ class InventoryController extends Controller
                         'warehouse_id'       => $request->warehouse_id,
                         'type'               => 'IN',
                         'qty'                => $request->qty,
-                        'reference_number'   => 'SA/' . date('YmdHis'),
+                        'reference_number'   => $openingRef,
                         'notes'              => $request->notes,
                         'created_by'         => auth()->id()
                     ]);
@@ -664,7 +669,7 @@ class InventoryController extends Controller
         }
 
         try {
-            $batchNumber = 'SA-' . date('YmdHis') . '-' . strtoupper(\Illuminate\Support\Str::random(3));
+            $batchNumber = DocumentNumberService::stockOpeningImportBatch();
             $folderPath = 'saldo_awal_inventory/' . $batchNumber;
 
             \Illuminate\Support\Facades\Storage::disk('public')->makeDirectory($folderPath);
@@ -799,23 +804,32 @@ class InventoryController extends Controller
     public function capitalizeStore(Request $request, $slug)
     {
         $request->validate([
-            'warehouse_id'         => 'required|exists:warehouses,id',
-            'qty'                  => 'required|integer|min:1',
-            'acc_asset_number'     => 'required|array',
-            'acc_asset_number.*'   => 'required|string',
-            'sn'                   => 'required|array',
-            'sn.*'                 => 'required|string',
-            'specs'                => 'nullable|array',
-            'notes'                => 'nullable|array',
+            'warehouse_id'       => 'required|exists:warehouses,id',
+            'qty'                => 'required|integer|min:1',
+            'acc_asset_number'   => 'required|array',
+            'acc_asset_number.*' => 'required|string',
+            'sn'                 => 'required|array',
+            'sn.*'               => 'required|string',
+            'specs'              => 'nullable|array',
+            'notes'              => 'nullable|array',
         ]);
 
         try {
             \DB::transaction(function () use ($request, $slug) {
-                $item = \App\Models\Item::where('code', $slug)->firstOrFail();
+                $item = \App\Models\Item::lockForUpdate()->where('code', $slug)->firstOrFail();
                 $qtyToConvert = (int) $request->qty;
 
-                $trueIn = \App\Models\StockMutation::where('item_id', $item->id)->where('warehouse_id', $request->warehouse_id)->where('type', 'IN')->sum('qty');
-                $trueOut = \App\Models\StockMutation::where('item_id', $item->id)->where('warehouse_id', $request->warehouse_id)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
+                $trueIn = \App\Models\StockMutation::where('item_id', $item->id)
+                    ->where('warehouse_id', $request->warehouse_id)
+                    ->where('type', 'IN')
+                    ->sum('qty');
+
+                $trueOut = \App\Models\StockMutation::where('item_id', $item->id)
+                    ->where('warehouse_id', $request->warehouse_id)
+                    ->where('type', '!=', 'IN')
+                    ->where('reference_number', 'not like', 'GI-AST%')
+                    ->sum('qty');
+
                 $availableRegular = $trueIn - $trueOut;
 
                 if ($qtyToConvert > $availableRegular) {
@@ -823,13 +837,11 @@ class InventoryController extends Controller
                 }
 
                 $statusAvailable = \App\Models\Status::where('type', 'AST')->where('slug', 'available')->first();
-
-                $yearMonth = date('Y/m');
-                $lastAsset = \App\Models\FixedAsset::where('asset_number', 'like', "AST/{$yearMonth}/%")->orderBy('id', 'desc')->lockForUpdate()->first();
-                $nextSeq = $lastAsset ? ((int) substr($lastAsset->asset_number, -4)) + 1 : 1;
+                $warehouseObj    = \App\Models\Warehouse::find($request->warehouse_id);
+                $companyId       = $warehouseObj->company_id ?? 1;
 
                 for ($i = 0; $i < $qtyToConvert; $i++) {
-                    $sysAssetNumber = "AST/{$yearMonth}/" . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+                    $sysAssetNumber = \App\Services\DocumentNumberService::fixedAsset(now(), $companyId);
 
                     $accAssetNum = trim($request->acc_asset_number[$i]);
                     $currentSn   = trim($request->sn[$i]);
@@ -837,21 +849,32 @@ class InventoryController extends Controller
                     $currentNote = trim($request->notes[$i] ?? '');
 
                     \App\Models\FixedAsset::create([
-                        'asset_number'             => $sysAssetNumber,
-                        'accounting_asset_number'  => $accAssetNum,
-                        'serial_number'            => $currentSn,
-                        'spesifikasi_detail'       => $currentSpec,
-                        'item_id'                  => $item->id,
-                        'warehouse_id'             => $request->warehouse_id,
-                        'company_id'               => \App\Models\Warehouse::find($request->warehouse_id)->company_id ?? 1,
-                        'name'                     => $item->name,
-                        'acquisition_date'         => now()->toDateString(),
-                        'purchase_price'           => 0,
-                        'status_id'                => $statusAvailable->id ?? 1,
-                        'notes'                    => $currentNote ?: "Kapitalisasi Mandiri dari Stok Gudang pada " . now()->format('d M Y H:i')
+                        'asset_number'            => $sysAssetNumber,
+                        'accounting_asset_number' => $accAssetNum,
+                        'serial_number'           => $currentSn,
+                        'spesifikasi_detail'      => $currentSpec,
+                        'item_id'                 => $item->id,
+                        'warehouse_id'            => $request->warehouse_id,
+                        'company_id'              => $companyId,
+                        'name'                    => $item->name,
+                        'acquisition_date'        => now()->toDateString(),
+                        'purchase_price'          => 0,
+                        'status_id'               => $statusAvailable->id ?? 1,
+                        'notes'                   => $currentNote ?: "Kapitalisasi Mandiri dari Stok Gudang pada " . now()->format('d M Y H:i'),
                     ]);
 
-                    $nextSeq++;
+                    // Catat mutasi keluar bulk stock agar total_stock (bulk + asset) tidak ganda
+                    \App\Models\StockMutation::create([
+                        'item_id'          => $item->id,
+                        'warehouse_id'     => $request->warehouse_id,
+                        'type'             => 'OUT',
+                        'qty'              => 1,
+                        'balance_before'   => $availableRegular - $i,
+                        'balance_after'    => $availableRegular - ($i + 1),
+                        'reference_number' => $sysAssetNumber,
+                        'notes'            => "[CAPITALIZE] Kapitalisasi stok reguler menjadi Aset Tetap ({$sysAssetNumber})",
+                        'created_by'       => auth()->id(),
+                    ]);
                 }
             });
 
@@ -1162,7 +1185,7 @@ class InventoryController extends Controller
             }
 
             $companyId = $request->company_id;
-            $prNumber = $this->generatePrNumber($companyId);
+            $prNumber  = DocumentNumberService::pr($companyId, now());
             $statusDraftId = \App\Models\Status::where('type', 'PR')->whereIn('slug', ['draft', 'pending'])->first()->id ?? 1;
 
             $pr = \App\Models\PurchaseRequest::create([

@@ -15,17 +15,17 @@ use Illuminate\Support\Facades\Log;
 
 class StockOpnameController extends Controller
 {
-    private function generateDocumentNumber($companyId)
-    {
-        $company = Company::find($companyId);
-        $companyCode = $company ? strtoupper($company->code) : 'HO';
-        $prefix = "SO-{$companyCode}-" . date('Ym') . "-";
+    // private function generateDocumentNumber($companyId)
+    // {
+    //     $company = Company::find($companyId);
+    //     $companyCode = $company ? strtoupper($company->code) : 'HO';
+    //     $prefix = "SO-{$companyCode}-" . date('Ym') . "-";
 
-        $lastDoc = StockOpname::where('document_number', 'like', "{$prefix}%")->orderBy('id', 'desc')->first();
-        $nextSeq = $lastDoc ? ((int) substr($lastDoc->document_number, -4)) + 1 : 1;
+    //     $lastDoc = StockOpname::where('document_number', 'like', "{$prefix}%")->orderBy('id', 'desc')->first();
+    //     $nextSeq = $lastDoc ? ((int) substr($lastDoc->document_number, -4)) + 1 : 1;
 
-        return $prefix . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
-    }
+    //     return $prefix . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+    // }
 
     // 9. Ajukan Hasil Opname ke Matriks Approval
     public function submitApproval($id)
@@ -116,13 +116,13 @@ class StockOpnameController extends Controller
             $statusDraft = Status::where('type', 'SO')->where('slug', 'draft')->first();
 
             $so = StockOpname::create([
-                'document_number' => $this->generateDocumentNumber($request->company_id),
-                'company_id' => $request->company_id,
-                'warehouse_id' => $request->warehouse_id,
-                'status_id' => $statusDraft ? $statusDraft->id : null,
-                'start_date' => $request->start_date,
-                'created_by' => auth()->id(),
-                'notes' => $request->notes,
+                'document_number' => \App\Services\DocumentNumberService::stockOpname($request->company_id, $request->start_date),
+                'company_id'      => $request->company_id,
+                'warehouse_id'    => $request->warehouse_id,
+                'status_id'       => $statusDraft ? $statusDraft->id : null,
+                'start_date'      => $request->start_date,
+                'created_by'      => auth()->id(),
+                'notes'           => $request->notes,
             ]);
 
             Warehouse::where('id', $request->warehouse_id)->update(['is_frozen' => true]);

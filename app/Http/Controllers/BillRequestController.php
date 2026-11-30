@@ -26,36 +26,36 @@ class BillRequestController extends Controller
 
 
     // --- HELPER NUMBER GENERATOR (MIRIP PR) ---
-    private function generateBillNumber($companyId)
-    {
-        $company = \App\Models\Company::find($companyId);
+    // private function generateBillNumber($companyId)
+    // {
+    //     $company = \App\Models\Company::find($companyId);
 
-        if ($company && !empty($company->code)) {
-            $code = strtoupper($company->code);
-        } else {
-            $cleanName = preg_replace('/[^A-Za-z0-9]/', '', $company->name ?? 'GEN');
-            $code = strtoupper(substr($cleanName, 0, 3));
-        }
+    //     if ($company && !empty($company->code)) {
+    //         $code = strtoupper($company->code);
+    //     } else {
+    //         $cleanName = preg_replace('/[^A-Za-z0-9]/', '', $company->name ?? 'GEN');
+    //         $code = strtoupper(substr($cleanName, 0, 3));
+    //     }
 
-        $now = now();
-        $dateStr = $now->format('Y/m/d');
+    //     $now = now();
+    //     $dateStr = $now->format('Y/m/d');
 
-        $prefix = "BILL/{$code}/{$dateStr}/";
+    //     $prefix = "BILL/{$code}/{$dateStr}/";
 
-        $lastBill = \App\Models\BillRequest::where('bill_number', 'like', $prefix . '%')
-                    ->orderBy('id', 'desc')
-                    ->lockForUpdate()
-                    ->first();
+    //     $lastBill = \App\Models\BillRequest::where('bill_number', 'like', $prefix . '%')
+    //                 ->orderBy('id', 'desc')
+    //                 ->lockForUpdate()
+    //                 ->first();
 
-        if ($lastBill) {
-            $lastNumber = (int) substr($lastBill->bill_number, -4);
-            $newNumber = $lastNumber + 1;
-        } else {
-            $newNumber = 1;
-        }
+    //     if ($lastBill) {
+    //         $lastNumber = (int) substr($lastBill->bill_number, -4);
+    //         $newNumber = $lastNumber + 1;
+    //     } else {
+    //         $newNumber = 1;
+    //     }
 
-        return $prefix . sprintf('%04d', $newNumber);
-    }
+    //     return $prefix . sprintf('%04d', $newNumber);
+    // }
 
 
     public function getTaxRate($billDate)
@@ -987,21 +987,17 @@ class BillRequestController extends Controller
         \DB::beginTransaction();
         try {
             $company = \App\Models\Company::find($request->paid_by_company_id);
-            $companyCode = $company ? ($company->code ?? 'GEN') : 'GEN';
             $companyName = $company ? $company->name : '-';
-            $monthYear = \Carbon\Carbon::parse($request->bill_date)->format('Y/m');
 
-            // 🔥 TANGKAP PERIOD OFFSET 🔥
+            // Tangkap Period Offset & label periode
             $periodOffset = (int) $request->input('period_offset', 0);
-
-            // Tambahkan offset ke bulan tagihan untuk keperluan label Periode (di PDF dan Sheet)
             $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
 
-            $prefix = "BILL/OPX/{$companyCode}/{$monthYear}/";
-            $lastBill = \App\Models\BillRequest::where('bill_number', 'like', $prefix . '%')->lockForUpdate()->orderBy('id', 'desc')->first();
-
-            $newNumber = $lastBill ? ((int) substr($lastBill->bill_number, -4) + 1) : 1;
-            $billNumber = $prefix . sprintf('%04d', $newNumber);
+            // Generate nomor tagihan OPEX via DocumentNumberService (Contoh: BILL-OPX-PND-20261130-0001)
+            $billNumber = \App\Services\DocumentNumberService::billOpex(
+                $request->paid_by_company_id,
+                $request->bill_date
+            );
             $currency = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
 
             $totalSubtotal = 0; $totalItemDisc = 0; $totalTax = 0; $totalCharge = 0; $totalExtDisc = 0;

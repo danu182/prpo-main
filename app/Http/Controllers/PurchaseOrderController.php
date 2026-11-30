@@ -75,7 +75,7 @@ class PurchaseOrderController extends Controller
 
         DB::beginTransaction();
         try {
-            $poNumber = $this->generatePoNumber($request->billing_company_id);
+            $poNumber = \App\Services\DocumentNumberService::po($request->billing_company_id, $request->po_date);
             $paymentTermName = \App\Models\PaymentTerm::find($request->payment_term_id)->name ?? null;
             $statusDraft = \App\Models\Status::where('type', 'PO')->whereIn('slug', ['draft', 'pending_approval'])->first();
             $shippingAddress = $request->shipping_address ?: (\App\Models\Company::find($request->bill_to_company_id)->address ?? '-');
@@ -2485,26 +2485,26 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     // HELPER 4: GENERATOR NOMOR PO OTOMATIS
     // =========================================================================
-    private function generatePoNumber($companyId)
-    {
-        $company = \App\Models\Company::find($companyId);
-        $companyCode = $company ? strtoupper($company->code ?? 'PT') : 'PT';
+    // private function generatePoNumber($companyId)
+    // {
+    //     $company = \App\Models\Company::find($companyId);
+    //     $companyCode = $company ? strtoupper($company->code ?? 'PT') : 'PT';
 
-        $year = date('Y');
-        $month = date('m');
-        $dateStr = date('Ymd');
+    //     $year = date('Y');
+    //     $month = date('m');
+    //     $dateStr = date('Ymd');
 
-        $prefix = "PO-{$companyCode}-{$dateStr}-";
+    //     $prefix = "PO-{$companyCode}-{$dateStr}-";
 
-        $latestPo = \App\Models\PurchaseOrder::where('po_number', 'like', $prefix . '%')->orderBy('id', 'desc')->lockForUpdate()->first();
-        $newSequence = 1;
-        if ($latestPo && $latestPo->po_number) {
-            $parts = explode('-', $latestPo->po_number);
-            $newSequence = ((int) end($parts)) + 1;
-        }
+    //     $latestPo = \App\Models\PurchaseOrder::where('po_number', 'like', $prefix . '%')->orderBy('id', 'desc')->lockForUpdate()->first();
+    //     $newSequence = 1;
+    //     if ($latestPo && $latestPo->po_number) {
+    //         $parts = explode('-', $latestPo->po_number);
+    //         $newSequence = ((int) end($parts)) + 1;
+    //     }
 
-        return $prefix . str_pad($newSequence, 4, '0', STR_PAD_LEFT);
-    }
+    //     return $prefix . str_pad($newSequence, 4, '0', STR_PAD_LEFT);
+    // }
 
     // =========================================================================
     // FUNGSI CANCEL / BATALKAN PO DENGAN REFUND PR OTOMATIS & HAPUS SHEET

@@ -589,52 +589,52 @@ class ItemController extends Controller
     /**
      * Generate Kode SKU Master Barang (Contoh: SKU-CNS-00001)
      */
-    public static function itemSku(?string $categoryCode): string
-    {
-        $sep  = self::SEPARATOR;
-        $cat  = !empty($categoryCode) ? strtoupper(trim($categoryCode)) : 'UMM';
-        $pref = "SKU{$sep}{$cat}{$sep}";
+    // public static function itemSku(?string $categoryCode): string
+    // {
+    //     $sep  = self::SEPARATOR;
+    //     $cat  = !empty($categoryCode) ? strtoupper(trim($categoryCode)) : 'UMM';
+    //     $pref = "SKU{$sep}{$cat}{$sep}";
 
-        $lastItem = DB::table('items')
-            ->where('code', 'like', $pref . '%')
-            ->orderBy('id', 'desc')
-            ->lockForUpdate()
-            ->first();
+    //     $lastItem = DB::table('items')
+    //         ->where('code', 'like', $pref . '%')
+    //         ->orderBy('id', 'desc')
+    //         ->lockForUpdate()
+    //         ->first();
 
-        $nextSeq = 1;
-        if ($lastItem && !empty($lastItem->code)) {
-            if (preg_match('/(\d+)$/', (string) $lastItem->code, $matches)) {
-                $nextSeq = ((int) $matches[1]) + 1;
-            }
-        }
+    //     $nextSeq = 1;
+    //     if ($lastItem && !empty($lastItem->code)) {
+    //         if (preg_match('/(\d+)$/', (string) $lastItem->code, $matches)) {
+    //             $nextSeq = ((int) $matches[1]) + 1;
+    //         }
+    //     }
 
-        return $pref . str_pad((string) $nextSeq, 5, '0', STR_PAD_LEFT);
-    }
+    //     return $pref . str_pad((string) $nextSeq, 5, '0', STR_PAD_LEFT);
+    // }
 
     /**
      * Generate Nomor Batch Import Master Item (Contoh: IMP-20261127-001)
      */
-    public static function itemImportBatch($date = null): string
-    {
-        $sep      = self::SEPARATOR;
-        $datePart = $date ? Carbon::parse($date)->format('Ymd') : now()->format('Ymd');
-        $pref     = "IMP{$sep}{$datePart}{$sep}";
+    // public static function itemImportBatch($date = null): string
+    // {
+    //     $sep      = self::SEPARATOR;
+    //     $datePart = $date ? Carbon::parse($date)->format('Ymd') : now()->format('Ymd');
+    //     $pref     = "IMP{$sep}{$datePart}{$sep}";
 
-        $lastBatch = DB::table('item_import_batches')
-            ->where('batch_number', 'like', $pref . '%')
-            ->orderBy('id', 'desc')
-            ->lockForUpdate()
-            ->first();
+    //     $lastBatch = DB::table('item_import_batches')
+    //         ->where('batch_number', 'like', $pref . '%')
+    //         ->orderBy('id', 'desc')
+    //         ->lockForUpdate()
+    //         ->first();
 
-        $nextSeq = 1;
-        if ($lastBatch && !empty($lastBatch->batch_number)) {
-            if (preg_match('/(\d+)$/', (string) $lastBatch->batch_number, $matches)) {
-                $nextSeq = ((int) $matches[1]) + 1;
-            }
-        }
+    //     $nextSeq = 1;
+    //     if ($lastBatch && !empty($lastBatch->batch_number)) {
+    //         if (preg_match('/(\d+)$/', (string) $lastBatch->batch_number, $matches)) {
+    //             $nextSeq = ((int) $matches[1]) + 1;
+    //         }
+    //     }
 
-        return $pref . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
-    }
+    //     return $pref . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+    // }
 
 
 

@@ -69,7 +69,7 @@ class EmployeeInventoryController extends Controller
 
                 // Cari SN MINOR ASSET DARI DOKUMEN PENGELUARAN
                 $snList = [];
-                if (str_starts_with($item->reference_number, 'GI/')) {
+                if (str_starts_with($item->reference_number, 'GI-') || str_starts_with($item->reference_number, 'GI/')) {
                     $gi = \App\Models\GoodsIssue::where('gi_number', $item->reference_number)->first();
                     if ($gi) {
                         $giItem = \App\Models\GoodsIssueItem::where('goods_issue_id', $gi->id)->where('item_id', $item->item_id)->first();

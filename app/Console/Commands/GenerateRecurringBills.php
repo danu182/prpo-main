@@ -77,7 +77,7 @@ class GenerateRecurringBills extends Command
                                     ->orderBy('id', 'desc')->first();
 
                     $newNumber = $lastBill ? ((int) substr($lastBill->bill_number, -4) + 1) : 1;
-                    $newBillNumber = $prefix . sprintf('%04d', $newNumber);
+                    $billNumber = \App\Services\DocumentNumberService::billOpex($parentBill->company_id, $generationDate);
 
                     $newBill = $masterBill->replicate();
                     $newBill->bill_number = $newBillNumber;

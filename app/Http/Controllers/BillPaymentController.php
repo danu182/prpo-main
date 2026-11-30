@@ -129,7 +129,10 @@ class BillPaymentController extends Controller
         \DB::beginTransaction();
         try {
             // Generate Nomor Pembayaran
-            $autoNumber = $this->generatePaymentNumber($request->paid_by_company_id);
+            $autoNumber = \App\Services\DocumentNumberService::billPayment(
+                $request->paid_by_company_id,
+                $request->payment_date
+            );
 
             // 2. SIMPAN DATA
             $payment = $bill->payments()->create([
@@ -200,8 +203,6 @@ class BillPaymentController extends Controller
                 'action'      => $actionTitle,
                 'note'        => "Via: {$method->name} | Ref: {$autoNumber} | {$curr} " . number_format($request->amount_paid)
             ]);
-
-            \DB::commit();
 
             \DB::commit();
             return redirect()->route('payments.index')->with('success', "Pembayaran berhasil. No Ref: $autoNumber");
@@ -471,7 +472,7 @@ class BillPaymentController extends Controller
         return $pdf->stream('BPR_OPEX_Detail_' . $prefix . str_replace(['/', '\\'], '_', $bill->bill_number) . '.pdf');
     }
 
-    
+
     // =========================================================================
     // CETAK BPR + LAMPIRAN (SMART MERGER SUPER OPEX)
     // =========================================================================
@@ -493,7 +494,7 @@ class BillPaymentController extends Controller
         // 4. Render Main PDF (Hanya panggil 1 Blade, karena Blade kita sudah pintar mendeteksi $format)
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('bills.pdf_bpr_digital', compact('bill'))
                 ->setPaper('A4', 'portrait');
-        
+
         $fileNamePrefix = $format === 'detail' ? 'BPR_OPEX_Detail_' : 'BPR_OPEX_Ringkas_';
 
         // 5. Siapkan Folder Temporary
@@ -507,12 +508,12 @@ class BillPaymentController extends Controller
         $oMerger = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
         $oMerger->addPDF($tempMainPdfPath, 'all');
         $tempFilesToDelete = [$tempMainPdfPath];
-        
+
         $totalLampiran = 0;
         $allFiles = [];
 
         // --- MENGUMPULKAN FILE DARI BERBAGAI SUMBER ---
-        
+
         // A. Spatie Media Library
         if ($bill->media && $bill->media->count() > 0) {
             foreach ($bill->media as $media) {
@@ -555,7 +556,7 @@ class BillPaymentController extends Controller
                             $fpdi = new \setasign\Fpdi\Fpdi();
                             $fpdi->setSourceFile($finalFilePath);
                             $oMerger->addPDF($finalFilePath, 'all');
-                        } catch (\Exception $e) { 
+                        } catch (\Exception $e) {
                              // PDF Terkunci / Enkripsi
                              $html = "<div style='border:2px solid #0d6efd; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'>
                                         <h2 style='color:#0d6efd;'>📄 LAMPIRAN PDF (TERENKRIPSI/TERKOMPRESI)</h2>
@@ -600,7 +601,7 @@ class BillPaymentController extends Controller
         }
 
         $filename = $fileNamePrefix . ucfirst($signatureMode) . '_' . str_replace(['/', '\\'], '_', $bill->bill_number) . '.pdf';
-        
+
         return response($finalPdfOutput)
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', 'inline; filename="' . $filename . '"');

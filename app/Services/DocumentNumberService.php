@@ -189,4 +189,120 @@ class DocumentNumberService
 
         return $pref . str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
     }
+
+
+
+    /**
+     * Generate Nomor Batch / Referensi Perolehan Aset Manual & Hibah
+     * (Contoh: REG-20261130-0001 atau HBH-20261130-0001)
+     */
+    public static function fixedAssetManualBatch(string $acqCode, $date = null): string
+    {
+        $prefix = strtoupper(trim($acqCode)) ?: 'MANUAL';
+        return self::generate($prefix, 'fixed_assets', 'batch_id', null, $date, false);
+    }
+
+    /**
+     * Generate Nomor Batch Import Aset (Contoh: AST-IMP-20261130-0001)
+     */
+    public static function fixedAssetImportBatch($date = null): string
+    {
+        return self::generate('AST' . self::SEPARATOR . 'IMP', 'fixed_asset_import_batches', 'batch_number', null, $date, false);
+    }
+
+
+
+    // =========================================================================
+    // SHORTCUT MODUL INVENTORY (USAGE, SALDO AWAL & IMPORT SALDO AWAL)
+    // =========================================================================
+
+    /**
+     * Generate Nomor Pemakaian Stok Manual (Contoh: USE-20261130-0001)
+     */
+    public static function stockUsage($date = null): string
+    {
+        return self::generate('USE', 'stock_mutations', 'reference_number', null, $date, false);
+    }
+
+    /**
+     * Generate Nomor Saldo Awal / Penyesuaian Masuk Manual (Contoh: SA-20261130-0001)
+     */
+    public static function stockOpening($date = null): string
+    {
+        return self::generate('SA', 'stock_mutations', 'reference_number', null, $date, false);
+    }
+
+    /**
+     * Generate Nomor Batch Import Saldo Awal Inventory (Contoh: SA-IMP-20261130-0001)
+     */
+    public static function stockOpeningImportBatch($date = null): string
+    {
+        return self::generate('SA' . self::SEPARATOR . 'IMP', 'stock_mutations', 'reference_number', null, $date, false);
+    }
+
+
+    public static function gi(?int $companyId, $date = null): string
+    {
+        return self::generate('GI', 'goods_issues', 'gi_number', $companyId, $date, true);
+    }
+
+
+    /**
+     * Generate Nomor Stock Adjustment (Contoh: ADJ-PND-20261130-0001)
+     */
+    public static function stockAdjustment(?int $companyId, $date = null): string
+    {
+        return self::generate('ADJ', 'stock_adjustments', 'adjustment_number', $companyId, $date, true);
+    }
+
+
+    /**
+     * Generate Nomor Stock Opname (Contoh: SO-PND-20261130-0001)
+     */
+    public static function stockOpname(?int $companyId, $date = null): string
+    {
+        return self::generate('SO', 'stock_opnames', 'document_number', $companyId, $date, true);
+    }
+
+
+    /**
+     * Generate Nomor Stock Transfer / Mutasi Antar Gudang (Contoh: TF-PND-20261130-0001)
+     */
+    public static function stockTransfer(?int $companyId, $date = null): string
+    {
+        return self::generate('TF', 'stock_transfers', 'transfer_number', $companyId, $date, true);
+    }
+
+
+    // =========================================================================
+    // SHORTCUT MODUL VENDOR INVOICE & PAYMENT
+    // =========================================================================
+
+    /**
+     * Generate Nomor Vendor Invoice (Contoh: INV-PND-20261130-0001)
+     */
+    public static function vendorInvoice(?int $companyId, $date = null): string
+    {
+        return self::generate('INV', 'vendor_invoices', 'invoice_number', $companyId, $date, true);
+    }
+
+    /**
+     * Generate Nomor Pembayaran Vendor (Contoh: PAY-PND-20261130-0001)
+     */
+    public static function vendorPayment(?int $companyId, $date = null): string
+    {
+        return self::generate('PAY', 'vendor_payments', 'payment_number', $companyId, $date, true);
+    }
+
+
+    /**
+     * Generate Nomor Pembayaran Tagihan OPEX (Contoh: PAY-TLKM-20261130-0001)
+     */
+    public static function billPayment(?int $companyId, $date = null): string
+    {
+        return self::generate('PAY', 'bill_payments', 'payment_number', $companyId, $date, true);
+    }
+
+
+
 }

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\FixedAsset;
 use App\Models\User;
 use App\Models\Status;
+use App\Services\DocumentNumberService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -70,7 +71,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 PROSES SIMPAN ASET MANUAL (NAMA VARIAN, NAMA AKUNTANSI & MULTI-UPGRADE) 🔥
+    // PROSES SIMPAN ASET MANUAL (MENGGUNAKAN DOCUMENT NUMBER SERVICE)
     // =========================================================================
     public function store(Request $request)
     {
@@ -122,7 +123,6 @@ class FixedAssetController extends Controller
             DB::transaction(function () use ($request, $selectedStatus, $statusSlug) {
                 $qty = $request->quantity;
                 $itemMaster = \App\Models\Item::lockForUpdate()->findOrFail($request->item_id);
-                $yearMonth = date('Y/m');
 
                 $aliasName = $request->filled('item_alias_name') ? trim($request->item_alias_name) : null;
                 if ($aliasName) {
@@ -139,21 +139,26 @@ class FixedAssetController extends Controller
                 $kodePerolehan = $acqType ? $acqType->code : 'MANUAL';
                 $namaPerolehan = $acqType ? $acqType->name : 'Registrasi Aset Lama';
 
-                $nomorPenerimaanManual = $kodePerolehan . '-' . date('Ymd-His');
+                // Gunakan DocumentNumberService untuk Nomor Referensi / Batch Manual
+                $nomorPenerimaanManual = DocumentNumberService::fixedAssetManualBatch(
+                    $kodePerolehan,
+                    $request->acquisition_date
+                );
                 $documentPath = null;
 
                 if ($request->hasFile('supporting_document')) {
                     $file = $request->file('supporting_document');
                     $filename = time() . '_' . uniqid() . '_' . str_replace(' ', '_', $file->getClientOriginalName());
-                    $folderPath = 'input_asset_manual/' . $nomorPenerimaanManual;
+                    $folderPath = 'input_asset_manual/' . str_replace(['/', '\\'], '-', $nomorPenerimaanManual);
                     $documentPath = $file->storeAs($folderPath, $filename, 'public');
                 }
 
                 for ($i = 1; $i <= $qty; $i++) {
-                    $lastAsset = \App\Models\FixedAsset::where('asset_number', 'like', "AST/{$yearMonth}/%")
-                                    ->orderBy('id', 'desc')->lockForUpdate()->first();
-                    $nextSeq = $lastAsset ? ((int) substr($lastAsset->asset_number, -4)) + 1 : 1;
-                    $assetNumber = "AST/{$yearMonth}/" . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+                    // Gunakan DocumentNumberService untuk Nomor Aset (Contoh: AST-20261130-0001)
+                    $assetNumber = DocumentNumberService::fixedAsset(
+                        $request->acquisition_date,
+                        $request->company_id
+                    );
 
                     $assignedTo = ($statusSlug !== 'in_use') ? null : $request->assigned_to;
 
@@ -212,7 +217,7 @@ class FixedAssetController extends Controller
                     ]);
 
                     if ($request->hasFile('photos')) {
-                        $safeFolderName = str_replace('/', '-', $assetNumber);
+                        $safeFolderName = str_replace(['/', '\\'], '-', $assetNumber);
                         $folderPathPhotos = "FixAsset/{$safeFolderName}";
 
                         foreach ($request->file('photos') as $photoFile) {
@@ -303,7 +308,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 PROSES SIMPAN EDIT ASET (NAMA VARIAN, NAMA AKUNTANSI & MULTI-UPGRADE) 🔥
+    // PROSES SIMPAN EDIT ASET
     // =========================================================================
     public function update(Request $request, $id)
     {
@@ -529,7 +534,7 @@ class FixedAssetController extends Controller
                 }
 
                 if ($request->hasFile('photos')) {
-                    $safeFolderName = str_replace('/', '-', $asset->asset_number);
+                    $safeFolderName = str_replace(['/', '\\'], '-', $asset->asset_number);
                     $folderPathPhotos = "FixAsset/{$safeFolderName}";
 
                     foreach ($request->file('photos') as $photoFile) {
@@ -552,7 +557,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 CETAK BAST DENGAN KUNCI POSISI MUTLAK 🔥
+    // CETAK BAST DENGAN KUNCI POSISI MUTLAK
     // =========================================================================
     public function printBast(\Illuminate\Http\Request $request, $id)
     {
@@ -603,15 +608,15 @@ class FixedAssetController extends Controller
 
         $documentNumber = $latestHandover
             ? $latestHandover->transaction_number
-            : 'BAST/' . now()->format('Y/m/d') . '/' . substr($asset->asset_number, -4);
+            : 'BAST-' . now()->format('Ymd') . '-' . substr($asset->asset_number, -4);
 
         $pdf = Pdf::loadView('fixed_assets.bast', compact('asset', 'signers', 'documentNumber'))
             ->setPaper('A4', 'portrait');
-        return $pdf->stream('BAST_' . str_replace('/', '_', $documentNumber) . '.pdf');
+        return $pdf->stream('BAST_' . str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
     }
 
     // =========================================================================
-    // 🔥 CETAK BAPA DENGAN KUNCI POSISI MUTLAK 🔥
+    // CETAK BAPA DENGAN KUNCI POSISI MUTLAK
     // =========================================================================
     public function printBapa(\Illuminate\Http\Request $request, $id)
     {
@@ -661,18 +666,18 @@ class FixedAssetController extends Controller
             }
         }
 
-        $latestHandover = \App\Models\FixedAssetTransaction::where('fixed_asset_id', $asset->id)
-            ->where('transaction_type', 'HANDOVER')
+        $latestReturn = \App\Models\FixedAssetTransaction::where('fixed_asset_id', $asset->id)
+            ->where('transaction_type', 'RETURN')
             ->latest()
             ->first();
 
-        $documentNumber = $latestHandover
-            ? $latestHandover->transaction_number
-            : 'BAST/' . now()->format('Y/m/d') . '/' . substr($asset->asset_number, -4);
+        $documentNumber = $latestReturn
+            ? $latestReturn->transaction_number
+            : 'BAPA-' . now()->format('Ymd') . '-' . substr($asset->asset_number, -4);
 
-        $pdf = Pdf::loadView('fixed_assets.bast', compact('asset', 'signers', 'documentNumber'))
+        $pdf = Pdf::loadView('fixed_assets.bapa', compact('asset', 'lastAssignee', 'signers', 'documentNumber'))
             ->setPaper('A4', 'portrait');
-        return $pdf->stream('BAST_' . str_replace('/', '_', $documentNumber) . '.pdf');
+        return $pdf->stream('BAPA_' . str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
     }
 
     public function printBapp($id)
@@ -682,7 +687,7 @@ class FixedAssetController extends Controller
             return back()->with('error', 'Aset ini belum berstatus Dihancurkan/Disposed. BAPP tidak dapat dicetak!');
         }
         $pdf = Pdf::loadView('fixed_assets.bapp', compact('asset'))->setPaper('A4', 'portrait');
-        return $pdf->stream('BAPP_Aset_' . str_replace('/', '_', $asset->asset_number) . '.pdf');
+        return $pdf->stream('BAPP_Aset_' . str_replace(['/', '\\'], '_', $asset->asset_number) . '.pdf');
     }
 
     // =========================================================================
@@ -707,13 +712,14 @@ class FixedAssetController extends Controller
             $filePath = $file->storeAs('temp_imports', $fileName, 'local');
             $fullPath = Storage::disk('local')->path($filePath);
 
-            $batchNumber = 'AST-IMP-' . date('Ymd-His');
+            // Gunakan DocumentNumberService untuk Nomor Batch Import Aset
+            $batchNumber = DocumentNumberService::fixedAssetImportBatch();
 
             $finalDocPath = null;
             if ($request->hasFile('support_doc')) {
                 $doc = $request->file('support_doc');
                 $docName = time() . '_DOC_' . str_replace(['(', ')', ' '], '_', $doc->getClientOriginalName());
-                $finalDocPath = $doc->storeAs('Upload_asset/' . $batchNumber, $docName, 'public');
+                $finalDocPath = $doc->storeAs('Upload_asset/' . str_replace(['/', '\\'], '-', $batchNumber), $docName, 'public');
             }
 
             $batch = \App\Models\FixedAssetImportBatch::create([
@@ -727,7 +733,6 @@ class FixedAssetController extends Controller
             \Maatwebsite\Excel\Facades\Excel::import(new \App\Imports\FixedAssetImport($batch->id), $fullPath);
             Storage::disk('local')->delete($filePath);
 
-            // 🔥 VALIDASI KELENGKAPAN BATCH SETELAH BACA EXCEL 🔥
             $totalRows = $batch->details()->count();
             if ($totalRows === 0) {
                 $batch->delete();
@@ -834,10 +839,8 @@ class FixedAssetController extends Controller
 
     private function processAssetImport($batch)
     {
-        $yearMonth = date('Y/m');
         $details = \App\Models\FixedAssetImportDetail::where('batch_id', $batch->id)->get();
 
-        // 🔥 KUNCI PENGAMAN: Pastikan tidak memproses jika ada satupun baris invalid 🔥
         if ($details->where('is_valid', 0)->count() > 0) {
             throw new \Exception("Proses import dibatalkan karena masih terdapat data yang tidak valid.");
         }
@@ -867,16 +870,14 @@ class FixedAssetController extends Controller
                 $item = \App\Models\Item::lockForUpdate()->where('name', $namaMasterBaru)->first();
 
                 if (!$item) {
-                    $lastItem = \App\Models\Item::orderBy('id', 'desc')->lockForUpdate()->first();
-                    $nextId   = $lastItem ? $lastItem->id + 1 : 1;
-                    $newCode  = 'ITM-' . str_pad($nextId, 4, '0', STR_PAD_LEFT);
-                    $slug     = \Illuminate\Support\Str::slug($namaMasterBaru) . '-' . \Illuminate\Support\Str::random(4);
-
                     $cat = \App\Models\Category::firstOrCreate(
                         ['name' => 'Umum'],
                         ['code' => 'UMU']
                     );
                     $uom = \App\Models\Uom::firstOrCreate(['code' => 'PCS'], ['name' => 'Pieces']);
+
+                    $newCode = DocumentNumberService::itemSku($cat->code);
+                    $slug    = \Illuminate\Support\Str::slug($namaMasterBaru) . '-' . \Illuminate\Support\Str::random(4);
 
                     $item = \App\Models\Item::create([
                         'code'           => $newCode,
@@ -931,9 +932,8 @@ class FixedAssetController extends Controller
 
             $currency = \App\Models\Currency::where('code', strtoupper($row->mata_uang))->first();
 
-            $lastAsset = \App\Models\FixedAsset::where('asset_number', 'like', "AST/{$yearMonth}/%")->orderBy('id', 'desc')->lockForUpdate()->first();
-            $nextSeq = $lastAsset ? ((int) substr($lastAsset->asset_number, -4)) + 1 : 1;
-            $assetNumber = "AST/{$yearMonth}/" . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+            // Gunakan DocumentNumberService untuk Nomor Aset
+            $assetNumber = DocumentNumberService::fixedAsset($formattedDate, $companyId);
 
             $finalAssetName = !empty($row->nama_spesifik_aset)
                 ? trim((string) $row->nama_spesifik_aset)
@@ -1151,7 +1151,7 @@ class FixedAssetController extends Controller
                 \DB::raw('COUNT(id) as total_items'),
                 \DB::raw('MAX(name) as sample_name')
             )
-            ->where('batch_id', 'like', 'HIBAH-%')
+            ->where('batch_id', 'like', 'HBH-%')
             ->groupBy('batch_id', 'created_at', 'supporting_document', 'notes')
             ->orderBy('created_at', 'desc')
             ->paginate(10);
@@ -1160,7 +1160,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 MASTER LIST ASET (GROUPING MATA UANG & FILTER PERUSAHAAN) 🔥
+    // MASTER LIST ASET (GROUPING MATA UANG & FILTER PERUSAHAAN)
     // =========================================================================
     public function masterList(\Illuminate\Http\Request $request)
     {
@@ -1187,12 +1187,10 @@ class FixedAssetController extends Controller
               ->orWhere('notes', 'not like', '%[DIBATALKAN%');
         });
 
-        // Filter Perusahaan
         if ($request->filled('company_id')) {
             $query->where('company_id', $request->company_id);
         }
 
-        // Filter Status Keberadaan
         if ($request->filled('status')) {
             if ($request->status === 'in_use') {
                 $query->whereNotNull('assigned_to');
@@ -1201,7 +1199,6 @@ class FixedAssetController extends Controller
             }
         }
 
-        // Pencarian Universal (Mencakup Nama Akuntansi, Nama Varian/Alternatif & Komponen Upgrade)
         if ($request->filled('search')) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -1229,7 +1226,6 @@ class FixedAssetController extends Controller
 
         $assets = $query->latest()->paginate(15)->withQueryString();
 
-        // KPI mengikuti filter Perusahaan yang dipilih
         $kpiQuery = \App\Models\FixedAsset::with(['currency', 'upgrades']);
         $excludeKpiIds = array_merge($voidStatusIds, $disposedStatusIds);
 
@@ -1249,7 +1245,6 @@ class FixedAssetController extends Controller
         $inUse        = $allKpiAssets->whereNotNull('assigned_to')->count();
         $inWarehouse  = $allKpiAssets->whereNull('assigned_to')->count();
 
-        // Grouping Total Nilai Perolehan & Nilai Buku berdasarkan relasi Currency
         $currencyTotals = [];
         foreach ($allKpiAssets as $kpiItem) {
             $currObj  = is_object($kpiItem->currency) ? $kpiItem->currency : null;
@@ -1280,7 +1275,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 MESIN PROSES PENYERAHAN / UPDATE STATUS ASET (DINAMIS + NOMOR TRANSAKSI) 🔥
+    // MESIN PROSES PENYERAHAN / UPDATE STATUS ASET
     // =========================================================================
     public function handoverAsset(\Illuminate\Http\Request $request, $id)
     {
@@ -1311,7 +1306,7 @@ class FixedAssetController extends Controller
                 $userPenerima = $request->assigned_to ? \App\Models\User::find($request->assigned_to) : null;
 
                 $prefix = $userPenerima ? 'BAST' : 'AST-TRX';
-                $trxNumber = $this->generateTransactionNumber($prefix);
+                $trxNumber = DocumentNumberService::assetTransaction($prefix, $request->handover_date);
                 $generatedTrxNumber = $trxNumber;
 
                 $asset->assigned_to   = $request->assigned_to;
@@ -1402,7 +1397,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 MESIN PROSES PENGEMBALIAN ASET (RETURN + NOMOR BAPA RESMI) 🔥
+    // MESIN PROSES PENGEMBALIAN ASET (RETURN + NOMOR BAPA RESMI)
     // =========================================================================
     public function returnAsset(\Illuminate\Http\Request $request, $id)
     {
@@ -1429,7 +1424,7 @@ class FixedAssetController extends Controller
                 $warehouseTujuan = \App\Models\Warehouse::find($request->warehouse_id);
                 $returnReason = $request->filled('return_notes') ? trim($request->return_notes) : 'Pengembalian rutin ke gudang.';
 
-                $trxNumber = $this->generateTransactionNumber('BAPA');
+                $trxNumber = DocumentNumberService::assetTransaction('BAPA', $request->return_date);
                 $generatedTrxNumber = $trxNumber;
 
                 \App\Models\FixedAssetTransaction::create([
@@ -1616,7 +1611,7 @@ class FixedAssetController extends Controller
     }
 
     // =========================================================================
-    // 🔥 FITUR HAPUS / BATALKAN ASET (PENGGUNAAN SLUG MURNI & REVERSE STOK) 🔥
+    // FITUR HAPUS / BATALKAN ASET (PENGGUNAAN SLUG MURNI & REVERSE STOK)
     // =========================================================================
     public function destroy($id)
     {
@@ -1733,18 +1728,6 @@ class FixedAssetController extends Controller
         } catch (\Exception $e) {
             return back()->with('error', 'Gagal Menghapus: ' . $e->getMessage());
         }
-    }
-
-    private function generateTransactionNumber(string $prefix): string
-    {
-        $yearMonth = date('Y/m');
-        $lastTrx = \App\Models\FixedAssetTransaction::where('transaction_number', 'like', "{$prefix}/{$yearMonth}/%")
-            ->orderBy('id', 'desc')
-            ->lockForUpdate()
-            ->first();
-
-        $nextSeq = $lastTrx ? ((int) substr($lastTrx->transaction_number, -4)) + 1 : 1;
-        return "{$prefix}/{$yearMonth}/" . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
     }
 
     public function transactions(Request $request)
@@ -1914,7 +1897,8 @@ class FixedAssetController extends Controller
                     throw new \Exception("Status '{$newStatus->name}' tidak diizinkan untuk jenis transaksi {$type}.");
                 }
 
-                $trxNumber    = $this->generateTransactionNumber($prefix);
+                // Gunakan DocumentNumberService
+                $trxNumber    = DocumentNumberService::assetTransaction($prefix, $request->transaction_date);
                 $userPenerima = $request->to_user_id ? User::find($request->to_user_id) : null;
 
                 $firstAsset = FixedAsset::findOrFail($request->asset_ids[0]);
@@ -2155,7 +2139,7 @@ class FixedAssetController extends Controller
             return back()->with('error', 'Data aset pada transaksi ini tidak ditemukan.');
         }
 
-        $isDisposedDoc = optional($transaction->status)->slug === 'disposed' || str_starts_with($transaction->transaction_number, 'BAPP/');
+        $isDisposedDoc = optional($transaction->status)->slug === 'disposed' || str_starts_with($transaction->transaction_number, 'BAPP');
         $defaultP1 = $transaction->fromUser ?? auth()->user();
         $defaultP2 = $transaction->toUser ?? auth()->user();
 
@@ -2226,27 +2210,27 @@ class FixedAssetController extends Controller
             $pdf = Pdf::loadView('fixed_assets.bapa', compact('asset', 'lastAssignee', 'signers', 'documentNumber', 'transaction', 'signatureMode'))
                 ->setOptions(['isPhpEnabled' => true, 'isRemoteEnabled' => true])
                 ->setPaper('A4', 'portrait');
-            return $pdf->stream(str_replace('/', '_', $documentNumber) . '.pdf');
+            return $pdf->stream(str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
         }
 
         if ($transaction->transaction_type === 'REPAIR_SEND') {
             $pdf = Pdf::loadView('fixed_assets.basp', compact('asset', 'signers', 'documentNumber', 'transaction', 'signatureMode'))
                 ->setOptions(['isPhpEnabled' => true, 'isRemoteEnabled' => true])
                 ->setPaper('A4', 'portrait');
-            return $pdf->stream('BASP_' . str_replace('/', '_', $documentNumber) . '.pdf');
+            return $pdf->stream('BASP_' . str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
         }
 
         if ($isDisposedDoc) {
             $pdf = Pdf::loadView('fixed_assets.bapp', compact('asset', 'signers', 'documentNumber', 'transaction', 'signatureMode'))
                 ->setOptions(['isPhpEnabled' => true, 'isRemoteEnabled' => true])
                 ->setPaper('A4', 'portrait');
-            return $pdf->stream('BAPP_' . str_replace('/', '_', $documentNumber) . '.pdf');
+            return $pdf->stream('BAPP_' . str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
         }
 
         $pdf = Pdf::loadView('fixed_assets.bast', compact('asset', 'signers', 'documentNumber', 'transaction', 'signatureMode'))
             ->setOptions(['isPhpEnabled' => true, 'isRemoteEnabled' => true])
             ->setPaper('A4', 'portrait');
-        return $pdf->stream('BAST_' . str_replace('/', '_', $documentNumber) . '.pdf');
+        return $pdf->stream('BAST_' . str_replace(['/', '\\'], '_', $documentNumber) . '.pdf');
     }
 
     public function showTransaction($id)
@@ -2276,16 +2260,14 @@ class FixedAssetController extends Controller
         return view('fixed_assets.transaction_show', compact('transaction', 'users'));
     }
 
-
-
     /**
      * Halaman Rekapitulasi Aset per Karyawan / Pemegang (Format Matriks Rowspan)
      */
     public function employeeMatrix(Request $request)
     {
-        $search       = trim((string)$request->input('search'));
-        $companyId    =$request->input('company_id');
-        $statusFilter =$request->input('assignment_status', 'assigned');
+        $search       = trim((string) $request->input('search'));
+        $companyId    = $request->input('company_id');
+        $statusFilter = $request->input('assignment_status', 'assigned');
 
         $query = FixedAsset::with([
             'item',
@@ -2295,59 +2277,66 @@ class FixedAssetController extends Controller
             'status',
             'warehouse',
             'currency',
-            'upgrades' => function ($q) {$q->with('currency')
+            'upgrades' => function ($q) {
+                $q->with('currency')
                   ->whereNotIn('status', ['REMOVED_GOOD', 'REMOVED_DEFECTIVE'])
                   ->orderBy('upgrade_date', 'asc')
                   ->orderBy('id', 'asc');
             }
         ])
-        ->where(function ($q) {$q->whereNull('notes')->orWhere('notes', 'not like', '%[DIBATALKAN%');
+        ->where(function ($q) {
+            $q->whereNull('notes')->orWhere('notes', 'not like', '%[DIBATALKAN%');
         })
-        ->whereHas('status', function ($q) {$q->whereNotIn('slug', ['void', 'batal', 'canceled', 'cancelled', 'disposed']);
+        ->whereHas('status', function ($q) {
+            $q->whereNotIn('slug', ['void', 'batal', 'canceled', 'cancelled', 'disposed']);
         });
 
-        if ($statusFilter === 'assigned') {$query->whereNotNull('assigned_to');
-        } elseif ($statusFilter === 'unassigned') {$query->whereNull('assigned_to');
+        if ($statusFilter === 'assigned') {
+            $query->whereNotNull('assigned_to');
+        } elseif ($statusFilter === 'unassigned') {
+            $query->whereNull('assigned_to');
         }
 
-        if ($companyId) {$query->where(function ($q) use ($companyId) {
-                $q->where('company_id',$companyId)
-                  ->orWhereHas('assignee', fn($qa) => $qa->where('company_id',$companyId));
+        if ($companyId) {
+            $query->where(function ($q) use ($companyId) {
+                $q->where('company_id', $companyId)
+                  ->orWhereHas('assignee', fn($qa) => $qa->where('company_id', $companyId));
             });
         }
 
-        if ($search !== '') {$query->where(function ($q) use ($search) {
-                $q->where('asset_number', 'like', "\%{$search}%")
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('asset_number', 'like', "%{$search}%")
                   ->orWhere('accounting_asset_number', 'like', "%{$search}%")
                   ->orWhere('serial_number', 'like', "%{$search}%")
                   ->orWhere('name', 'like', "%{$search}%")
                   ->orWhere('item_alias_name', 'like', "%{$search}%")
                   ->orWhere('spesifikasi_detail', 'like', "%{$search}%")
-                  ->orWhereHas('assignee', fn($qa) => $qa->where('name', 'like', "\%{$search}%"))
-                  ->orWhereHas('upgrades', fn($qu) => $qu->where('component_name', 'like', "\%{$search}%"));
+                  ->orWhereHas('assignee', fn($qa) => $qa->where('name', 'like', "%{$search}%"))
+                  ->orWhereHas('upgrades', fn($qu) => $qu->where('component_name', 'like', "%{$search}%"));
             });
         }
 
-        $assets =$query->get();
+        $assets = $query->get();
 
         $groupedHolders = $assets->groupBy(function ($ast) {
             if ($ast->assigned_to) {
                 return 'USER_' . $ast->assigned_to;
             }
             return 'WH_' . ($ast->warehouse_id ?? 0);
-        })->map(function ($userAssets,$key) {
-            $first  =$userAssets->first();
+        })->map(function ($userAssets, $key) {
+            $first  = $userAssets->first();
             $isUser = str_starts_with($key, 'USER_');
 
             $holderName     = $isUser ? (optional($first->assignee)->name ?? 'User Tidak Dikenal') : ('Gudang: ' . (optional($first->warehouse)->name ?? 'Belum Diset'));
-            $holderCompany  =$isUser ? (optional(optional($first->assignee)->company)->code ?? optional(optional($first->assignee)->company)->name ?? '-') : '-';
-            $holderPosition =$isUser ? (optional($first->assignee)->position ?? optional(optional($first->assignee)->department)->name ?? '-') : 'Stok Tersedia di Gudang';
+            $holderCompany  = $isUser ? (optional(optional($first->assignee)->company)->code ?? optional(optional($first->assignee)->company)->name ?? '-') : '-';
+            $holderPosition = $isUser ? (optional($first->assignee)->position ?? optional(optional($first->assignee)->department)->name ?? '-') : 'Stok Tersedia di Gudang';
 
             $totalRows = 0;
-            $assetRows =$userAssets->map(function ($ast) use (&$totalRows) {
-                $upgrades  =$ast->upgrades;
-                $rowSpan   = max(1,$upgrades->count());
-                $totalRows +=$rowSpan;
+            $assetRows = $userAssets->map(function ($ast) use (&$totalRows) {
+                $upgrades  = $ast->upgrades;
+                $rowSpan   = max(1, $upgrades->count());
+                $totalRows += $rowSpan;
 
                 return (object) [
                     'asset'    => $ast,
@@ -2374,11 +2363,8 @@ class FixedAssetController extends Controller
         ));
     }
 
-
-
-
     /**
-     * Halaman Executive Dashboard & Analisa Aset Perusahaan (Grafik & Actionable Insights)
+     * Halaman Executive Dashboard & Analisa Aset Perusahaan
      */
     public function analytics(Request $request)
     {
@@ -2416,11 +2402,10 @@ class FixedAssetController extends Controller
 
         $allAssets = $baseQuery->get();
 
-        // Pemisahan Aset Aktif (tidak disposed) vs Disposed
         $activeAssets   = $allAssets->filter(fn($a) => optional($a->status)->slug !== 'disposed');
         $disposedAssets = $allAssets->filter(fn($a) => optional($a->status)->slug === 'disposed');
 
-        // 1. KPI VALUASI MULTI-MATA UANG (Terpisah per Currency)
+        // 1. KPI VALUASI MULTI-MATA UANG
         $valuationByCurrency = [];
         foreach ($activeAssets as $ast) {
             $currCode = strtoupper(trim(optional($ast->currency)->code ?? 'IDR'));
@@ -2450,14 +2435,14 @@ class FixedAssetController extends Controller
         }
         ksort($valuationByCurrency);
 
-        // 2. GRAFIK 1: KOMPOSISI STATUS ASET (Donut Chart)
+        // 2. GRAFIK 1: KOMPOSISI STATUS ASET
         $statusGroups = $allAssets->groupBy(fn($a) => optional($a->status)->name ?? 'Lainnya');
         $chartStatus = [
             'labels' => $statusGroups->keys()->values()->toArray(),
             'counts' => $statusGroups->map->count()->values()->toArray(),
         ];
 
-        // 3. GRAFIK 2: DISTRIBUSI USIA ASET / ASSET AGING BUCKET (Bar Chart)
+        // 3. GRAFIK 2: DISTRIBUSI USIA ASET
         $agingBuckets = [
             '< 1 Tahun (Baru)'           => 0,
             '1 - 3 Tahun (Produktif)'    => 0,
@@ -2486,7 +2471,7 @@ class FixedAssetController extends Controller
             'counts' => array_values($agingBuckets),
         ];
 
-        // 4. GRAFIK 3: SEBARAN JUMLAH UNIT ASET PER ENTITAS PT (Horizontal Bar)
+        // 4. GRAFIK 3: SEBARAN JUMLAH UNIT ASET PER ENTITAS PT
         $companyGroups = $activeAssets->groupBy(fn($a) => optional($a->company)->name ?? 'Belum Diset PT')
             ->map->count()
             ->sortDesc();
@@ -2509,7 +2494,7 @@ class FixedAssetController extends Controller
             'counts' => $deptGroups->values()->toArray(),
         ];
 
-        // 6. GRAFIK 5: ANALISA UPGRADE & RELIABILITAS PART (CapEx vs OpEx & Status Part)
+        // 6. GRAFIK 5: ANALISA UPGRADE & RELIABILITAS PART
         $allUpgradesFlat = $allAssets->flatMap->upgrades;
         $upgradeStats = [
             'active_capex'      => $allUpgradesFlat->whereNotIn('status', ['REMOVED_GOOD', 'REMOVED_DEFECTIVE'])->where('is_capitalized', true)->count(),
@@ -2528,7 +2513,7 @@ class FixedAssetController extends Controller
             'counts' => $variantGroups->values()->toArray(),
         ];
 
-        // 8. GRAFIK 7: PROYEKSI BEBAN PENYUSUTAN 6 BULAN KE DEPAN (Per Mata Uang)
+        // 8. GRAFIK 7: PROYEKSI BEBAN PENYUSUTAN 6 BULAN KE DEPAN
         $forecastMonths = [];
         for ($i = 0; $i < 6; $i++) {
             $targetDate = now()->addMonths($i)->startOfMonth();
@@ -2559,19 +2544,16 @@ class FixedAssetController extends Controller
             'series' => $forecastSeriesByCurr,
         ];
 
-        // =====================================================================
-        // ACTIONABLE INSIGHTS (4 TAB DAFTAR PERINGATAN DINI)
-        // =====================================================================
-        $refreshCandidates = collect(); // Sisa umur <= 6 bulan atau Nilai Buku 0 tapi masih dipakai
-        $highUpgradeRatio  = collect(); // Biaya upgrade >= 40% dari harga beli awal
-        $idleAssets        = collect(); // Status available di gudang > 30 hari
-        $incompleteAudit   = collect(); // Belum ada No. FA atau S/N
+        // ACTIONABLE INSIGHTS
+        $refreshCandidates = collect();
+        $highUpgradeRatio  = collect();
+        $idleAssets        = collect();
+        $incompleteAudit   = collect();
 
         foreach ($activeAssets as $ast) {
             $dep      = $ast->calculateDepreciationSummary();
             $currCode = strtoupper(trim(optional($ast->currency)->code ?? 'IDR'));
 
-            // A. Kandidat Peremajaan (Sisa umur <= 6 bulan)
             if ($dep['remaining_months'] <= 6) {
                 $refreshCandidates->push((object)[
                     'asset'            => $ast,
@@ -2582,7 +2564,6 @@ class FixedAssetController extends Controller
                 ]);
             }
 
-            // B. Rasio Biaya Upgrade Tinggi (>= 40% dari harga awal)
             $activeUpgrades = $ast->upgrades->whereNotIn('status', ['REMOVED_GOOD', 'REMOVED_DEFECTIVE']);
             $totUpgCost     = (float) $activeUpgrades->sum('cost');
             $initPrice      = (float) ($ast->purchase_price ?? 0);
@@ -2598,7 +2579,6 @@ class FixedAssetController extends Controller
                 ]);
             }
 
-            // C. Aset Idle di Gudang > 30 hari
             if (optional($ast->status)->slug === 'available' && empty($ast->assigned_to)) {
                 $refDate  = $ast->acquisition_date ? \Carbon\Carbon::parse($ast->acquisition_date) : \Carbon\Carbon::parse($ast->created_at);
                 $idleDays = (int) $refDate->diffInDays($now);
@@ -2612,7 +2592,6 @@ class FixedAssetController extends Controller
                 }
             }
 
-            // D. Kelengkapan Audit (Tanpa No. FA atau Tanpa S/N)
             $missingFields = [];
             if (empty(trim((string) $ast->accounting_asset_number))) $missingFields[] = 'No. Akuntansi (FA)';
             if (empty(trim((string) $ast->serial_number)))           $missingFields[] = 'Serial Number (S/N)';
@@ -2655,8 +2634,4 @@ class FixedAssetController extends Controller
             'warehouseId'
         ));
     }
-
-
-
-
 }

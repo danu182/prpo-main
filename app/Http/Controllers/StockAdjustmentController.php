@@ -56,7 +56,7 @@ class StockAdjustmentController extends Controller
             'items.*.lost_sns'     => 'nullable|array',
         ]);
 
-        // 🔥 2. GEMBOK PEMBEKUAN GUDANG (WAREHOUSE FREEZE VALIDATION) 🔥
+        // 2. GEMBOK PEMBEKUAN GUDANG (WAREHOUSE FREEZE VALIDATION)
         $isFrozen = \App\Models\StockOpname::where('warehouse_id', $request->warehouse_id)
             ->where(function ($query) {
                 $query->whereNull('status_id')
@@ -73,15 +73,9 @@ class StockAdjustmentController extends Controller
             return DB::transaction(function () use ($request) {
                 $warehouse = \App\Models\Warehouse::findOrFail($request->warehouse_id);
 
-                // 3. GENERATE NOMOR DOKUMEN (SEKALI SAJA)
-                $year = date('Y', strtotime($request->adjustment_date));
-                $month = date('m', strtotime($request->adjustment_date));
-                $lastAdj = \App\Models\StockAdjustment::whereYear('created_at', $year)
-                                            ->whereMonth('created_at', $month)
-                                            ->orderBy('id', 'desc')->lockForUpdate()->first();
-
-                $nextId = $lastAdj ? ((int) substr($lastAdj->adjustment_number, -4)) + 1 : 1;
-                $adjNumber = 'ADJ/' . $year . '/' . $month . '/' . str_pad($nextId, 4, '0', STR_PAD_LEFT);
+                // 3. GENERATE NOMOR DOKUMEN VIA DOCUMENT NUMBER SERVICE
+                $companyId = $warehouse->company_id ?? (auth()->user()->company_id ?? null);
+                $adjNumber = \App\Services\DocumentNumberService::stockAdjustment($companyId, $request->adjustment_date);
 
                 // 4. SIMPAN HEADER (STOCK ADJUSTMENT)
                 $adjustment = \App\Models\StockAdjustment::create([
@@ -101,7 +95,7 @@ class StockAdjustmentController extends Controller
                     $newStockFisik = (float) $data['real_stock'];
                     $unitPrice = (float) ($data['unit_price'] ?? 0);
 
-                    // Jika form HPP dikosongkan/0, tarik paksa dari Master Barang
+                    // Jika form HPP dikosongkan/0, tarik dari Master Barang
                     if ($unitPrice <= 0) {
                         $unitPrice = $item->purchase_price ?? $item->unit_price ?? 0;
                     }
@@ -135,20 +129,16 @@ class StockAdjustmentController extends Controller
                         // ====================================================
                         // KOREKSI PLUS (+): BARANG BERTAMBAH (SURPLUS)
                         // ====================================================
-
-                        // 1. Eksekusi SN Jika Barang Dilacak (Trackable)
                         if ($isTrackable) {
                             if (empty($data['new_sns']) || count($data['new_sns']) != $absDiff) {
                                 throw new \Exception("Jumlah Serial Number baru untuk barang {$item->name} harus diisi tepat {$absDiff} unit.");
                             }
 
-                            // PERLINDUNGAN 1: Bersihkan spasi dan cek jika inputan user ada yang kembar
                             $newSns = array_map('trim', $data['new_sns']);
                             if (count($newSns) !== count(array_unique($newSns))) {
                                 throw new \Exception("GAGAL! Terdapat Serial Number yang Anda ketik dobel/kembar di form untuk barang {$item->name}.");
                             }
 
-                            // PERLINDUNGAN 2: Cek ke Database apakah SN tersebut sudah pernah terdaftar
                             $existingSns = \DB::table('item_serials')
                                             ->where('item_id', $item->id)
                                             ->whereIn('serial_number', $newSns)
@@ -160,13 +150,12 @@ class StockAdjustmentController extends Controller
                                 throw new \Exception("GAGAL! Serial Number berikut sudah ada di database untuk {$item->name}: [{$conflictSns}]. Silakan periksa kembali fisik barang!");
                             }
 
-                            // Jika lolos semua sensor, baru masukkan ke database
                             foreach ($newSns as $newSn) {
                                 \DB::table('item_serials')->insert([
                                     'item_id'             => $item->id,
                                     'warehouse_id'        => $warehouse->id,
                                     'goods_receipt_id'    => null,
-                                    'stock_adjustment_id' => $adjustment->id, // 🔥 ID DOKUMEN ADJ
+                                    'stock_adjustment_id' => $adjustment->id,
                                     'serial_number'       => $newSn,
                                     'status'              => 'AVAILABLE',
                                     'created_at'          => now(),
@@ -175,9 +164,8 @@ class StockAdjustmentController extends Controller
                             }
                         }
 
-                        // 2. Tambah tumpukan stok di gudang ini beserta HPP-nya
                         \App\Models\InventoryStock::create([
-                            'company_id'       => auth()->user()->company_id ?? 1,
+                            'company_id'       => $companyId ?? 1,
                             'warehouse_id'     => $warehouse->id,
                             'item_id'          => $item->id,
                             'stock_qty'        => $absDiff,
@@ -185,39 +173,31 @@ class StockAdjustmentController extends Controller
                             'reference_number' => $adjNumber,
                         ]);
 
-                        // 3. Update stok global di Master Item
                         $item->increment('current_stock', $absDiff);
 
                         if (($item->purchase_price == 0 || is_null($item->purchase_price)) && $unitPrice > 0) {
                             $item->update(['purchase_price' => $unitPrice]);
                         }
-                    }
-                    else {
+                    } else {
                         // ====================================================
                         // KOREKSI MINUS (-): BARANG BERKURANG / HILANG (DEFISIT)
                         // ====================================================
-
-                        // 1. Eksekusi SN Jika Barang Dilacak (Trackable)
                         if ($isTrackable) {
                             if (empty($data['lost_sns']) || count($data['lost_sns']) != $absDiff) {
                                 throw new \Exception("Pilih tepat {$absDiff} Serial Number yang hilang/rusak untuk barang {$item->name}.");
                             }
 
-                            // Tandai SN yang dipilih menjadi 'LOST'
                             \DB::table('item_serials')
                                 ->whereIn('serial_number', $data['lost_sns'])
                                 ->where('item_id', $item->id)
                                 ->update([
                                     'status'              => 'LOST',
-                                    'stock_adjustment_id' => $adjustment->id, // 🔥 ID DOKUMEN ADJ
+                                    'stock_adjustment_id' => $adjustment->id,
                                     'updated_at'          => now()
                                 ]);
                         }
 
-                        // 2. Potong stok fisik gudang menggunakan algoritma FIFO
                         $this->reduceStockFifo($warehouse->id, $item->id, $absDiff);
-
-                        // 3. Update stok global di Master Item
                         $item->decrement('current_stock', $absDiff);
                     }
 

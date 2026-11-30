@@ -44,11 +44,9 @@ class StockTransferController extends Controller
 
         try {
             DB::transaction(function () use ($request) {
-                $year = date('Y', strtotime($request->transfer_date));
-                $month = date('m', strtotime($request->transfer_date));
-                $lastTf = StockTransfer::whereYear('created_at', $year)->whereMonth('created_at', $month)->orderBy('id', 'desc')->first();
-                $nextId = $lastTf ? ((int) substr($lastTf->transfer_number, -4)) + 1 : 1;
-                $tfNumber = 'TF/' . $year . '/' . $month . '/' . str_pad($nextId, 4, '0', STR_PAD_LEFT);
+                $fromWarehouse = Warehouse::findOrFail($request->from_warehouse_id);
+                $companyId     = $fromWarehouse->company_id ?? (auth()->user()->company_id ?? null);
+                $tfNumber      = \App\Services\DocumentNumberService::stockTransfer($companyId, $request->transfer_date);
 
                 $transfer = StockTransfer::create([
                     'transfer_number'   => $tfNumber,
@@ -123,7 +121,7 @@ class StockTransferController extends Controller
 
                     // 🔥 VALIDASI KETAT JIKA USER MEMILIH BATCH TERTENTU (BUKAN AUTO-FIFO) 🔥
                     $selectedBatchRef = $data['inventory_stock_id'] ?? null;
-                    
+
                     if (!empty($selectedBatchRef) && !is_numeric($selectedBatchRef)) {
                         $tempTotalOut = \App\Models\StockMutation::where('item_id', $item->id)
                             ->where('warehouse_id', $request->from_warehouse_id)
@@ -161,10 +159,10 @@ class StockTransferController extends Controller
                     $query = InventoryStock::where('warehouse_id', $request->from_warehouse_id)
                                 ->where('item_id', $item->id)->where('stock_qty', '>', 0);
 
-                    if (!empty($selectedBatchRef) && is_numeric($selectedBatchRef)) { 
-                        $query->where('id', $selectedBatchRef); 
-                    } else { 
-                        $query->orderBy('created_at', 'asc'); 
+                    if (!empty($selectedBatchRef) && is_numeric($selectedBatchRef)) {
+                        $query->where('id', $selectedBatchRef);
+                    } else {
+                        $query->orderBy('created_at', 'asc');
                     }
 
                     $availableStocks = $query->lockForUpdate()->get();
@@ -176,7 +174,7 @@ class StockTransferController extends Controller
 
                     $qtySisa = $baseQtyRequested;
                     $sourceBatchIds = [];
-                    
+
                     if (!empty($selectedBatchRef) && !is_numeric($selectedBatchRef)) {
                         $sourceBatchIds[] = $selectedBatchRef; // Tangkap nama referensi dokumen
                     }
@@ -184,7 +182,7 @@ class StockTransferController extends Controller
                     foreach ($availableStocks as $stockRow) {
                         if ($qtySisa <= 0) break;
                         $potong = min($stockRow->stock_qty, $qtySisa);
-                        
+
                         if (empty($selectedBatchRef)) {
                             $sourceBatchIds[] = $stockRow->batch_id ?? 'REGULER';
                         }
@@ -216,8 +214,8 @@ class StockTransferController extends Controller
 
                     $batchLabel = !empty($sourceBatchIds) ? implode(', ', array_unique(array_filter($sourceBatchIds))) : null;
 
-                    if ($newStock) { 
-                        $newStock->increment('stock_qty', $baseQtyRequested); 
+                    if ($newStock) {
+                        $newStock->increment('stock_qty', $baseQtyRequested);
                     } else {
                         $newStock = InventoryStock::create([
                             'company_id'       => $companyId,
@@ -399,7 +397,7 @@ class StockTransferController extends Controller
                 // Lewati batch jika sudah habis terpakai
                 if ($totalOut >= $mut->qty) {
                     $totalOut -= $mut->qty;
-                    continue; 
+                    continue;
                 }
 
                 // Sisa bersih dari dokumen masuk ini

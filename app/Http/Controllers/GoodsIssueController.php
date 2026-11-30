@@ -94,8 +94,8 @@ class GoodsIssueController extends Controller
                 $lastGi = \App\Models\GoodsIssue::where('gi_number', 'like', "{$prefix}%")
                                 ->orderBy('id', 'desc')->first();
 
-                $nextId = $lastGi ? ((int) substr($lastGi->gi_number, -4)) + 1 : 1;
-                $giNumber = $prefix . str_pad($nextId, 4, '0', STR_PAD_LEFT);
+                $companyId = auth()->user()->company_id ?? null;
+                $giNumber  = \App\Services\DocumentNumberService::gi($companyId, $request->issue_date);
                 $statusActiveId = \App\Models\Status::where('type', 'GI')->where('slug', 'active')->value('id') ?? 1;
 
                 $gi = \App\Models\GoodsIssue::create([
@@ -511,7 +511,7 @@ class GoodsIssueController extends Controller
                 $masterItem = \App\Models\Item::lockForUpdate()->find($giItem->item_id);
                 if (!$masterItem) continue;
 
-                preg_match_all('/AST\/[0-9]{4}\/[0-9]{2}\/[0-9]{4}/', $giItem->notes, $matches);
+                preg_match_all('/AST[-\/][0-9]{4}(?:[-\/][0-9]{2})?[-\/][0-9]{4}/', $giItem->notes, $matches);
                 $borrowedAssets = $matches[0];
                 $isAssetIssue = !empty($borrowedAssets);
 
