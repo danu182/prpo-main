@@ -153,6 +153,9 @@ class FixedAssetController extends Controller
                     $documentPath = $file->storeAs($folderPath, $filename, 'public');
                 }
 
+                $assignedTo = ($statusSlug !== 'in_use') ? null : $request->assigned_to;
+                $userPenerima = $assignedTo ? \App\Models\User::find($assignedTo) : null;
+
                 for ($i = 1; $i <= $qty; $i++) {
                     // Gunakan DocumentNumberService untuk Nomor Aset (Contoh: AST-20261130-0001)
                     $assetNumber = DocumentNumberService::fixedAsset(
@@ -160,16 +163,15 @@ class FixedAssetController extends Controller
                         $request->company_id
                     );
 
-                    $assignedTo = ($statusSlug !== 'in_use') ? null : $request->assigned_to;
-
                     $asset = \App\Models\FixedAsset::create([
                         'asset_number'            => $assetNumber,
                         'item_id'                 => $request->item_id,
                         'asset_category_id'       => $request->asset_category_id,
                         'name'                    => $finalAssetName,
                         'item_alias_name'         => $aliasName,
-                        'warehouse_id'            => $request->warehouse_id,
+                        'warehouse_id'            => $assignedTo ? null : $request->warehouse_id,
                         'company_id'              => $request->company_id,
+                        'department_id'           => $userPenerima ? $userPenerima->department_id : null,
                         'serial_number'           => $qty > 1 ? null : $request->serial_number,
                         'accounting_asset_number' => $qty > 1 ? null : $request->accounting_asset_number,
                         'status_id'               => $request->status_id,
@@ -202,10 +204,36 @@ class FixedAssetController extends Controller
                         }
                     }
 
-                    $historyNote = 'Input Manual: ' . $namaPerolehan . ' (Unit ke-' . $i . ' dari ' . $qty . '). ' . $request->notes;
+                    // Generate nomor BAST resmi & catat transaksi serah terima jika langsung In Use
+                    $bastNumber = null;
                     if ($assignedTo) {
-                        $user = \App\Models\User::find($assignedTo);
-                        $historyNote .= ' [Aset langsung diserahkan kepada: ' . optional($user)->name . ']';
+                        $bastNumber = DocumentNumberService::assetTransaction('BAST', $request->acquisition_date);
+
+                        $trxHandover = \App\Models\FixedAssetTransaction::create([
+                            'transaction_number' => $bastNumber,
+                            'transaction_type'   => 'HANDOVER',
+                            'transaction_date'   => $request->acquisition_date,
+                            'fixed_asset_id'     => $asset->id,
+                            'from_user_id'       => auth()->id(),
+                            'to_user_id'         => $assignedTo,
+                            'from_warehouse_id'  => $request->warehouse_id,
+                            'to_warehouse_id'    => null,
+                            'status_id'          => $request->status_id,
+                            'notes'              => "Serah terima otomatis saat registrasi aset manual ({$nomorPenerimaanManual})",
+                            'created_by'         => auth()->id(),
+                        ]);
+
+                        \App\Models\FixedAssetTransactionDetail::create([
+                            'fixed_asset_transaction_id' => $trxHandover->id,
+                            'fixed_asset_id'             => $asset->id,
+                            'previous_warehouse_id'      => $request->warehouse_id,
+                            'previous_user_id'           => null,
+                        ]);
+                    }
+
+                    $historyNote = ($bastNumber ? "[{$bastNumber}] " : '') . 'Input Manual: ' . $namaPerolehan . ' (Unit ke-' . $i . ' dari ' . $qty . '). ' . $request->notes;
+                    if ($assignedTo) {
+                        $historyNote .= ' [Aset langsung diserahkan kepada: ' . optional($userPenerima)->name . ']';
                     }
 
                     \App\Models\FixedAssetHistory::create([
@@ -254,7 +282,7 @@ class FixedAssetController extends Controller
                             'qty'              => 1,
                             'balance_before'   => $balanceAfter,
                             'balance_after'    => $balanceAfter - 1,
-                            'reference_number' => 'GI-' . $nomorPenerimaanManual,
+                            'reference_number' => $bastNumber ?? ('GI-' . $nomorPenerimaanManual),
                             'notes'            => "Aset ({$assetNumber}) langsung diserahkan ke pengguna (Input Manual)",
                             'created_by'       => auth()->id(),
                         ]);
