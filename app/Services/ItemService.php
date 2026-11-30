@@ -29,16 +29,17 @@ class ItemService
 
         // Gabungkan Tipe dan Kode Kategori (Contoh: SKU-ATK-)
         $prefix = $typePrefix . '-' . $catCode . '-';
+        $prefixLen = strlen($prefix) + 1;
 
-        // 3. Cari nomor urut terakhir di database berdasarkan prefix ini
+        // 3. Cari nomor urut terbesar berdasarkan angka di belakang prefix + lockForUpdate
         $lastItem = \App\Models\Item::where('code', 'like', $prefix . '%')
-                        ->orderBy('id', 'desc')
+                        ->orderByRaw("CAST(SUBSTRING(code, {$prefixLen}) AS UNSIGNED) DESC")
+                        ->lockForUpdate()
                         ->first();
 
         $nextNumber = 1;
 
         if ($lastItem) {
-            // Ekstrak angka dari kode terakhir
             $lastNumber = (int) substr($lastItem->code, strlen($prefix));
             $nextNumber = $lastNumber + 1;
         }

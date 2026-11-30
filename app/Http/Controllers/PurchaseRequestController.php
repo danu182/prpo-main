@@ -189,29 +189,7 @@ class PurchaseRequestController extends Controller
         return response()->json($formattedItems);
     }
 
-    private function generatePrNumber($companyId)
-    {
-        $company = \App\Models\Company::find($companyId);
-        $code = $company && $company->code ? $company->code : 'HO';
 
-        $now = now();
-        $dateStr = $now->format('Ymd');
-        $prefix = "PR-{$code}-{$dateStr}-";
-
-        $lastPr = \App\Models\PurchaseRequest::where('pr_number', 'like', $prefix . '%')
-                    ->orderBy('id', 'desc')
-                    ->lockForUpdate()
-                    ->first();
-
-        if ($lastPr) {
-            $lastNumber = (int) substr($lastPr->pr_number, -4);
-            $newNumber = $lastNumber + 1;
-        } else {
-            $newNumber = 1;
-        }
-
-        return $prefix . sprintf('%04d', $newNumber);
-    }
 
     // =========================================================================
     // 🔥 STORE PR (MENGANDUNG AUTO-HEAL DATABASE, ANTI-TABRAKAN UOM & SMART LOOKUP) 🔥
@@ -1235,7 +1213,7 @@ class PurchaseRequestController extends Controller
             }
 
             $companyId = $request->company_id;
-            $prNumber = $this->generatePrNumber($companyId);
+            $prNumber = \App\Services\DocumentNumberService::pr($companyId, now());
             $statusDraftId = \App\Models\Status::where('type', 'PR')->whereIn('slug', ['draft', 'pending'])->first()->id ?? 1;
 
             $pr = \App\Models\PurchaseRequest::create([

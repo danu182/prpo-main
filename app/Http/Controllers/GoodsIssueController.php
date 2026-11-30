@@ -86,13 +86,6 @@ class GoodsIssueController extends Controller
             $gi = null;
 
             \DB::transaction(function () use ($request, &$gi) {
-                $year = date('Y', strtotime($request->issue_date));
-                $month = date('m', strtotime($request->issue_date));
-                $companyCode = auth()->user()->company->code ?? 'HO';
-                $prefix = "GI-{$companyCode}-{$year}-{$month}-";
-
-                $lastGi = \App\Models\GoodsIssue::where('gi_number', 'like', "{$prefix}%")
-                                ->orderBy('id', 'desc')->first();
 
                 $companyId = auth()->user()->company_id ?? null;
                 $giNumber  = \App\Services\DocumentNumberService::gi($companyId, $request->issue_date);

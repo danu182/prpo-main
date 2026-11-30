@@ -7,6 +7,7 @@ use App\Models\BillRequest;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Services\GoogleSheetService;
+use App\Services\DocumentNumberService;
 
 class GenerateRecurringBills extends Command
 {
@@ -67,17 +68,11 @@ class GenerateRecurringBills extends Command
 
                 DB::beginTransaction();
                 try {
-                    $companyCode = $masterBill->company ? ($masterBill->company->code ?? 'GEN') : 'GEN';
-                    $companyName = $masterBill->company ? $masterBill->company->name : '-';
-                    $monthYear = Carbon::parse($masterBill->next_generation_date)->format('Y/m');
-                    $prefix = "BILL/OPX/{$companyCode}/{$monthYear}/";
-
-                    $lastBill = BillRequest::where('bill_number', 'like', $prefix . '%')
-                                    ->lockForUpdate()
-                                    ->orderBy('id', 'desc')->first();
-
-                    $newNumber = $lastBill ? ((int) substr($lastBill->bill_number, -4) + 1) : 1;
-                    $billNumber = \App\Services\DocumentNumberService::billOpex($parentBill->company_id, $generationDate);
+                    $companyName   = $masterBill->company ? $masterBill->company->name : '-';
+                    $newBillNumber = DocumentNumberService::billOpex(
+                        $masterBill->company_id,
+                        $masterBill->next_generation_date
+                    );
 
                     $newBill = $masterBill->replicate();
                     $newBill->bill_number = $newBillNumber;

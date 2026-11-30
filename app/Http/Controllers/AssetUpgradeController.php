@@ -11,6 +11,8 @@ use App\Models\InventoryStock;
 use App\Models\StockMutation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Services\DocumentNumberService;
+use Carbon\Carbon;
 
 class AssetUpgradeController extends Controller
 {
@@ -273,7 +275,7 @@ class AssetUpgradeController extends Controller
                 $lineCost = round($qty * $unitCost, 2);
                 $srcType  = $p['source_type'];
 
-                $upgNumber = $this->generateUpgradeNumber($upgradeDate);
+                $upgNumber = DocumentNumberService::assetUpgrade($upgradeDate);
                 $itemId    = !empty($p['item_id']) ? (int) $p['item_id'] : null;
                 $whId      = !empty($p['warehouse_id']) ? (int) $p['warehouse_id'] : null;
                 $poId      = !empty($p['purchase_order_id']) ? (int) $p['purchase_order_id'] : null;
@@ -509,11 +511,7 @@ class AssetUpgradeController extends Controller
                 $nbvBefore     = $summaryBefore['net_book_value'];
 
                 // Generate Nomor Dokumen Pencopotan Part (UNUPG/YYYY/MM/XXXX)
-                $yearMonth = date('Y/m');
-                $lastRem = FixedAssetUpgrade::where('removal_number', 'like', "UNUPG/{$yearMonth}/%")
-                    ->orderBy('id', 'desc')->lockForUpdate()->first();
-                $nextSeq = $lastRem ? ((int) substr($lastRem->removal_number, -4)) + 1 : 1;
-                $removalNumber = "UNUPG/{$yearMonth}/" . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+                $removalNumber = DocumentNumberService::assetUpgradeRemoval($request->removed_at);
 
                 $isGoodReturn = ($request->removal_condition === 'GOOD_RETURN_STOCK');
                 $newStatus    = $isGoodReturn ? 'REMOVED_GOOD' : 'REMOVED_DEFECTIVE';

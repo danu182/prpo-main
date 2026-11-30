@@ -16,22 +16,7 @@ class VendorInvoiceController extends Controller
     // ==========================================
     // 1. GENERATE NOMOR INVOICE (PAKAI STRIP)
     // ==========================================
-    private function generateInvoiceNumber($companyId)
-    {
-        $company = \App\Models\Company::find($companyId);
-        $code = ($company && !empty($company->code)) ? strtoupper($company->code) : 'UMUM';
-        $dateStr = date('Y-m-d');
 
-        $prefix = "INV-{$code}-{$dateStr}-";
-
-        $lastInv = VendorInvoice::where('invoice_number', 'like', $prefix . '%')
-                    ->orderBy('id', 'desc')
-                    ->lockForUpdate()
-                    ->first();
-
-        $newSequence = $lastInv ? ((int) substr($lastInv->invoice_number, -4)) + 1 : 1;
-        return $prefix . str_pad($newSequence, 4, '0', STR_PAD_LEFT);
-    }
 
     // ==========================================
     // 2. TAMPILKAN INDEX & MODAL GR
@@ -346,14 +331,16 @@ class VendorInvoiceController extends Controller
         return redirect()->back()->with('success', $pesan);
     }
 
-   // ==========================================
+
+
+    // ==========================================
     // 7. BAYAR INVOICE (DENGAN MULTI ATTACHMENT DINAMIS)
     // ==========================================
     public function storePayment(Request $request, $slug)
     {
         $request->validate([
             'payment_date'     => 'required|date',
-            'payment_method'   => 'required|string', // 🔥 UBAH KEMBALI KE payment_method
+            'payment_method'   => 'required|string',
             'amount'           => 'required|numeric|min:1',
             'attachments'      => 'nullable|array',
             'attachments.*'    => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
@@ -363,32 +350,14 @@ class VendorInvoiceController extends Controller
         try {
             $invoice = VendorInvoice::where('invoice_number', $slug)->firstOrFail();
 
-            // 🔥 LOGIKA NOMOR URUT PEMBAYARAN OTOMATIS (RESET PER HARI) 🔥
-            $datePrefix = \Carbon\Carbon::parse($request->payment_date ?? now())->format('Y-m-d');
-            $prefix = 'PAY-' . $datePrefix . '-';
-
-            // Cari pembayaran terakhir di tanggal tersebut
-            $lastPayment = \App\Models\VendorPayment::where('payment_number', 'like', $prefix . '%')
-                ->orderBy('payment_number', 'desc')
-                ->first();
-
-            if ($lastPayment) {
-                // Ambil 4 digit terakhir, ubah ke angka, lalu tambah 1
-                $lastSequence = (int) substr($lastPayment->payment_number, -4);
-                $newSequence = $lastSequence + 1;
-            } else {
-                // Jika belum ada transaksi di hari itu, mulai dari 1
-                $newSequence = 1;
-            }
-
-            // Format angka menjadi 4 digit (contoh: 0001, 0002, 0010)
+            // Generate nomor pembayaran terpusat & concurrency-safe via DocumentNumberService
             $paymentNumber = DocumentNumberService::vendorPayment($invoice->company_id, $request->payment_date);
 
             $payment = \App\Models\VendorPayment::create([
                 'payment_number'    => $paymentNumber,
                 'vendor_invoice_id' => $invoice->id,
                 'payment_date'      => $request->payment_date,
-                'payment_method'    => $request->payment_method, // 🔥 SESUAIKAN DENGAN NAMA KOLOM DI DATABASE
+                'payment_method'    => $request->payment_method,
                 'bank_name'         => $request->bank_name,
                 'reference_number'  => $request->reference_number,
                 'amount'            => $request->amount,
@@ -418,7 +387,7 @@ class VendorInvoiceController extends Controller
             }
 
             // ========================================================
-            // 🔥 LOGIKA UPDATE STATUS (FIXED PRECISION) 🔥
+            // LOGIKA UPDATE STATUS (FIXED PRECISION)
             // ========================================================
             $totalPaidSoFar = round($invoice->payments()->sum('amount'), 2);
             $grandTotal     = round($invoice->grand_total, 2);
@@ -446,6 +415,7 @@ class VendorInvoiceController extends Controller
             return back()->with('error', 'Gagal mencatat pembayaran: ' . $e->getMessage());
         }
     }
+
 
     // ==========================================
     // 8. FUNGSI BARU: UPLOAD DOKUMEN INVOICE (MULTI BANYAK FILE)

@@ -14,6 +14,7 @@ use App\Models\AssetPhoto;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use App\Services\DocumentNumberService;
 
 class AssetCapitalizationController extends Controller
 {
@@ -436,18 +437,17 @@ class AssetCapitalizationController extends Controller
                         $isRetroactive = $i >= $qtyFromStock;
                         $currentAssetStatus = $isRetroactive ? $statusInUseId : $statusAvailableId;
 
-                        $year = date('Y');
-                        $month = date('m');
-                        $prefix = "AST/{$year}/{$month}/";
-                        $lastAsset = FixedAsset::where('asset_number', 'like', "{$prefix}%")->orderBy('id', 'desc')->first();
-                        $nextSeq = $lastAsset ? ((int) substr($lastAsset->asset_number, -4)) + 1 : 1;
-                        $sysAssetNumber = $prefix . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
-
                         $accountingNo = $detail['accounting_no'] ?? null;
                         $specificName = $detail['specific_name'] ?? ($poAliasName ?: $masterItem->name);
                         $acqDate      = $detail['acquisition_date'] ?? date('Y-m-d');
                         $specDetail   = $detail['notes'] ?? '';
                         $serialNumber = $detail['serial_number'] ?? null;
+
+                        $categoryId = !empty($detail['asset_category_id']) ? (int) $detail['asset_category_id'] : null;
+                        $companyId  = !empty($detail['company_id']) ? (int) $detail['company_id'] : $defaultCompanyId;
+
+                        // Generate Nomor Aset via DocumentNumberService (Contoh: AST-20261130-0001)
+                        $sysAssetNumber = DocumentNumberService::fixedAsset($acqDate, $companyId);
 
                         $aliasUnit = !empty($detail['item_alias_name'])
                             ? trim((string) $detail['item_alias_name'])
