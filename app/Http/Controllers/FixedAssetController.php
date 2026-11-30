@@ -601,14 +601,17 @@ class FixedAssetController extends Controller
             }
         }
 
-        $latestHandover = \App\Models\FixedAssetTransaction::where('fixed_asset_id', $asset->id)
-            ->where('transaction_type', 'HANDOVER')
+        $latestHandover = \App\Models\FixedAssetTransaction::where('transaction_type', 'HANDOVER')
+            ->where(function ($q) use ($asset) {
+                $q->where('fixed_asset_id', $asset->id)
+                  ->orWhereHas('details', fn($qd) => $qd->where('fixed_asset_id', $asset->id));
+            })
             ->latest()
             ->first();
 
         $documentNumber = $latestHandover
             ? $latestHandover->transaction_number
-            : 'BAST-' . now()->format('Ymd') . '-' . substr($asset->asset_number, -4);
+            : DocumentNumberService::assetTransaction('BAST', $asset->acquisition_date ?? now());
 
         $pdf = Pdf::loadView('fixed_assets.bast', compact('asset', 'signers', 'documentNumber'))
             ->setPaper('A4', 'portrait');
@@ -666,14 +669,17 @@ class FixedAssetController extends Controller
             }
         }
 
-        $latestReturn = \App\Models\FixedAssetTransaction::where('fixed_asset_id', $asset->id)
-            ->where('transaction_type', 'RETURN')
+        $latestReturn = \App\Models\FixedAssetTransaction::where('transaction_type', 'RETURN')
+            ->where(function ($q) use ($asset) {
+                $q->where('fixed_asset_id', $asset->id)
+                  ->orWhereHas('details', fn($qd) => $qd->where('fixed_asset_id', $asset->id));
+            })
             ->latest()
             ->first();
 
         $documentNumber = $latestReturn
             ? $latestReturn->transaction_number
-            : 'BAPA-' . now()->format('Ymd') . '-' . substr($asset->asset_number, -4);
+            : DocumentNumberService::assetTransaction('BAPA', now());
 
         $pdf = Pdf::loadView('fixed_assets.bapa', compact('asset', 'lastAssignee', 'signers', 'documentNumber'))
             ->setPaper('A4', 'portrait');
@@ -986,11 +992,38 @@ class FixedAssetController extends Controller
                 }
             }
 
+            // Generate nomor BAST resmi & catat transaksi serah terima jika langsung In Use
+            $bastNumber = null;
+            if ($status && $status->slug === 'in_use' && $assignedTo) {
+                $bastNumber = DocumentNumberService::assetTransaction('BAST', $formattedDate);
+
+                $trxHandover = \App\Models\FixedAssetTransaction::create([
+                    'transaction_number' => $bastNumber,
+                    'transaction_type'   => 'HANDOVER',
+                    'transaction_date'   => $formattedDate,
+                    'fixed_asset_id'     => $asset->id,
+                    'from_user_id'       => auth()->id(),
+                    'to_user_id'         => $assignedTo,
+                    'from_warehouse_id'  => $warehouseId,
+                    'to_warehouse_id'    => null,
+                    'status_id'          => $statusId,
+                    'notes'              => 'Serah terima otomatis dari Import Aset (Batch: ' . $batch->batch_number . ')',
+                    'created_by'         => auth()->id(),
+                ]);
+
+                \App\Models\FixedAssetTransactionDetail::create([
+                    'fixed_asset_transaction_id' => $trxHandover->id,
+                    'fixed_asset_id'             => $asset->id,
+                    'previous_warehouse_id'      => $warehouseId,
+                    'previous_user_id'           => null,
+                ]);
+            }
+
             \App\Models\FixedAssetHistory::create([
                 'fixed_asset_id' => $asset->id,
                 'status'         => $status ? $status->name : 'Registered',
                 'assigned_to'    => $assignedTo,
-                'notes'          => 'Di-import via Karantina (Batch: ' . $batch->batch_number . ')',
+                'notes'          => ($bastNumber ? "[{$bastNumber}] " : '') . 'Di-import via Karantina (Batch: ' . $batch->batch_number . ')',
                 'created_by'     => auth()->id()
             ]);
 
@@ -1018,7 +1051,7 @@ class FixedAssetController extends Controller
                     'qty'              => 1,
                     'balance_before'   => $balanceAfter,
                     'balance_after'    => $balanceAfter - 1,
-                    'reference_number' => 'GI-' . $batch->batch_number,
+                    'reference_number' => $bastNumber ?? ('GI-' . $batch->batch_number),
                     'notes'            => "Aset ({$assetNumber}) langsung diserahkan ke pengguna (Import)",
                     'created_by'       => auth()->id()
                 ]);
