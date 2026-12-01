@@ -12,7 +12,7 @@
         <div class="gap-2 d-flex flex-column flex-md-row align-items-md-center">
 
             {{-- TOMBOL TRIGGER MODAL PENERIMAAN BARU (KHUSUS GUDANG) --}}
-            @can('manage_gi') {{-- Sesuaikan dengan permission staf gudang Anda --}}
+            @can('manage_gi')
                 <button type="button" class="px-4 shadow-sm btn btn-success rounded-3 fw-bold text-nowrap" data-bs-toggle="modal" data-bs-target="#receiveModal">
                     <i class="bi bi-plus-lg me-1"></i> Terima Barang Baru
                 </button>
@@ -21,8 +21,7 @@
             {{-- 1. FITUR PENCARIAN (SEARCH BAR) --}}
             <form action="{{ route('gr.index') }}" method="GET" class="m-0 d-flex">
                 <div class="shadow-sm input-group">
-                    {{-- 🔥 Placeholder diupdate 🔥 --}}
-                    <input type="text" name="search" class="form-control" placeholder="Cari No. GR, PO, Vendor, Nama Barang..." value="{{ request('search') }}">
+                    <input type="text" name="search" class="form-control" placeholder="Cari No. GR, PO, Vendor, Toko, Nama Barang..." value="{{ request('search') }}">
                     <button class="px-3 btn btn-primary" type="submit" title="Cari Data">
                         <i class="bi bi-search"></i>
                     </button>
@@ -59,31 +58,67 @@
                 </div>
 
                 <div class="p-0 modal-body position-relative bg-light">
-                    {{-- 🔍 FITUR PENCARIAN LIVE DI DALAM MODAL --}}
+                    {{-- FITUR PENCARIAN LIVE DI DALAM MODAL --}}
                     <div class="p-3 bg-white border-bottom sticky-top" style="z-index: 10;">
                         <div class="shadow-sm input-group">
                             <span class="bg-white input-group-text border-end-0"><i class="bi bi-search text-muted"></i></span>
-                            {{-- 🔥 Placeholder diupdate 🔥 --}}
-                            <input type="text" id="searchInputModal" class="form-control border-start-0 ps-0 fw-semibold text-primary" placeholder="Ketik No PO, Vendor, atau Nama Barang (Live Search)...">
+                            <input type="text" id="searchInputModal" class="form-control border-start-0 ps-0 fw-semibold text-primary" placeholder="Ketik No PO, Vendor, Toko, atau Nama Barang / Alternatif...">
                         </div>
                     </div>
 
                     <div class="bg-white list-group list-group-flush" id="poListContainer" style="max-height: 450px; overflow-y: auto;">
                         @forelse($readyPOs as $po)
-                            <a href="{{ route('gr.create', $po->po_number) }}" class="p-4 list-group-item list-group-item-action border-bottom hover-bg-light po-item">
+                            @php
+                                $searchKeywords = [
+                                    $po->po_number,
+                                    optional($po->vendor)->name,
+                                    $po->vendor_sub_name,
+                                    optional($po->company)->name,
+                                ];
+
+                                $itemNames = $po->items->map(function($i) use (&$searchKeywords) {
+                                    $masterName = trim((string) (optional($i->item)->name ?? ''));
+                                    $masterCode = trim((string) (optional($i->item)->code ?? ''));
+                                    $customName = trim((string) ($i->item_name ?? ''));
+                                    $remarkName = trim((string) ($i->remark ?? ''));
+                                    $descText   = trim(strip_tags((string) ($i->description ?? '')));
+
+                                    $searchKeywords[] = $masterName;
+                                    $searchKeywords[] = $masterCode;
+                                    $searchKeywords[] = $customName;
+                                    $searchKeywords[] = $remarkName;
+                                    $searchKeywords[] = $descText;
+
+                                    $altName = '';
+                                    if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                                        $altName = $customName;
+                                    } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                                        $altName = $remarkName;
+                                    }
+
+                                    if ($masterName !== '' && $altName !== '') {
+                                        return $masterName . ' - ' . $altName;
+                                    }
+                                    return $masterName !== '' ? $masterName : $altName;
+                                })->filter()->implode(', ');
+
+                                $searchIndex = strtolower(implode(' ', array_filter($searchKeywords)));
+                            @endphp
+                            <a href="{{ route('gr.create', $po->po_number) }}"
+                               data-search="{{ $searchIndex }}"
+                               class="p-4 list-group-item list-group-item-action border-bottom hover-bg-light po-item">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
                                         <h6 class="mb-1 fw-bold text-primary">{{ $po->po_number }}</h6>
-                                        <div class="mb-1 text-dark fw-semibold"><i class="bi bi-shop me-1"></i> {{ optional($po->vendor)->name }}</div>
+                                        <div class="mb-1 text-dark fw-semibold">
+                                            <i class="bi bi-shop me-1"></i> {{ optional($po->vendor)->name }}@if(!empty($po->vendor_sub_name)) <span class="text-primary">- {{ $po->vendor_sub_name }}</span>@endif
+                                        </div>
                                         <div class="mb-1 small text-muted"><i class="bi bi-building me-1"></i> Tujuan: {{ optional($po->company)->name ?? 'Head Office' }}</div>
 
-                                        {{-- 🔥 TAMPILAN NAMA BARANG AGAR BISA DIBACA OLEH JS LIVE SEARCH 🔥 --}}
-                                        <div class="small text-muted text-truncate" style="max-width: 350px;">
+                                        {{-- TAMPILAN NAMA BARANG (MASTER - ALTERNATIF) --}}
+                                        <div class="small text-muted text-truncate" style="max-width: 450px;" title="{{ $itemNames }}">
                                             <i class="bi bi-box-seam me-1"></i>
-                                            @php
-                                                $itemNames = $po->items->map(function($i) { return optional($i->item)->name; })->filter()->implode(', ');
-                                            @endphp
-                                            <span style="font-size: 0.7rem;">Item: {{ $itemNames }}</span>
+                                            <span style="font-size: 0.75rem;">Item: {{ $itemNames }}</span>
                                         </div>
                                     </div>
                                     <div class="text-end">
@@ -104,7 +139,7 @@
                         <div id="noResultMessage" class="p-5 text-center text-muted d-none">
                             <i class="mb-3 opacity-50 bi bi-search fs-1 d-block text-secondary"></i>
                             <h6 class="fw-bold">Data tidak ditemukan.</h6>
-                            <small>Coba periksa kembali Nomor PO, Vendor, atau Nama Barang.</small>
+                            <small>Coba periksa kembali Nomor PO, Vendor, Toko, atau Nama Barang.</small>
                         </div>
                     </div>
                 </div>
@@ -116,7 +151,7 @@
     </div>
     {{-- ========================================================================= --}}
 
-    {{-- 🔥 NOTIFIKASI SUKSES DENGAN TOMBOL CETAK INSTAN 🔥 --}}
+    {{-- NOTIFIKASI SUKSES DENGAN TOMBOL CETAK INSTAN --}}
     @if(session('success'))
         <div class="p-4 mb-4 border-0 shadow-sm alert alert-success rounded-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between" role="alert">
             <div class="mb-3 d-flex align-items-center mb-md-0">
@@ -200,11 +235,13 @@
                                 {{ \Carbon\Carbon::parse($gr->received_date)->format('d M Y') }}
                             </td>
                             <td class="py-3">
-                                <a href="{{ route('po.show', $gr->purchase_order_id) }}" class="text-decoration-none fw-bold text-secondary">
+                                <a href="{{ route('po.show', optional($gr->po)->po_number ?? $gr->purchase_order_id) }}" class="text-decoration-none fw-bold text-secondary">
                                     {{ optional($gr->po)->po_number ?? '-' }}
                                 </a>
                             </td>
-                            <td class="py-3 fw-bold text-dark">{{ optional($gr->po?->vendor)->name ?? '-' }}</td>
+                            <td class="py-3 fw-bold text-dark">
+                                {{ optional($gr->po?->vendor)->name ?? '-' }}@if(!empty($gr->po?->vendor_sub_name)) <span class="text-primary">- {{ $gr->po->vendor_sub_name }}</span>@endif
+                            </td>
                             <td class="py-3">
                                 <div><small class="text-muted">DO:</small> <span class="fw-bold">{{ $gr->delivery_note_number ?? '-' }}</span></div>
                                 @if($gr->invoice_number)
@@ -217,12 +254,7 @@
                             <td class="py-3 text-end pe-4">
                                 <div class="gap-1 d-flex flex-column align-items-end">
 
-                                    {{-- 1. Tombol Cetak GR --}}
-                                    {{-- <a href="{{ route('gr.print', $gr->gr_number) }}" target="_blank" class="px-3 mb-1 shadow-sm btn btn-sm btn-primary fw-bold w-100">
-                                        <i class="bi bi-printer me-1"></i> Cetak GR
-                                    </a> --}}
-
-                                    {{-- 2. Lampiran File --}}
+                                    {{-- Lampiran File --}}
                                     @if(isset($gr->attachments) && $gr->attachments->count() > 0)
                                         @foreach($gr->attachments as $file)
                                             <a href="{{ asset('storage/' . $file->file_path) }}" target="_blank" class="btn btn-sm btn-outline-info text-start text-truncate w-100 fw-semibold" style="max-width: 150px; font-size: 0.7rem;" title="{{ $file->file_name }}">
@@ -231,7 +263,7 @@
                                         @endforeach
                                     @endif
 
-                                    {{-- 3. Logika Tagihan (Invoice) --}}
+                                    {{-- Logika Tagihan (Invoice) --}}
                                     @php
                                         if(!isset($hasInvoice)) {
                                             $hasInvoice = \App\Models\VendorInvoiceItem::whereIn('goods_receipt_item_id', $gr->items->pluck('id'))->exists();
@@ -261,7 +293,7 @@
                                         @endcan
                                     @endif
 
-                                    {{-- 4. TOMBOL BARU: RETUR BARANG (RTV) --}}
+                                    {{-- TOMBOL BARU: RETUR BARANG (RTV) --}}
                                     <a href="{{ route('rtv.create', $gr->gr_number) }}" class="px-3 mt-1 shadow-sm btn btn-sm btn-outline-danger fw-bold w-100" title="Retur Barang ke Vendor">
                                         <i class="bi bi-arrow-return-left me-1"></i> Retur RTV
                                     </a>
@@ -296,18 +328,18 @@
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
     // ==============================================================
-    // 🔍 JAVASCRIPT LIVE SEARCH UNTUK MODAL TERIMA BARANG
+    // JAVASCRIPT LIVE SEARCH UNTUK MODAL TERIMA BARANG
     // ==============================================================
     let searchInputModal = document.getElementById('searchInputModal');
     if (searchInputModal) {
-        searchInputModal.addEventListener('keyup', function() {
-            let filter = this.value.toLowerCase();
+        searchInputModal.addEventListener('input', function() {
+            let filter = this.value.toLowerCase().trim();
             let items = document.querySelectorAll('.po-item');
             let visibleCount = 0;
 
             items.forEach(function(item) {
-                let text = item.innerText.toLowerCase();
-                if (text.includes(filter)) {
+                let text = (item.getAttribute('data-search') || item.innerText || '').toLowerCase();
+                if (filter === '' || text.includes(filter)) {
                     item.classList.remove('d-none');
                     visibleCount++;
                 } else {
@@ -422,7 +454,7 @@
 <script>
     document.addEventListener("DOMContentLoaded", function() {
 
-        // 🔥 TANGKAP URL PRINT DARI CONTROLLER 🔥
+        // TANGKAP URL PRINT DARI CONTROLLER
         @if(session('print_url'))
             Swal.fire({
                 title: 'Penerimaan Berhasil! 🎉',
@@ -436,7 +468,6 @@
                 allowOutsideClick: false
             }).then((result) => {
                 if (result.isConfirmed) {
-                    // LANGSUNG BUKA URL YANG DIKIRIM CONTROLLER DI TAB BARU
                     let printUrl = "{!! session('print_url') !!}";
                     window.open(printUrl, "_blank");
                 }

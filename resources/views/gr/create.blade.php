@@ -8,7 +8,10 @@
         <div>
             <h4 class="mb-0 fw-bold text-dark"><i class="bi bi-box-seam me-2 text-success"></i>Penerimaan Barang (Goods Receipt)</h4>
             <div class="mt-1 text-muted small">
-                Terima barang untuk PO <strong class="text-primary">{{ $po->po_number }}</strong> dari Vendor <strong class="text-dark">{{ optional($po->vendor)->name }}</strong>.
+                Terima barang untuk PO <strong class="text-primary">{{ $po->po_number }}</strong> dari Vendor
+                <strong class="text-dark">
+                    {{ optional($po->vendor)->name }}@if(!empty($po->vendor_sub_name)) <span class="text-primary">- {{ $po->vendor_sub_name }}</span>@endif
+                </strong>.
             </div>
         </div>
         <a href="{{ route('po.show', $po->po_number) }}" class="bg-white shadow-sm btn btn-outline-secondary rounded-pill fw-bold">
@@ -96,27 +99,48 @@
                         @php
                             $masterItem = $item->item ?? $item;
                             $baseUomId = optional($masterItem)->uom_id;
-                            $baseUomName =$item->base_uom_name ?? 'PCS';
+                            $baseUomName = $item->base_uom_name ?? 'PCS';
 
-                            $poConvFactor =$item->po_conv_factor ?? 1;
+                            $poConvFactor = $item->po_conv_factor ?? 1;
                             $poUomDisplay = $item->uom ?? $baseUomName;
                             $cleanPoUomName = $item->clean_po_uom ?? $baseUomName;
-                            $poUomIdSafe =$item->uom_id_safe ?? null;
+                            $poUomIdSafe = $item->uom_id_safe ?? null;
 
                             $qtyPesanPo = (float)($item->qty_ordered ?? $item->qty ?? 0);
                             $qtySudahTerimaPo = (float)($item->qty_received ?? 0);
-                            $qtySisaPo = max(0, $qtyPesanPo -$qtySudahTerimaPo);
+                            $qtySisaPo = max(0, $qtyPesanPo - $qtySudahTerimaPo);
 
                             $maxBaseQty = $qtySisaPo * $poConvFactor;
 
                             $isTrackable = $masterItem?->is_asset || $masterItem?->is_trackable;
                             $finalDesc = $item->final_description ?? '-';
 
-                            $expectedWhId = '';$warehousesList = isset($warehouses) ?$warehouses : [];
+                            // Format 1 Baris: Nama Master - Nama Alternatif
+                            $masterName = trim((string) (optional($masterItem)->name ?? ''));
+                            $customName = trim((string) ($item->item_name ?? ''));
+                            $remarkName = trim((string) ($item->remark ?? ''));
+
+                            $altName = '';
+                            if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                                $altName = $customName;
+                            } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                                $altName = $remarkName;
+                            }
+
+                            if ($masterName !== '' && $altName !== '') {
+                                $fullItemTitle = $masterName . ' - ' . $altName;
+                            } elseif ($masterName !== '') {
+                                $fullItemTitle = $masterName;
+                            } else {
+                                $fullItemTitle = $altName !== '' ? $altName : 'Unknown Item';
+                            }
+
+                            $expectedWhId = '';
+                            $warehousesList = isset($warehouses) ? $warehouses : [];
                             if (!empty($finalDesc) && count($warehousesList) > 0) {
                                 foreach ($warehousesList as $w) {
-                                    if (str_contains($finalDesc,$w->name)) {
-                                        $expectedWhId =$w->id;
+                                    if (str_contains($finalDesc, $w->name)) {
+                                        $expectedWhId = $w->id;
                                         break;
                                     }
                                 }
@@ -126,16 +150,22 @@
                         <tr class="item-row" id="row_{{ $index }}">
                             <td class="py-3 ps-4">
                                 <input type="hidden" name="items[{{ $item->id }}][item_id]" value="{{ $masterItem->id ?? '' }}">
-                                <div class="mb-1 fw-bold text-dark">{{ $item->item_name ?? $masterItem->name ?? 'Unknown Item' }}</div>
+                                <div class="mb-1 fw-bold text-dark">{{ $fullItemTitle }}</div>
                                 <span class="border badge bg-secondary-subtle text-secondary border-secondary-subtle">{{ $masterItem->code ?? '-' }}</span>
                                 @if($isTrackable)
                                     <span class="border badge bg-warning-subtle text-warning-emphasis border-warning"><i class="bi bi-upc-scan me-1"></i>Wajib Lacak (SN)</span>
                                 @endif
 
-                                @if(!empty($finalDesc) &&$finalDesc !== '-' && $finalDesc !== ($masterItem->name ?? ''))
+                                @if(!empty($finalDesc) && $finalDesc !== '-' && $finalDesc !== ($masterItem->name ?? ''))
                                     <div class="p-2 mt-2 border rounded shadow-sm border-info-subtle bg-info-subtle text-dark" style="font-size: 0.75rem;">
                                         <div class="mb-1 fw-bold text-info-emphasis"><i class="bi bi-info-circle-fill me-1"></i> Catatan & Alokasi:</div>
                                         {!! nl2br(e($finalDesc)) !!}
+                                    </div>
+                                @endif
+
+                                @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                                    <div class="mt-1 text-secondary" style="font-size: 0.75rem;">
+                                        <strong>Remark:</strong> {{ $remarkName }}
                                     </div>
                                 @endif
                             </td>
@@ -152,9 +182,9 @@
 
                             <td>
                                 <div class="mb-1 shadow-sm input-group input-group-sm">
-                                    <input type="number" name="items[{{ $item->id }}][qty_received]" id="qty-input-{{ $index }}" class="text-center form-control fw-bold text-success qty-input" value="0" min="0" max="{{ $qtySisaPo }}" step="0.01" oninput="checkMaxQty({{ $index }}, {{$isTrackable ? 'true' : 'false' }})">
+                                    <input type="number" name="items[{{ $item->id }}][qty_received]" id="qty-input-{{ $index }}" class="text-center form-control fw-bold text-success qty-input" value="0" min="0" max="{{ $qtySisaPo }}" step="0.01" oninput="checkMaxQty({{ $index }}, {{ $isTrackable ? 'true' : 'false' }})">
 
-                                    <select name="items[{{ $item->id }}][uom_id]" id="uom-select-{{ $index }}" class="form-select border-success bg-success-subtle text-success fw-bold uom-selector" style="max-width: 140px;" data-current-conv="{{ $poConvFactor }}" onchange="changeUom(this, {{ $index }}, {{$maxBaseQty }})">
+                                    <select name="items[{{ $item->id }}][uom_id]" id="uom-select-{{ $index }}" class="form-select border-success bg-success-subtle text-success fw-bold uom-selector" style="max-width: 140px;" data-current-conv="{{ $poConvFactor }}" onchange="changeUom(this, {{ $index }}, {{ $maxBaseQty }})">
                                         <option value="{{ $poUomIdSafe ?? '' }}" data-name="{{ $poUomDisplay }}" data-conv="{{ $poConvFactor }}" selected>{{ $poUomDisplay }} [PO]</option>
 
                                         @if($poConvFactor != 1)
@@ -166,11 +196,11 @@
                                                 @php
                                                     $altConv = (float)$altUom->conversion_qty;
                                                     $altVal = $altUom->uom_id ?? $altUom->id;
-                                                    $safeAltVal = $altVal . '_' .$loop->iteration;
+                                                    $safeAltVal = $altVal . '_' . $loop->iteration;
                                                 @endphp
-                                                @if($altConv != 1 && !($altConv ==$poConvFactor && strtoupper(trim($altUom->uom_name)) === strtoupper($cleanPoUomName)))
-                                                    <option value="{{ $altUom->id }}" data-name="{{ strtoupper($altUom->uom_name) }} (ISI: {{$altConv }} {{ $baseUomName }})" data-conv="{{ $altConv }}">
-                                                        {{ strtoupper($altUom->uom_name) }} (ISI: {{$altConv }})
+                                                @if($altConv != 1 && !($altConv == $poConvFactor && strtoupper(trim($altUom->uom_name)) === strtoupper($cleanPoUomName)))
+                                                    <option value="{{ $altUom->id }}" data-name="{{ strtoupper($altUom->uom_name) }} (ISI: {{ $altConv }} {{ $baseUomName }})" data-conv="{{ $altConv }}">
+                                                        {{ strtoupper($altUom->uom_name) }} (ISI: {{ $altConv }})
                                                     </option>
                                                 @endif
                                             @endforeach
@@ -192,11 +222,13 @@
                                         @foreach ($warehousesList as $indexWh => $wh)
                                             @php
                                                 $isSelected = '';
-                                                if ($expectedWhId == $wh->id) {$isSelected = 'selected';
-                                                } elseif ($expectedWhId == '' && $indexWh === 0) {$isSelected = 'selected';
+                                                if ($expectedWhId == $wh->id) {
+                                                    $isSelected = 'selected';
+                                                } elseif ($expectedWhId == '' && $indexWh === 0) {
+                                                    $isSelected = 'selected';
                                                 }
                                             @endphp
-                                            <option value="{{ $wh->id }}" {{ $isSelected }}>{{$wh->name }}</option>
+                                            <option value="{{ $wh->id }}" {{ $isSelected }}>{{ $wh->name }}</option>
                                         @endforeach
                                     @endif
                                 </select>

@@ -144,10 +144,22 @@
         tr.innerHTML = `
             <td class="py-3 ps-4">
                 <select name="items[${rowCount}][item_id]" class="form-select form-select-sm item-select" required></select>
-                <div class="mt-2 text-muted small stock-info" id="stock_info_${rowCount}"></div>
-                <div class="mt-2 input-group input-group-sm d-none" id="specific_name_container_${rowCount}">
-                    <span class="input-group-text bg-light text-muted" style="font-size: 0.7rem;">Nama Spesifik (Pilih dari Riwayat)</span>
-                    <select name="items[${rowCount}][item_name]" class="form-select fw-bold text-primary name-select" id="specific_name_${rowCount}"></select>
+                <div class="mt-2 d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <div class="text-muted small stock-info" id="stock_info_${rowCount}"></div>
+                    <div class="form-check form-switch d-none" id="track_toggle_wrap_${rowCount}">
+                        <input class="form-check-input track-toggle" type="checkbox" role="switch"
+                               name="items[${rowCount}][is_tracked]" value="1" id="track_toggle_${rowCount}"
+                               onchange="toggleRowTracking(${rowCount})">
+                        <label class="form-check-label fw-bold text-primary" style="font-size: 0.72rem;" for="track_toggle_${rowCount}">
+                            <i class="bi bi-shield-check me-1"></i>Lacak & BAST
+                        </label>
+                    </div>
+                </div>
+                <div class="mt-2 d-none" id="specific_name_container_${rowCount}">
+                    <label class="mb-1 fw-bold text-muted d-block" style="font-size: 0.68rem;">
+                        <i class="bi bi-tag-fill text-primary me-1"></i>Nama Spesifik / Alternatif:
+                    </label>
+                    <select name="items[${rowCount}][item_name]" class="form-select form-select-sm fw-bold text-primary name-select" id="specific_name_${rowCount}"></select>
                 </div>
             </td>
             <td class="py-3">
@@ -164,8 +176,19 @@
                 </div>
 
                 <div class="mt-2 sn-container d-none" id="sn_container_${rowCount}">
-                    <label class="mb-1 fw-bold text-warning-emphasis" style="font-size: 0.65rem;"><i class="bi bi-upc-scan me-1"></i>Pilih Serial Number (Wajib)</label>
+                    <label class="mb-1 fw-bold text-warning-emphasis" style="font-size: 0.65rem;" id="sn_label_${rowCount}">
+                        <i class="bi bi-upc-scan me-1"></i>Pilih Serial Number
+                    </label>
                     <select class="form-select form-select-sm sn-select" id="sn_${rowCount}" multiple="multiple"></select>
+                </div>
+
+                <div class="mt-2 manual-sn-container d-none" id="manual_sn_container_${rowCount}">
+                    <label class="mb-1 fw-bold text-primary" style="font-size: 0.65rem;">
+                        <i class="bi bi-qr-code me-1"></i>No. Seri / Identitas Unit (Opsional, pisah koma)
+                    </label>
+                    <input type="text" name="items[${rowCount}][manual_sn]" id="manual_sn_${rowCount}"
+                           class="form-control form-control-sm border-primary-subtle"
+                           placeholder="Kosongkan untuk kode INV otomatis...">
                 </div>
             </td>
             <td class="py-3">
@@ -180,7 +203,7 @@
     }
 
     function removeRow(btn) {
-        if(document.querySelectorAll('.item-row').length > 1) {
+        if (document.querySelectorAll('.item-row').length > 1) {
             btn.closest('tr').remove();
         } else {
             Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: 'Minimal 1 barang harus ada!', showConfirmButton: false, timer: 3000 });
@@ -191,9 +214,45 @@
         let input = document.getElementById(`qty_${rowId}`);
         let max = parseFloat(input.getAttribute('max')) || 0;
         let val = parseFloat(input.value) || 0;
-
         if (val > max) {
             input.value = max;
+        }
+    }
+
+    // Toggle Lacak Per Baris (Bisa dinyalakan/dimatikan user saat membuat GI)
+    function toggleRowTracking(rowId) {
+        let tr = $(`#row_${rowId}`);
+        let isChecked = $(`#track_toggle_${rowId}`).is(':checked');
+        let mode = tr.attr('data-item-mode'); // 'asset', 'serial', atau 'bulk'
+
+        if (mode === 'asset') {
+            // Aset tetap selalu wajib dilacak
+            $(`#track_toggle_${rowId}`).prop('checked', true);
+            return;
+        }
+
+        if (mode === 'serial') {
+            if (isChecked) {
+                $(`#qty_label_${rowId}`).html('Kuantitas Keluar <span class="badge bg-warning text-dark ms-1" style="font-size:0.55rem;">(Otomatis)</span>');
+                $(`#qty_${rowId}`).attr('readonly', 'readonly').addClass('bg-light text-muted');
+                $(`#sn_container_${rowId}`).removeClass('d-none');
+                $(`#sn_${rowId}`).attr('required', 'required');
+                let count = $(`#sn_${rowId}`).val() ? $(`#sn_${rowId}`).val().length : '';
+                $(`#qty_${rowId}`).val(count);
+            } else {
+                $(`#qty_label_${rowId}`).text('Kuantitas Keluar');
+                $(`#qty_${rowId}`).removeAttr('readonly').removeClass('bg-light text-muted');
+                $(`#sn_container_${rowId}`).addClass('d-none');
+                $(`#sn_${rowId}`).removeAttr('required').val(null).trigger('change');
+            }
+        } else {
+            // Mode barang biasa (bulk): tampilkan/sembunyikan input identitas unit / SN opsional
+            if (isChecked) {
+                $(`#manual_sn_container_${rowId}`).removeClass('d-none');
+            } else {
+                $(`#manual_sn_container_${rowId}`).addClass('d-none');
+                $(`#manual_sn_${rowId}`).val('');
+            }
         }
     }
 
@@ -212,7 +271,7 @@
                 delay: 250,
                 data: function(params) {
                     return {
-                        search: params.term, // 🔍 Ini yang memungkinkan Live Search langsung dari ketikan user
+                        search: params.term,
                         item_id: $(`#row_${rowId} .item-select`).val(),
                         warehouse_id: $('#warehouse_id').val()
                     };
@@ -227,7 +286,7 @@
     function initSelect2(rowId) {
         $(`#row_${rowId} .item-select`).select2({
             theme: 'bootstrap-5',
-            placeholder: 'Ketik Kode / Nama Barang...',
+            placeholder: 'Ketik Kode / Nama Barang / Alternatif...',
             ajax: {
                 url: '{{ route("goods-issues.search_items") }}',
                 dataType: 'json',
@@ -244,45 +303,52 @@
             }
         }).on('select2:select', function(e) {
             let data = e.params.data;
+            let tr = $(`#row_${rowId}`);
 
             let isAsset = (data.is_asset == 1 || data.is_asset === true || data.is_asset === '1');
             let isTrackable = (data.is_trackable == 1 || data.is_trackable === true || data.is_trackable === '1');
-
             let hasAssetStock = (parseInt(data.available_asset) > 0);
             let hasBulkStock = (parseInt(data.available_bulk) > 0);
+            let hasSerialStock = (parseInt(data.available_serials || 0) > 0);
 
             $(`#stock_info_${rowId}`).html(`<span class="shadow-sm badge bg-success">Stok Tersedia: ${data.stock}</span>`);
             $(`#uom_${rowId}`).text(data.base_uom_name);
             $(`#max_qty_${rowId}`).text(data.stock);
+            $(`#qty_${rowId}`).attr('data-global-max', data.stock).attr('max', data.stock).val('');
 
-            $(`#qty_${rowId}`).attr('data-global-max', data.stock);
-            $(`#qty_${rowId}`).attr('max', data.stock).val('');
-
+            // Dropdown Nama Spesifik / Alternatif
             let nameSelect = $(`#specific_name_${rowId}`);
+            if (nameSelect.hasClass('select2-hidden-accessible')) {
+                nameSelect.select2('destroy');
+            }
             nameSelect.empty();
-            if(data.historical_names && data.historical_names.length > 0) {
-                data.historical_names.forEach(function(name) {
-                    let newOption = new Option(name, name, false, false);
-                    nameSelect.append(newOption);
+            if (data.historical_names && data.historical_names.length > 0) {
+                data.historical_names.forEach(function(name, idx) {
+                    nameSelect.append(new Option(name, name, idx === 0, idx === 0));
                 });
             } else {
                 nameSelect.append(new Option(data.raw_name, data.raw_name, true, true));
             }
-            nameSelect.trigger('change');
+            nameSelect.select2({ theme: 'bootstrap-5', tags: true, width: '100%' });
             $(`#specific_name_container_${rowId}`).removeClass('d-none');
 
-            // 1. Reset Semua Tampilan & Matikan Event Lama
+            // Reset tampilan
             $(`#qty_label_${rowId}`).text('Kuantitas Keluar');
             $(`#qty_container_${rowId}`).removeClass('d-none');
             $(`#qty_${rowId}`).attr('required', 'required').removeAttr('readonly').removeClass('bg-light text-muted');
-
             $(`#sn_container_${rowId}`).addClass('d-none');
-            $(`#sn_${rowId}`).removeAttr('required').off('change.auto_sync'); // Matikan auto-sync sblmnya
+            $(`#sn_${rowId}`).removeAttr('required').off('change.auto_sync');
+            $(`#manual_sn_container_${rowId}`).addClass('d-none');
+            $(`#manual_sn_${rowId}`).val('');
             $(`#batch_${rowId}`).closest('td').find('.select2').removeClass('opacity-50').css('pointer-events', 'auto');
 
-            // 2. LOGIKA KEPUTUSAN
+            // Tampilkan toggle Lacak & BAST pada setiap item
+            $(`#track_toggle_wrap_${rowId}`).removeClass('d-none');
+
             if (isAsset && hasAssetStock) {
-                // KONDISI A: ASET TETAP MURNI (Sembunyikan Qty)
+                tr.attr('data-item-mode', 'asset');
+                $(`#track_toggle_${rowId}`).prop('checked', true);
+
                 $(`#qty_container_${rowId}`).addClass('d-none');
                 $(`#qty_${rowId}`).removeAttr('required');
 
@@ -292,8 +358,10 @@
 
                 initSnSelect2(rowId, '{{ route("goods-issues.search_assets") }}', 'Ketik / Cari Aset Tetap di sini...');
 
-            } else if (hasBulkStock && (isTrackable || isAsset)) {
-                // KONDISI B: BARANG BER-SN (Qty MUNCUL TAPI DIKUNCI, AUTO-SYNC AKTIF!)
+            } else if (hasBulkStock && (isTrackable || isAsset || hasSerialStock)) {
+                tr.attr('data-item-mode', 'serial');
+                $(`#track_toggle_${rowId}`).prop('checked', true);
+
                 $(`#qty_label_${rowId}`).html('Kuantitas Keluar <span class="badge bg-warning text-dark ms-1" style="font-size:0.55rem;">(Otomatis)</span>');
                 $(`#qty_${rowId}`).attr('readonly', 'readonly').addClass('bg-light text-muted').val('');
 
@@ -302,7 +370,6 @@
 
                 initSnSelect2(rowId, '{{ route("goods-issues.search_sns") }}', 'Ketik Serial Number di sini untuk mencari...');
 
-                // 🔥 KUNCI: SYNC QTY DENGAN JUMLAH SN YANG DIPILIH 🔥
                 $(`#sn_${rowId}`).on('change.auto_sync', function() {
                     let count = $(this).val() ? $(this).val().length : '';
                     $(`#qty_${rowId}`).val(count);
@@ -310,12 +377,14 @@
                 });
 
             } else {
-                // KONDISI C: BARANG BIASA
+                // Barang biasa: default tidak dilacak, tapi user BISA menyalakan toggle Lacak & BAST kapan saja
+                tr.attr('data-item-mode', 'bulk');
+                $(`#track_toggle_${rowId}`).prop('checked', false);
                 $(`#batch_${rowId}`).val(null).trigger('change');
             }
         });
 
-        // 🔥 SELECT2 BATCH MODE
+        // SELECT2 BATCH MODE
         $(`#row_${rowId} .batch-select`).select2({
             theme: 'bootstrap-5',
             placeholder: '⚡ Mode Otomatis (FIFO)',
@@ -339,7 +408,6 @@
         }).on('select2:select', function(e) {
             let data = e.params.data;
             let qtyInput = $(`#qty_${rowId}`);
-
             if (data.id === '') {
                 let globalMax = qtyInput.attr('data-global-max');
                 $(`#max_qty_${rowId}`).text(globalMax);
@@ -349,11 +417,11 @@
                 qtyInput.attr('max', data.sisa);
             }
             checkMax(rowId);
-        }).on('select2:clear', function(e) {
-             let qtyInput = $(`#qty_${rowId}`);
-             let globalMax = qtyInput.attr('data-global-max');
-             $(`#max_qty_${rowId}`).text(globalMax);
-             qtyInput.attr('max', globalMax);
+        }).on('select2:clear', function() {
+            let qtyInput = $(`#qty_${rowId}`);
+            let globalMax = qtyInput.attr('data-global-max');
+            $(`#max_qty_${rowId}`).text(globalMax);
+            qtyInput.attr('max', globalMax);
         });
     }
 
@@ -402,4 +470,7 @@
         });
     }
 </script>
+
+
+
 @endpush

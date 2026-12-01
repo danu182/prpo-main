@@ -42,30 +42,42 @@
         .sn-list { margin: 4px 0 0 15px; padding: 0; font-family: monospace; font-size: 7.5pt; }
         .sn-list li { margin-bottom: 2px; }
 
-        /* 🔥 FITUR PEMISAH HALAMAN (PAGE BREAK) 🔥 */
+        /* FITUR PEMISAH HALAMAN (PAGE BREAK) */
         .page-break { page-break-after: always; }
     </style>
 </head>
 <body>
+    @php
+        $po = $gr->purchaseOrder;
+        $vendorName = $po?->vendor?->name ?? '-';
+        $vendorSubName = trim((string) ($po?->vendor_sub_name ?? ''));
+        $fullVendorDisplay = $vendorSubName !== '' ? "{$vendorName} - {$vendorSubName}" : $vendorName;
+
+        $namaPenerima = $gr->receiver_name_display
+            ?? $gr->receiver?->name
+            ?? ($gr->received_by ? \Illuminate\Support\Facades\DB::table('users')->where('id', $gr->received_by)->value('name') : null)
+            ?? '-';
+
+        $rawReceiptDate = $gr->received_date ?? $gr->receipt_date ?? $gr->created_at;
+    @endphp
 
     <footer>
         Dokumen GR: {{ $gr->gr_number }} &nbsp; | &nbsp; Dicetak pada: {{ date('d-m-Y H:i') }} &nbsp; | &nbsp; <span class="pagenum"></span>
     </footer>
 
-    {{-- 🔥 LOOPING PER GUDANG 🔥 --}}
+    {{-- LOOPING PER GUDANG --}}
     @foreach($groupedItems as $warehouseName => $items)
 
     <div class="page-container">
         <table class="header-table">
             <tr>
                 <td width="60%">
-                    <h2 class="company-name">{{ $gr->purchaseOrder?->company?->name ?? 'PERUSAHAAN' }}</h2>
-                    <div class="company-address">{{ $gr->purchaseOrder?->company?->address ?? 'Alamat perusahaan belum diatur' }}</div>
+                    <h2 class="company-name">{{ $po?->company?->name ?? 'PERUSAHAAN' }}</h2>
+                    <div class="company-address">{{ $po?->company?->address ?? 'Alamat perusahaan belum diatur' }}</div>
                 </td>
                 <td width="40%" style="text-align: right;">
                     <h2 class="doc-title">GOODS RECEIPT NOTE</h2>
                     <div class="doc-number">No: {{ $gr->gr_number }}</div>
-                    {{-- Beri tanda khusus jika ini dokumen distribusi --}}
                     @if(count($groupedItems) > 1)
                     <div style="margin-top: 5px; font-size: 9pt; color: #d9534f; font-weight: bold;">[ DISTRIBUSI : {{ strtoupper($warehouseName) }} ]</div>
                     @endif
@@ -75,15 +87,15 @@
 
         <table class="info-table">
             <tr>
-                <td class="label">No. Surat Jalan</td><td class="colon">:</td><td class="val">{{ $gr->delivery_note_number }}</td>
-                <td class="label">Vendor Pengirim</td><td class="colon">:</td><td class="val">{{ $gr->purchaseOrder?->vendor?->name ?? '-' }}</td>
+                <td class="label">No. Surat Jalan</td><td class="colon">:</td><td class="val">{{ $gr->delivery_note_number ?? '-' }}</td>
+                <td class="label">Vendor Pengirim</td><td class="colon">:</td><td class="val">{{ $fullVendorDisplay }}</td>
             </tr>
             <tr>
-                <td class="label">Referensi PO</td><td class="colon">:</td><td class="val">{{ $gr->purchaseOrder?->po_number ?? '-' }}</td>
-                <td class="label">Diterima Oleh</td><td class="colon">:</td><td class="val">{{ optional($gr->creator)->name ?? '-' }}</td>
+                <td class="label">Referensi PO</td><td class="colon">:</td><td class="val">{{ $po?->po_number ?? '-' }}</td>
+                <td class="label">Diterima Oleh</td><td class="colon">:</td><td class="val">{{ $namaPenerima }}</td>
             </tr>
             <tr>
-                <td class="label">Tanggal Terima</td><td class="colon">:</td><td class="val">{{ \Carbon\Carbon::parse($gr->receipt_date)->translatedFormat('d F Y') }}</td>
+                <td class="label">Tanggal Terima</td><td class="colon">:</td><td class="val">{{ \Carbon\Carbon::parse($rawReceiptDate)->translatedFormat('d F Y') }}</td>
                 <td class="label">Gudang Penerima</td><td class="colon">:</td><td class="val" style="color: #0056b3;">{{ $warehouseName }}</td>
             </tr>
             <tr>
@@ -110,50 +122,51 @@
                     $isAsset = optional($item->item)->is_asset;
                     $qtyReturned = (float) ($item->qty_returned ?? 0);
 
-                    // LOGIKA CERDAS UOM & NAMA SPESIFIK
                     $poItem = $item->purchaseOrderItem;
                     $masterItem = $item->item;
 
-                    $itemName = $poItem?->item_name ?? $masterItem?->name ?? '-';
-                    $baseUomName = optional($masterItem->uom)->name ?? 'PCS';
+                    // Format 1 Baris: Nama Master - Nama Alternatif
+                    $masterName = trim((string) ($masterItem?->name ?? ''));
+                    $customName = trim((string) ($poItem?->item_name ?? ''));
+                    $remarkName = trim((string) ($poItem?->remark ?? ''));
 
-                    $poUomName = $baseUomName;
-                    $poUomId = $poItem?->uom_id ?? $poItem?->item_uom_id ?? null;
+                    $altName = '';
+                    if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                        $altName = $customName;
+                    } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                        $altName = $remarkName;
+                    }
 
-                    if (!empty($poUomId) && optional($masterItem)->itemUoms) {
-                        $altUom = collect($masterItem->itemUoms)->where('id', $poUomId)->first();
-                        if ($altUom) {
-                            $poUomName = $altUom->uom_name ?? $altUom->name ?? $poUomName;
-                        }
+                    if ($masterName !== '' && $altName !== '') {
+                        $fullItemTitle = $masterName . ' - ' . $altName;
+                    } elseif ($masterName !== '') {
+                        $fullItemTitle = $masterName;
                     } else {
-                        $rawPoUom = $poItem?->uom;
-                        if (is_string($rawPoUom) && str_starts_with(trim($rawPoUom), '{')) {
-                            $parsed = json_decode($rawPoUom);
-                            $poUomName = $parsed->name ?? $parsed->code ?? $baseUomName;
-                        } elseif (is_string($rawPoUom) && !is_numeric($rawPoUom) && trim($rawPoUom) !== '') {
-                            $poUomName = $rawPoUom;
-                        }
+                        $fullItemTitle = $altName !== '' ? $altName : '-';
                     }
 
-                    $uomDatang = $item->uom ?? $poUomName;
-                    if (is_string($uomDatang) && str_starts_with(trim($uomDatang), '{')) {
-                        $parsedGr = json_decode($uomDatang);
-                        $uomDatang = $parsedGr->name ?? $parsedGr->code ?? $poUomName;
-                    }
+                    $baseUomName = optional($masterItem->uom)->name ?? 'PCS';
+                    $poUomName = $item->clean_po_uom_name ?? $baseUomName;
+                    $uomDatang = $item->clean_uom_name ?? $item->uom ?? $poUomName;
 
                     $rawDesc = $poItem?->description ?? '';
                     $cleanDesc = strip_tags(str_replace(['</li>', '</p>', '<br>', '<br/>'], [', ', ' ', ' ', ' '], $rawDesc));
                     $cleanDesc = str_replace('&nbsp;', ' ', $cleanDesc);
                     $cleanDesc = rtrim(trim($cleanDesc), ',');
+
+                    $snList = $item->sn_list ?? $item->registered_sns ?? [];
                 @endphp
                 <tr style="{{ $qtyReturned > 0 ? 'background-color: #fafafa;' : '' }}">
                     <td style="text-align: center;">{{ $idx + 1 }}</td>
                     <td>
-                        <strong style="text-transform: uppercase;">{{ $itemName }}</strong><br>
+                        <strong style="text-transform: uppercase;">{{ $fullItemTitle }}</strong><br>
                         <span style="font-size: 7.5pt; color: #444;">{{ $masterItem?->code ?? '-' }}</span>
                         @if($isAsset) <span style="font-size: 7.5pt; font-weight: bold; color: #000;">[ASET]</span> @endif
-                        @if($cleanDesc && $cleanDesc !== '-')
+                        @if($cleanDesc && $cleanDesc !== '-' && strcasecmp($cleanDesc, $masterName) !== 0)
                             <div style="font-size: 7.5pt; color: #555; margin-top: 3px;">Spec: {{ \Illuminate\Support\Str::limit($cleanDesc, 100) }}</div>
+                        @endif
+                        @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                            <div style="font-size: 7.5pt; color: #333; margin-top: 2px;">Remark: {{ $remarkName }}</div>
                         @endif
                     </td>
                     <td style="text-align: center;">
@@ -177,11 +190,11 @@
                             <div style="font-style: italic; margin-bottom: 4px;">{{ trim(strip_tags($item->notes)) }}</div>
                         @endif
 
-                        @if(!empty($item->registered_sns))
+                        @if(!empty($snList) && count($snList) > 0)
                             <div style="background-color: #f9f9f9; padding: 4px; border: 1px solid #eee;">
-                                <strong>SN Terdaftar:</strong>
+                                <strong>SN Terdaftar ({{ count($snList) }} Unit):</strong>
                                 <ul class="sn-list">
-                                    @foreach($item->registered_sns as $sn)
+                                    @foreach($snList as $sn)
                                         <li>{{ $sn }}</li>
                                     @endforeach
                                 </ul>
@@ -208,13 +221,13 @@
                 <td>
                     <div class="sign-title">Diterima Oleh (Gudang),</div>
                     <div class="sign-space"></div>
-                    <div class="sign-name">{{ optional($gr->creator)->name ?? '-' }}</div>
+                    <div class="sign-name">{{ $namaPenerima }}</div>
                 </td>
             </tr>
         </table>
     </div>
 
-    {{-- 🔥 JIKA BUKAN GUDANG TERAKHIR, POTONG HALAMAN DI SINI 🔥 --}}
+    {{-- JIKA BUKAN GUDANG TERAKHIR, POTONG HALAMAN DI SINI --}}
     @if(!$loop->last)
         <div class="page-break"></div>
     @endif

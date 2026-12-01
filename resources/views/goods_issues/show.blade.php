@@ -90,9 +90,10 @@
                     <i class="bi bi-printer-fill me-1"></i> Cetak Bukti Keluar
                 </a>
 
-                <a href="{{ route('goods-issues.bast', $gi->gi_number) }}" target="_blank" class="px-3 shadow-sm btn btn-danger rounded-pill fw-bold">
-                    <i class="bi bi-file-earmark-check-fill me-1"></i> Cetak BAST
-                </a>
+                {{-- Tombol Trigger Modal BAST --}}
+                <button type="button" class="btn btn-primary fw-bold rounded-pill shadow-sm" data-bs-toggle="modal" data-bs-target="#bastSignerModal">
+                    <i class="bi bi-file-earmark-check me-1"></i> Cetak BAST / Serah Terima
+                </button>
             @else
                 <span class="px-4 py-2 border border-2 shadow-sm badge bg-danger rounded-pill fs-6 border-danger d-flex align-items-center">
                     <i class="bi bi-ban me-2"></i> DOKUMEN VOID (BATAL)
@@ -383,10 +384,105 @@
     @endif
 
 </div>
+
+
+{{-- MODAL KONFIGURASI PENANDATANGAN & SAKSI BAST --}}
+<div class="modal fade" id="bastSignerModal" tabindex="-1" aria-labelledby="bastSignerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ route('goods-issues.bast', $gi->gi_number) }}" method="GET" target="_blank" class="border-0 shadow-lg modal-content rounded-4">
+            <div class="py-3 text-white border-0 modal-header bg-primary rounded-top-4">
+                <h5 class="modal-title fw-bold" id="bastSignerModalLabel">
+                    <i class="bi bi-pen me-2"></i>Pengaturan Penandatangan BAST
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <div class="p-4 modal-body">
+                <div class="mb-3">
+                    <label class="form-label small fw-bold text-dark">Pihak Pertama (Yang Menyerahkan) <span class="text-danger">*</span></label>
+                    <select name="p1_id" class="form-select form-select-sm" required>
+                        @foreach($users as $u)
+                            <option value="{{ $u->id }}" {{ ($gi->issued_by ?? auth()->id()) == $u->id ? 'selected' : '' }}>
+                                {{ $u->name }} {{ optional($u->department)->name ? '(' . $u->department->name . ')' : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold text-dark">Pihak Kedua (Yang Menerima) <span class="text-danger">*</span></label>
+                    <select name="p2_id" class="form-select form-select-sm" required>
+                        @foreach($users as $u)
+                            <option value="{{ $u->id }}" {{ strcasecmp($u->name, $gi->requester_name) === 0 ? 'selected' : '' }}>
+                                {{ $u->name }} {{ optional($u->department)->name ? '(' . $u->department->name . ')' : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <div class="mb-1 d-flex justify-content-between align-items-center">
+                        <label class="mb-0 form-label small fw-bold text-dark">Saksi / Mengetahui (Opsional)</label>
+                        <button type="button" class="px-2 py-0 btn btn-sm btn-outline-primary" style="font-size: 0.7rem;" onclick="addBastWitnessRow()">
+                            <i class="bi bi-plus-lg"></i> Tambah Saksi
+                        </button>
+                    </div>
+                    <div id="bastWitnessContainer">
+                        {{-- Baris saksi ditambahkan dinamis --}}
+                    </div>
+                    <small class="text-muted" style="font-size: 0.7rem;">Bisa dikosongkan atau ditambahkan lebih dari 1 saksi (misal: Atasan / IT / HRD).</small>
+                </div>
+
+                <div class="mb-0">
+                    <label class="form-label small fw-bold text-dark">Mode Tanda Tangan</label>
+                    <select name="signature_mode" class="form-select form-select-sm">
+                        <option value="digital" selected>Tanda Tangan Digital (Otomatis dari Profil User)</option>
+                        <option value="manual">Tanda Tangan Basah / Manual (Kosongkan Area TTD)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="border-0 modal-footer bg-light rounded-bottom-4">
+                <button type="button" class="px-4 btn btn-secondary rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" class="px-4 btn btn-primary rounded-pill fw-bold" data-bs-dismiss="modal">
+                    <i class="bi bi-printer me-1"></i> Cetak PDF BAST
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+
 @endsection
+
+
+
 
 @push('scripts')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+
+<script>
+    function addBastWitnessRow() {
+        const container = document.getElementById('bastWitnessContainer');
+        const div = document.createElement('div');
+        div.className = 'input-group input-group-sm mb-2 bast-witness-row';
+        div.innerHTML = `
+            <select name="witness_ids[]" class="form-select form-select-sm" required>
+                <option value="">-- Pilih Saksi / Mengetahui --</option>
+                @foreach($users as $u)
+                    <option value="{{ $u->id }}">{{ $u->name }} {{ optional($u->department)->name ? '(' . $u->department->name . ')' : '' }}</option>
+                @endforeach
+            </select>
+            <button type="button" class="btn btn-outline-danger" onclick="this.closest('.bast-witness-row').remove()" title="Hapus Saksi">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        `;
+        container.appendChild(div);
+    }
+</script>
+
+
 <script>
     document.querySelectorAll('.btn-void').forEach(btn => {
         btn.addEventListener('click', function(e) {

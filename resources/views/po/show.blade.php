@@ -54,7 +54,7 @@
         @endphp
 
         <div class="flex-wrap gap-2 d-flex">
-            {{-- 🔥 MEGA DROPDOWN: 18 PILIHAN MENU CETAK (DIGITAL, MANUAL, HYBRID) 🔥 --}}
+            {{-- MEGA DROPDOWN: PILIHAN MENU CETAK (DIGITAL, MANUAL, HYBRID) --}}
             @if(!in_array($statusSlug, ['rejected', 'canceled', 'cancelled']))
                 <div class="shadow-sm btn-group">
                     <button class="btn btn-dark fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
@@ -94,12 +94,12 @@
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_detail', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-danger me-2"></i> Cetak BPR Detail (Pajak/Diskon)</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_attachments', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-collection text-danger me-2"></i> Cetak BPR Detail + Lampiran</a></li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
                             </a>
                         </li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
                                 <i class="bi bi-layers-half me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Detail + Lampiran)
                             </a>
                         </li>
@@ -113,20 +113,18 @@
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_detail', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-success me-2"></i> Cetak BPR Detail (Pajak/Diskon)</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_attachments', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-collection text-success me-2"></i> Cetak BPR Detail + Lampiran</a></li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
                             </a>
                         </li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
                                 <i class="bi bi-layers-half me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Detail + Lampiran)
                             </a>
                         </li>
                     </ul>
                 </div>
             @endif
-
-
 
             {{-- 2. TOMBOL EDIT PO (Hanya untuk Pembuat PO / Super Admin & Belum Ada Persetujuan Masuk) --}}
             @if(in_array($statusSlug, ['draft', '', 'pending_approval', 'rejected']))
@@ -171,20 +169,16 @@
                     $user = auth()->user();
                     $isSuperAdmin = $user->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']);
 
-                    // Cek apakah ada spesifik user (seperti Anwar)
                     $uid = $currentPendingApproval->user_id ?? $currentPendingApproval->approver_id ?? $currentPendingApproval->specific_user_id ?? null;
 
                     if (!empty($uid)) {
-                        // JIKA ADA USER SPESIFIK
                         $specificUser = \App\Models\User::find($uid);
                         $approverText = $specificUser ? $specificUser->name : 'User Spesifik';
 
-                        // Hanya user tersebut (atau Super Admin) yang bisa approve
                         if ($isSuperAdmin || $user->id == $uid) {
                             $canApprove = true;
                         }
                     } else {
-                        // JIKA TIDAK ADA USER SPESIFIK (KEMBALI KE LOGIKA JABATAN/ROLE)
                         $reqRoleName = optional($currentPendingApproval->role)->name;
                         $approverText = $reqRoleName ?? 'Manager';
                         $hasRequiredRole = $reqRoleName ? $user->roles()->where('name', $reqRoleName)->exists() : false;
@@ -209,7 +203,6 @@
             @endphp
 
             @if($canApprove)
-                {{-- Form Approve --}}
                 <form action="{{ route('po.decide', $po->po_number) }}" method="POST" class="d-inline" id="formApprove">
                     @csrf
                     <input type="hidden" name="action" value="APPROVE">
@@ -218,7 +211,6 @@
                     </button>
                 </form>
 
-                {{-- Form Reject --}}
                 <form action="{{ route('po.decide', $po->po_number) }}" method="POST" class="d-inline" id="formReject">
                     @csrf
                     <input type="hidden" name="action" value="REJECT">
@@ -228,12 +220,10 @@
                     </button>
                 </form>
             @elseif($currentPendingApproval)
-                {{-- Mode Menunggu Persetujuan --}}
                 <div class="px-4 py-2 border shadow-sm rounded-pill bg-light text-muted fw-bold d-inline-block">
                     <i class="bi bi-hourglass-split me-1"></i> Menunggu Persetujuan: {{ $approverText }}
                 </div>
             @endif
-
 
             {{-- 5. TOMBOL TERIMA BARANG (GOODS RECEIPT) --}}
             @if(in_array($statusSlug, ['issued', 'approved', 'partial_receipt', 'partial_received']))
@@ -244,7 +234,7 @@
                 @endcan
             @endif
 
-            {{-- 6. TOMBOL BATALKAN PO (Hanya untuk Pembuat PO / Super Admin) --}}
+            {{-- 6. TOMBOL BATALKAN PO --}}
             @if(in_array($statusSlug, ['draft', 'pending_approval', 'issued', 'approved', '']))
                 @if(auth()->id() == $po->created_by || auth()->user()->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']))
                     <form action="{{ route('po.cancel', $po->po_number) }}" method="POST" class="d-inline" id="formCancel">
@@ -319,7 +309,19 @@
                 <div class="col-sm-5">
                     <h6 class="mb-3 fw-bold text-muted text-uppercase"><i class="bi bi-building me-1"></i> Vendor (Kepada):</h6>
                     <div class="p-3 border bg-light rounded-3">
-                        <h6 class="mb-1 fw-bold">{{ optional($po->vendor)->name ?? $po->vendor_name ?? 'N/A' }}</h6>
+                        <h6 class="mb-1 fw-bold">
+                            {{ optional($po->vendor)->name ?? $po->vendor_name ?? 'N/A' }}
+                            @if(!empty($po->vendor_sub_name))
+                                <span class="text-primary">- {{ $po->vendor_sub_name }}</span>
+                            @endif
+                        </h6>
+                        @if(!empty($po->vendor_sub_name))
+                            <div class="mb-1">
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                                    <i class="bi bi-shop me-1"></i> Toko: {{ $po->vendor_sub_name }}
+                                </span>
+                            </div>
+                        @endif
                         <div class="small text-muted">
                             {!! nl2br(e(optional($po->vendor)->address ?? '-')) !!}<br>
                             PIC: {{ optional($po->vendor)->pic_name ?? '-' }} ({{ optional($po->vendor)->pic_phone ?? '-' }})<br>
@@ -337,7 +339,6 @@
                 <div class="col-sm-3">
                     <div class="mb-3 d-flex justify-content-between align-items-center">
                         <h6 class="mb-0 fw-bold text-muted text-uppercase"><i class="bi bi-info-circle me-1"></i> Detail Pembayaran:</h6>
-                        {{-- Tombol Edit Khusus Invoice (Hanya tampil untuk Pembuat PO atau Super Admin) --}}
                         @if(auth()->id() == $po->created_by || auth()->user()->hasAnyRole(['Super Admin', 'super-admin']))
                             <button class="p-0 btn btn-link text-primary text-decoration-none small fw-bold" data-bs-toggle="modal" data-bs-target="#modalEditBilling">
                                 <i class="bi bi-pencil-square"></i> Isi / Edit
@@ -354,7 +355,7 @@
                         <strong class="text-dark">No. Rekening:</strong> <span class="text-success fw-bold">{{ $po->account_number ?? '-' }}</span>
                     </div>
 
-                    {{-- 🔥 MODAL KHUSUS EDIT INVOICE & REKENING 🔥 --}}
+                    {{-- MODAL KHUSUS EDIT INVOICE & REKENING --}}
                     <div class="modal fade" id="modalEditBilling" tabindex="-1">
                         <div class="modal-dialog modal-dialog-centered">
                             <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4 text-start">
@@ -397,7 +398,7 @@
                 $calcTotalTax = 0;
             @endphp
 
-            {{-- 🔥 TABEL ITEM: DIDESAIN KHUSUS UNTUK MEMANTAU SISA QTY 🔥 --}}
+            {{-- TABEL ITEM --}}
             <div class="mb-4 table-responsive">
                 <table class="table mb-0 align-middle border table-hover">
                     <thead class="bg-primary bg-opacity-10 text-primary">
@@ -421,7 +422,7 @@
 
                                 $qtyTerima = (float) ($item->qty_received ?? 0);
                                 $qtySisa = $qtyPesan - $qtyTerima;
-                                if($qtySisa < 0) $qtySisa = 0; // Cegah minus jika penerimaan lebih
+                                if($qtySisa < 0) $qtySisa = 0;
 
                                 // --- LOGIKA HARGA & PAJAK ---
                                 $hargaSatuan = (float) ($item->unit_price ?? $item->price ?? 0);
@@ -444,14 +445,11 @@
                                 $calcTotalDiscount += $diskon;
                                 $calcTotalTax += $pajak;
 
-                                // =========================================================
-                                // 🔥 LOGIKA UOM SUPER CERDAS (MENGABAIKAN TABRAKAN ID) 🔥
-                                // =========================================================
+                                // --- LOGIKA UOM ---
                                 $masterItem = $item->item;
                                 $baseUomName = optional(optional($masterItem)->uom)->name ?? 'UNIT';
                                 $tampilanSatuanLengkap = strtoupper($baseUomName);
 
-                                // KITA BACA DARI STRING 'UOM' YANG DISIMPAN (Paling Akurat & Tidak Bisa Bohong)
                                 $uomStr = $item->uom;
                                 if (!empty($uomStr)) {
                                     if (is_string($uomStr) && str_starts_with(trim($uomStr), '{')) {
@@ -463,14 +461,12 @@
 
                                     $uomStr = trim($uomStr);
 
-                                    // Deteksi pola "(Isi: 10)" dari string yang disimpan form
                                     if (preg_match('/\(Isi:\s*([0-9.]+)/i', $uomStr, $matches)) {
                                         $convRate = (float) $matches[1];
                                         $cleanName = trim(preg_replace('/ \(Isi:.*\)/i', '', $uomStr));
-                                        $cleanName = preg_replace('/ \[PR\]/i', '', $cleanName); // Hapus tag [PR] jika ada
+                                        $cleanName = preg_replace('/ \[PR\]/i', '', $cleanName);
                                         $tampilanSatuanLengkap = strtoupper($cleanName) . ' (ISI: ' . $convRate . ' ' . strtoupper($baseUomName) . ')';
                                     } else {
-                                        // Coba cocokkan nama dengan tabel alternatif
                                         $matchedAlt = optional($masterItem)->itemUoms ? collect($masterItem->itemUoms)->where('uom_name', $uomStr)->first() : null;
                                         if ($matchedAlt) {
                                             $tampilanSatuanLengkap = strtoupper($matchedAlt->uom_name) . ' (ISI: ' . (float)$matchedAlt->conversion_qty . ' ' . strtoupper($baseUomName) . ')';
@@ -479,7 +475,6 @@
                                         }
                                     }
                                 }
-                                // Fallback ke ID jika string benar-benar kosong
                                 else if (!empty($item->uom_id) && optional($masterItem)->itemUoms) {
                                     $altUom = collect($masterItem->itemUoms)->where('id', $item->uom_id)->first()
                                            ?? collect($masterItem->itemUoms)->where('uom_id', $item->uom_id)->first();
@@ -487,6 +482,12 @@
                                         $tampilanSatuanLengkap = strtoupper($altUom->uom_name) . ' (ISI: ' . (float)$altUom->conversion_qty . ' ' . strtoupper($baseUomName) . ')';
                                     }
                                 }
+
+                                // --- LOGIKA NAMA ALTERNATIF / CUSTOM vs MASTER ---
+                                $masterName  = optional($masterItem)->name;
+                                $customName  = trim((string) ($item->item_name ?? ''));
+                                $displayName = $customName !== '' ? $customName : ($masterName ?? 'Item Tidak Ditemukan');
+                                $isCustomVariant = $masterName && $customName !== '' && strcasecmp($customName, trim($masterName)) !== 0;
                             @endphp
 
                             <tr>
@@ -498,11 +499,21 @@
                                         {{ optional($item->item)->code ?? 'SKU-UNKNOWN' }}
                                     </span>
                                     <div class="mb-1 fw-bolder text-dark" style="font-size: 0.95rem;">
-                                        {{ $item->item_name ?? optional($item->item)->name ?? 'Item Tidak Ditemukan' }}
+                                        {{ $displayName }}
                                     </div>
+                                    @if($isCustomVariant)
+                                        <div class="mb-1 text-primary fw-semibold" style="font-size: 0.78rem;">
+                                            <i class="bi bi-tag-fill me-1"></i>Item Master: {{ $masterName }}
+                                        </div>
+                                    @endif
                                     <div class="text-muted fst-italic" style="font-size: 0.80rem;">
                                         {!! strip_tags($item->description ?? '') !!}
                                     </div>
+                                    @if(!empty($item->remark))
+                                        <div class="mt-1 text-secondary" style="font-size: 0.78rem;">
+                                            <strong>Remark:</strong> {{ $item->remark }}
+                                        </div>
+                                    @endif
 
                                     @if(isset($item->raw_attachments) && count($item->raw_attachments) > 0)
                                         <div class="flex-wrap gap-2 pt-1 mt-1 d-flex d-print-none">
@@ -515,7 +526,7 @@
                                     @endif
                                 </td>
 
-                                {{-- 🔥 KOLOM QTY PESAN (DENGAN NAMA ISI LENGKAP) 🔥 --}}
+                                {{-- KOLOM QTY PESAN --}}
                                 <td class="text-center bg-white border-start">
                                     <div class="fw-bolder text-dark fs-6">{{ $qtyPesan }}</div>
                                     <div class="mt-1 badge bg-primary-subtle text-primary text-wrap lh-sm" style="font-size: 0.70rem; min-width: 80px;">
@@ -523,7 +534,7 @@
                                     </div>
                                 </td>
 
-                                {{-- 🔥 KOLOM SUDAH DITERIMA (GR) 🔥 --}}
+                                {{-- KOLOM SUDAH DITERIMA (GR) --}}
                                 <td class="text-center bg-success-subtle text-success">
                                     <div class="fw-bolder fs-5">{{ $qtyTerima }}</div>
                                     <div class="mt-1 small fw-bold text-wrap lh-sm" style="font-size: 0.65rem;">
@@ -531,7 +542,7 @@
                                     </div>
                                 </td>
 
-                                {{-- 🔥 KOLOM SISA GANTUNG 🔥 --}}
+                                {{-- KOLOM SISA GANTUNG --}}
                                 <td class="text-center bg-danger-subtle text-danger border-end border-danger">
                                     <div class="fw-bolder fs-5">{{ $qtySisa }}</div>
                                     @if($qtySisa > 0)
@@ -701,7 +712,7 @@
                             } elseif (!empty($approval->target_department_id)) {
                                 $deptName = \Illuminate\Support\Facades\DB::table('departments')->where('id', $approval->target_department_id)->value('name');
                             } else {
-                                $deptName = $creatorDept; // Atasan Langsung
+                                $deptName = $creatorDept;
                             }
                         }
                     @endphp
@@ -747,14 +758,14 @@
             </div>
 
             <div class="pt-3 mt-4 text-center print-footer border-top text-muted" style="font-size: 0.7rem;">
-                * Dokumen elektronik ini telah diaudit dan diterbitkan oleh sistem ProcureApp pada {{ \Carbon\Carbon::now()->translatedFormat('d F Y H:i:s') }} WIB
+                Dokumen elektronik ini telah diaudit dan diterbitkan oleh sistem ProcureApp pada {{ \Carbon\Carbon::now()->translatedFormat('d F Y H:i:s') }} WIB
             </div>
 
         </div>
     </div>
 
     {{-- ========================================================================= --}}
-    {{-- 🔥 RIWAYAT PENERIMAAN BARANG GUDANG (GOODS RECEIPT) 🔥 --}}
+    {{-- RIWAYAT PENERIMAAN BARANG GUDANG (GOODS RECEIPT) --}}
     {{-- ========================================================================= --}}
     @php
         $receipts = [];
@@ -819,7 +830,6 @@
             @endif
         </div>
     </div>
-
 
     {{-- ========================================================================= --}}
     {{-- SECTION LAMPIRAN DOKUMEN --}}
@@ -1008,7 +1018,6 @@
         });
     }
 
-    // 🔥 SCRIPT UNTUK FORCE CLOSE PO 🔥
     function confirmForceClose() {
         Swal.fire({
             title: 'Tutup Paksa (Force Close)?',

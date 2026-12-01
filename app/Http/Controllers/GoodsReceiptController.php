@@ -79,68 +79,93 @@ class GoodsReceiptController extends Controller
 
     private function syncPoQtyReceivedAndStatus()
     {
-        $poItems = \Illuminate\Support\Facades\DB::table('purchase_order_items')->get();
-        foreach ($poItems as $poItem) {
-            $grItems = \Illuminate\Support\Facades\DB::table('goods_receipt_items')
-                ->where('purchase_order_item_id', $poItem->id)
-                ->get();
+        // Hanya proses PO yang statusnya masih berjalan (bukan yang sudah final/draft/batal)
+        $activePos = \App\Models\PurchaseOrder::with(['items.item'])
+            ->whereHas('status', function ($q) {
+                $q->whereIn('slug', ['issued', 'partial_receipt', 'partial_received']);
+            })
+            ->get();
 
-            $masterItem = \Illuminate\Support\Facades\DB::table('items')->where('id', $poItem->item_id)->first();
-            $baseUomId = $masterItem->uom_id ?? null;
+        if ($activePos->isEmpty()) {
+            return;
+        }
 
-            $poConvFactor = 1;
-            if ($poItem->uom_id && $poItem->uom_id != $baseUomId) {
-                $alt = \Illuminate\Support\Facades\DB::table('item_uoms')->where('id', $poItem->uom_id)->first();
-                if ($alt) $poConvFactor = (float)$alt->conversion_qty;
-            } else {
-                $rawPoUom = $poItem->uom ?? '';
-                if (preg_match('/\(Isi:?\s*([0-9.]+)/i', $rawPoUom, $m)) {
-                    $poConvFactor = (float)$m[1];
+        $allPoItemIds = $activePos->pluck('items')->flatten()->pluck('id')->toArray();
+        if (empty($allPoItemIds)) {
+            return;
+        }
+
+        // Ambil seluruh GR items terkait dalam 1 query lalu kelompokkan per purchase_order_item_id
+        $grItemsGrouped = \Illuminate\Support\Facades\DB::table('goods_receipt_items')
+            ->whereIn('purchase_order_item_id', $allPoItemIds)
+            ->get()
+            ->groupBy('purchase_order_item_id');
+
+        // Ambil seluruh item_uoms terkait dalam 1 query
+        $allItemIds = $activePos->pluck('items')->flatten()->pluck('item_id')->unique()->filter()->toArray();
+        $itemUomsMap = \Illuminate\Support\Facades\DB::table('item_uoms')
+            ->whereIn('item_id', $allItemIds)
+            ->get()
+            ->keyBy('id');
+
+        foreach ($activePos as $po) {
+            foreach ($po->items as $poItem) {
+                $grItems = $grItemsGrouped->get($poItem->id, collect());
+                $baseUomId = optional($poItem->item)->uom_id;
+
+                $poConvFactor = 1;
+                if ($poItem->uom_id && $poItem->uom_id != $baseUomId) {
+                    $alt = $itemUomsMap->get($poItem->uom_id);
+                    if ($alt) $poConvFactor = (float) $alt->conversion_qty;
+                } else {
+                    $rawPoUom = $poItem->uom ?? '';
+                    if (preg_match('/\(Isi:?\s*([0-9.]+)/i', $rawPoUom, $m)) {
+                        $poConvFactor = (float) $m[1];
+                    }
                 }
-            }
-            $poConvFactor = $poConvFactor > 0 ? $poConvFactor : 1;
+                $poConvFactor = $poConvFactor > 0 ? $poConvFactor : 1;
 
-            $totalReceivedInBaseUom = 0;
+                $totalReceivedInBaseUom = 0;
                 foreach ($grItems as $grItem) {
                     $grConvFactor = 1;
                     if ($grItem->uom_id && $grItem->uom_id != $baseUomId) {
-                        $altGr = \Illuminate\Support\Facades\DB::table('item_uoms')->where('id', $grItem->uom_id)->first();
-                        if ($altGr) $grConvFactor = (float)$altGr->conversion_qty;
-                    } elseif (preg_match('/\(Isi:?\s*([0-9.]+)/i', $grItem->uom, $m)) {
-                        $grConvFactor = (float)$m[1];
+                        $altGr = $itemUomsMap->get($grItem->uom_id);
+                        if ($altGr) $grConvFactor = (float) $altGr->conversion_qty;
+                    } elseif (preg_match('/\(Isi:?\s*([0-9.]+)/i', $grItem->uom ?? '', $m)) {
+                        $grConvFactor = (float) $m[1];
                     }
 
-                    // Hitung penerimaan bersih (Diterima dikurangi yang Diretur ke Vendor)
-                    $netReceived = max(0, (float)$grItem->qty_received - (float)($grItem->qty_returned ?? 0));
+                    $netReceived = max(0, (float) $grItem->qty_received - (float) ($grItem->qty_returned ?? 0));
                     $totalReceivedInBaseUom += ($netReceived * $grConvFactor);
                 }
 
-            $qtyReceivedForPo = $totalReceivedInBaseUom / $poConvFactor;
+                $qtyReceivedForPo = round($totalReceivedInBaseUom / $poConvFactor, 4);
 
-            if (round((float)$poItem->qty_received, 4) !== round($qtyReceivedForPo, 4)) {
-                \Illuminate\Support\Facades\DB::table('purchase_order_items')
-                    ->where('id', $poItem->id)
-                    ->update(['qty_received' => round($qtyReceivedForPo, 4)]);
+                if (round((float) $poItem->qty_received, 4) !== $qtyReceivedForPo) {
+                    \Illuminate\Support\Facades\DB::table('purchase_order_items')
+                        ->where('id', $poItem->id)
+                        ->update(['qty_received' => $qtyReceivedForPo]);
+                    $poItem->qty_received = $qtyReceivedForPo;
+                }
             }
         }
 
-        $pos = \App\Models\PurchaseOrder::with('items')->whereHas('status', function($q){
-            $q->whereNotIn('slug', ['draft', 'pending_approval', 'rejected', 'canceled', 'cancelled']);
-        })->get();
-
         $partialStatus = \App\Models\Status::where('type', 'PO')
-            ->whereIn('slug', ['partial_receipt', 'partial_received'])
-            ->orWhere('name', 'like', '%Parsial%')->first();
+            ->where(function ($q) {
+                $q->whereIn('slug', ['partial_receipt', 'partial_received'])
+                  ->orWhere('name', 'like', '%Parsial%');
+            })->first();
 
         $fullStatus = \App\Models\Status::where('type', 'PO')
-            ->whereIn('slug', ['fully_received', 'completed'])->first();
+            ->whereIn('slug', ['fully_received', 'completed'])
+            ->first();
 
-        foreach ($pos as $po) {
+        foreach ($activePos as $po) {
             $allFull = true;
             $anyRcv = false;
             foreach ($po->items as $i) {
-                if (round((float)$i->qty_received, 4) > 0) $anyRcv = true;
-                if (round((float)$i->qty_received, 4) < round((float)$i->qty_ordered, 4)) {
+                if (round((float) $i->qty_received, 4) > 0) $anyRcv = true;
+                if (round((float) $i->qty_received, 4) < round((float) $i->qty_ordered, 4)) {
                     $allFull = false;
                 }
             }
@@ -155,38 +180,39 @@ class GoodsReceiptController extends Controller
 
     public function index(Request $request)
     {
-        $this->healDatabaseColumns();
-        $this->syncPoQtyReceivedAndStatus();
-
         $search = $request->input('search');
 
-        $grs = \App\Models\GoodsReceipt::with(['po.vendor', 'receiver', 'items'])
+        $grs = \App\Models\GoodsReceipt::with(['po.vendor', 'receiver', 'status', 'items.item'])
             ->withCount('returnToVendors')
             ->when($search, function ($query) use ($search) {
-                $query->where('gr_number', 'like', "%{$search}%")
-                      ->orWhere('delivery_note_number', 'like', "%{$search}%")
-                      ->orWhereHas('po', function ($q) use ($search) {
-                          $q->where('po_number', 'like', "%{$search}%")
-                            ->orWhereHas('vendor', function ($q2) use ($search) {
-                                $q2->where('name', 'like', "%{$search}%");
-                            });
-                      })
-                      ->orWhereHas('items.item', function ($q3) use ($search) {
-                          $q3->where('name', 'like', "%{$search}%");
-                      });
+                $query->where(function ($qMain) use ($search) {
+                    $qMain->where('gr_number', 'like', "%{$search}%")
+                          ->orWhere('delivery_note_number', 'like', "%{$search}%")
+                          ->orWhereHas('po', function ($q) use ($search) {
+                              $q->where('po_number', 'like', "%{$search}%")
+                                ->orWhereHas('vendor', function ($q2) use ($search) {
+                                    $q2->where('name', 'like', "%{$search}%");
+                                });
+                          })
+                          ->orWhereHas('items.item', function ($q3) use ($search) {
+                              $q3->where('name', 'like', "%{$search}%");
+                          });
+                });
             })
             ->latest()
             ->paginate(10);
 
         $statusIds = \App\Models\Status::where('type', 'PO')
-                        ->whereIn('slug', ['issued', 'partial_receipt', 'partial_received'])
-                        ->orWhere('name', 'like', '%Parsial%')
-                        ->pluck('id');
+            ->where(function ($q) {
+                $q->whereIn('slug', ['issued', 'partial_receipt', 'partial_received'])
+                  ->orWhere('name', 'like', '%Parsial%');
+            })
+            ->pluck('id');
 
-        $readyPOs = \App\Models\PurchaseOrder::with(['vendor', 'company', 'items.item'])
-                        ->whereIn('status_id', $statusIds)
-                        ->orderBy('updated_at', 'desc')
-                        ->get();
+        $readyPOs = \App\Models\PurchaseOrder::with(['vendor', 'company', 'status', 'items.item'])
+            ->whereIn('status_id', $statusIds)
+            ->orderBy('updated_at', 'desc')
+            ->get();
 
         return view('gr.index', compact('grs', 'readyPOs'));
     }
@@ -842,10 +868,11 @@ class GoodsReceiptController extends Controller
         return $pdf->stream('GR_Internal_' . str_replace('/', '_', $gr->gr_number) . '.pdf');
     }
 
+
     public function print($slug) {
         $gr = \App\Models\GoodsReceipt::with([
             'items.item.itemUoms', 'items.purchaseOrderItem', 'purchaseOrder.vendor',
-            'purchaseOrder.company', 'creator', 'items.condition'
+            'purchaseOrder.company', 'receiver', 'items.condition'
         ])->where('gr_number', $slug)->firstOrFail();
 
         foreach ($gr->items as $grItem) {
@@ -889,6 +916,8 @@ class GoodsReceiptController extends Controller
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('gr.print', compact('gr', 'groupedItems'))->setPaper('A4', 'portrait');
         return $pdf->stream('Goods_Receipt_' . str_replace('/', '_', $gr->gr_number) . '.pdf');
     }
+
+
 
     public function printLabels($slug) {
         $gr = \App\Models\GoodsReceipt::with([

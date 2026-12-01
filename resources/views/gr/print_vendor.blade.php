@@ -19,10 +19,10 @@
         .info-table .val { width: 30%; font-weight: bold; }
 
         .data-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-        .data-table th, .data-table td { border: 1px solid #000; padding: 6px; font-size: 8.5pt; vertical-align: middle; }
-        .data-table th { background-color: #f0f0f0; text-align: center; }
+        .data-table th, .data-table td { border: 1px solid #000; padding: 6px; font-size: 8.5pt; vertical-align: top; }
+        .data-table th { background-color: #f0f0f0; text-align: center; vertical-align: middle; }
 
-        /* 🔥 Penyesuaian Sign Table yang Rapi dan Rata Bawah 🔥 */
+        /* Penyesuaian Sign Table yang Rapi dan Rata Bawah */
         .signature-table { width: 100%; margin-top: 50px; page-break-inside: avoid; border-collapse: collapse; text-align: center; }
         .signature-table td { width: 33.33%; padding: 0 10px; }
         .sign-title { font-size: 9pt; margin-bottom: 60px; }
@@ -34,13 +34,28 @@
     </style>
 </head>
 <body>
+    @php
+        $po = $gr->purchaseOrder;
+        $vendorName = $po?->vendor?->name ?? '-';
+        $vendorSubName = trim((string) ($po?->vendor_sub_name ?? ''));
+        $fullVendorDisplay = $vendorSubName !== '' ? "{$vendorName} - {$vendorSubName}" : $vendorName;
+
+        $namaPenerima = $gr->receiver_name_display
+            ?? $gr->receiver?->name
+            ?? $gr->user?->name
+            ?? ($gr->received_by ? \Illuminate\Support\Facades\DB::table('users')->where('id', $gr->received_by)->value('name') : null)
+            ?? '-';
+
+        $rawReceiptDate = $gr->received_date ?? $gr->receipt_date ?? $gr->created_at;
+    @endphp
+
     <footer>Dokumen GR: {{ $gr->gr_number }} | Dicetak: {{ date('d-m-Y H:i') }} | <span class="pagenum"></span></footer>
 
     <table class="header-table">
         <tr>
             <td width="60%">
-                <h2 class="company-name">{{ $gr->purchaseOrder?->company?->name ?? 'PERUSAHAAN' }}</h2>
-                <div style="font-size: 8.5pt; color:#555;">{{ $gr->purchaseOrder?->company?->address ?? '-' }}</div>
+                <h2 class="company-name">{{ $po?->company?->name ?? 'PERUSAHAAN' }}</h2>
+                <div style="font-size: 8.5pt; color:#555;">{{ $po?->company?->address ?? '-' }}</div>
             </td>
             <td width="40%" style="text-align: right;">
                 <h2 class="doc-title">GOODS RECEIPT NOTE</h2>
@@ -51,18 +66,15 @@
 
     <table class="info-table">
         <tr>
-            <td class="label">No. Surat Jalan</td><td class="colon">:</td><td class="val">{{ $gr->delivery_note_number }}</td>
-            <td class="label">Vendor Pengirim</td><td class="colon">:</td><td class="val">{{ $gr->purchaseOrder?->vendor?->name ?? '-' }}</td>
+            <td class="label">No. Surat Jalan</td><td class="colon">:</td><td class="val">{{ $gr->delivery_note_number ?? '-' }}</td>
+            <td class="label">Vendor Pengirim</td><td class="colon">:</td><td class="val">{{ $fullVendorDisplay }}</td>
         </tr>
         <tr>
-            <td class="label">Referensi PO</td><td class="colon">:</td><td class="val">{{ $gr->purchaseOrder?->po_number ?? '-' }}</td>
-
-            {{-- Perbaiki Null Display untuk Penerima --}}
-            @php $namaPenerima = $gr->receiver_name_display ?? $gr->user->name ?? '-'; @endphp
+            <td class="label">Referensi PO</td><td class="colon">:</td><td class="val">{{ $po?->po_number ?? '-' }}</td>
             <td class="label">Diterima Oleh</td><td class="colon">:</td><td class="val">{{ $namaPenerima }}</td>
         </tr>
         <tr>
-            <td class="label">Tanggal Terima</td><td class="colon">:</td><td class="val">{{ \Carbon\Carbon::parse($gr->receipt_date)->translatedFormat('d F Y') }}</td>
+            <td class="label">Tanggal Terima</td><td class="colon">:</td><td class="val">{{ \Carbon\Carbon::parse($rawReceiptDate)->translatedFormat('d F Y') }}</td>
             <td class="label">Gudang Tujuan</td><td class="colon">:</td>
             <td class="val" style="color: #0056b3;">
                 @php
@@ -87,7 +99,7 @@
         <tbody>
             @foreach($gr->items as $idx => $item)
             @php
-                // 🔥 LOGIKA UOM CERDAS AGAR PDF TIDAK SALAH PAHAM 🔥
+                // LOGIKA UOM CERDAS
                 $poItem = $item->purchaseOrderItem;
                 $masterItem = $item->item;
                 $baseUomName = strtoupper(optional($masterItem->uom)->name ?? 'PCS');
@@ -132,12 +144,45 @@
                     $grUomDisplay = strtoupper(trim(preg_replace('/ \[PO\]| \[GR\]/i', '', $rawGrUom)));
                 }
 
+                // 3. FORMAT 1 BARIS: NAMA MASTER - NAMA ALTERNATIF
+                $masterName = trim((string) ($masterItem?->name ?? ''));
+                $customName = trim((string) ($poItem?->item_name ?? ''));
+                $remarkName = trim((string) ($poItem?->remark ?? ''));
+
+                $altName = '';
+                if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                    $altName = $customName;
+                } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                    $altName = $remarkName;
+                }
+
+                if ($masterName !== '' && $altName !== '') {
+                    $fullItemTitle = $masterName . ' - ' . $altName;
+                } elseif ($masterName !== '') {
+                    $fullItemTitle = $masterName;
+                } else {
+                    $fullItemTitle = $altName !== '' ? $altName : '-';
+                }
+
+                $cleanPoDesc = trim(strip_tags((string) ($poItem?->description ?? '')));
             @endphp
             <tr>
                 <td style="text-align: center;">{{ $idx + 1 }}</td>
                 <td>
-                    <strong>{{ $poItem->item_name ?? $masterItem->name ?? '-' }}</strong><br>
-                    <span style="font-size: 7.5pt; color: #444;">{{ $masterItem->code ?? '-' }}</span>
+                    <strong>{{ $fullItemTitle }}</strong><br>
+                    <span style="font-size: 7.5pt; color: #444;">Kode: {{ $masterItem->code ?? '-' }}</span>
+
+                    @if($cleanPoDesc !== '' && $cleanPoDesc !== '-' && strcasecmp($cleanPoDesc, $masterName) !== 0)
+                        <div style="margin-top: 3px; font-size: 7.5pt; color: #333;">
+                            <em>Spesifikasi:</em> {!! nl2br(e($cleanPoDesc)) !!}
+                        </div>
+                    @endif
+
+                    @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                        <div style="margin-top: 2px; font-size: 7.5pt; color: #333;">
+                            <strong>Remark:</strong> {{ $remarkName }}
+                        </div>
+                    @endif
                 </td>
                 <td style="text-align: center;">
                     <strong>{{ (float)($poItem->qty_ordered ?? 0) }}</strong><br>
@@ -161,7 +206,7 @@
         </tbody>
     </table>
 
-    {{-- 🔥 TABEL TANDA TANGAN DIBUAT RAPI DAN SEJAJAR 🔥 --}}
+    {{-- TABEL TANDA TANGAN DIBUAT RAPI DAN SEJAJAR --}}
     <table class="signature-table">
         <tr>
             <td style="vertical-align: top;">

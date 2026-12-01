@@ -36,8 +36,12 @@
 
     @php
         $handoverLog = $asset->histories->where('status', 'HANDOVER')->sortByDesc('created_at')->first();
-        $tanggalPenyerahan = isset($transaction) ? $transaction->transaction_date : ($handoverLog ? $handoverLog->created_at : $asset->updated_at);
-        $nomorDokumen = $documentNumber ?? ('BAST/' . \Carbon\Carbon::parse($tanggalPenyerahan)->format('Y/m/d') . '/' . substr($asset->asset_number, -4));
+        $tanggalPenyerahan = isset($gi)
+            ? ($gi->issue_date ?? $gi->created_at)
+            : (isset($transaction) ? $transaction->transaction_date : ($handoverLog ? $handoverLog->created_at : $asset->updated_at));
+
+        $rawDocNum = $documentNumber ?? ('BAST-' . \Carbon\Carbon::parse($tanggalPenyerahan)->format('Y-m-d') . '-' . substr($asset->asset_number, -4));
+        $nomorDokumen = str_replace('/', '-', $rawDocNum);
 
         // Tangkap Pihak 1 & Pihak 2
         $p1 = $signers[0] ?? null;
@@ -51,9 +55,11 @@
         $p2Title = $p2->job_title ?? 'Karyawan';
         $p2Dept  = isset($p2->department) ? optional($p2->department)->name : '';
 
-        $assetItems = (isset($transaction) && $transaction->details->count() > 0)
-            ? $transaction->details->map(fn($d) => $d->asset)->filter()
-            : collect([$asset]);
+        if (!isset($assetItems)) {
+            $assetItems = (isset($transaction) && $transaction->details->count() > 0)
+                ? $transaction->details->map(fn($d) => $d->asset)->filter()
+                : collect([$asset]);
+        }
     @endphp
 
     <footer>

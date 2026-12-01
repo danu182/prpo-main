@@ -305,4 +305,61 @@ class DocumentNumberService
 
 
 
+    /**
+     * Generate Nomor Inventaris Karyawan / Minor Asset (Contoh: INV-HO-001-20261201-0001)
+     * Mendukung parameter $offset untuk pembuatan massal dalam 1 transaksi GI (qty > 1)
+     */
+    public static function employeeInventory(?int $companyId, $date = null, int $offset = 0): string
+    {
+        $sep         = self::SEPARATOR;
+        $carbon      = $date ? Carbon::parse($date) : now();
+        $datePart    = $carbon->format(self::DATE_FORMAT);
+        $resetPart   = self::RESET_PER_MONTH ? $carbon->format('Ym') : $datePart;
+        $companyCode = self::resolveCompanyCode($companyId);
+
+        $basePrefix  = "INV{$sep}{$companyCode}";
+        $fullPrefix  = "{$basePrefix}{$sep}{$datePart}{$sep}";
+        $searchLike  = "{$basePrefix}{$sep}{$resetPart}%";
+
+        // Cari semua record yang mengandung prefix tersebut di employee_inventories
+        $records = DB::table('employee_inventories')
+            ->where('specific_details', 'like', $searchLike)
+            ->lockForUpdate()
+            ->pluck('specific_details');
+
+        $maxSeq = 0;
+        $pattern = '/' . preg_quote($basePrefix . $sep, '/') . '\d+' . preg_quote($sep, '/') . '(\d{' . self::SEQUENCE_DIGITS . ',})/';
+
+        foreach ($records as $detail) {
+            if (preg_match_all($pattern, (string) $detail, $matches)) {
+                $currentMax = max(array_map('intval', $matches[1]));
+                if ($currentMax > $maxSeq) {
+                    $maxSeq = $currentMax;
+                }
+            }
+        }
+
+        $nextSeq = $maxSeq + 1 + $offset;
+
+        return $fullPrefix . str_pad((string) $nextSeq, self::SEQUENCE_DIGITS, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Generate Nomor BAST / BAPA terstandarisasi dari nomor dokumen referensi (Contoh: BAST-GI-HO-001-20261201-0001)
+     */
+    public static function handoverFromReference(string $prefix, string $referenceNumber): string
+    {
+        $sep      = self::SEPARATOR;
+        $cleanRef = str_replace(['/', '\\'], $sep, trim($referenceNumber));
+        $cleanPre = trim($prefix, '-/');
+
+        return str_starts_with(strtoupper($cleanRef), strtoupper($cleanPre . $sep))
+            ? $cleanRef
+            : "{$cleanPre}{$sep}{$cleanRef}";
+    }
+
+    
+
+
+
 }

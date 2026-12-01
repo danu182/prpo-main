@@ -55,8 +55,7 @@
                 <div style="float: left; width: 12%;">To :</div>
                 <div style="float: left; width: 88%; line-height: 1.4;">
                     <strong style="font-size: 11pt;">
-                        {{ optional($po->vendor)->name ?? $po->vendor_name }}
-                        @if(!empty($po->vendor_sub_name)) - {{ $po->vendor_sub_name }} @endif
+                        {{ optional($po->vendor)->name ?? $po->vendor_name }}@if(!empty($po->vendor_sub_name)) - {{ $po->vendor_sub_name }}@endif
                     </strong><br><br>
                     {{ optional($po->vendor)->address ?? '-' }}<br>
                     Telp. {{ optional($po->vendor)->phone ?? '-' }}
@@ -149,13 +148,32 @@
                         $uomHtml .= "<br><span style='font-size: 7pt; color: #555; white-space: nowrap;'>(Isi: " . $convQty . " " . $baseUomName . ")</span>";
                     }
 
-                    $utamaName = !empty(trim($item->item_name ?? '')) ? $item->item_name : optional($item->item)->name;
+                    // Format 1 Baris: Nama Master - Nama Alternatif
+                    $masterName = trim((string) (optional($masterItem)->name ?? ''));
+                    $customName = trim((string) ($item->item_name ?? ''));
+                    $remarkName = trim((string) ($item->remark ?? ''));
+
+                    $altName = '';
+                    if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                        $altName = $customName;
+                    } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                        $altName = $remarkName;
+                    }
+
+                    if ($masterName !== '' && $altName !== '') {
+                        $fullItemTitle = $masterName . ' - ' . $altName;
+                    } elseif ($masterName !== '') {
+                        $fullItemTitle = $masterName;
+                    } else {
+                        $fullItemTitle = $altName !== '' ? $altName : '-';
+                    }
+
                     $cleanDescription = trim(strip_tags($item->description ?? ''));
                 @endphp
                 <tr>
                     <td style="text-align: center;">{{ $index + 1 }}</td>
                     <td>
-                        {{ $utamaName }}
+                        <strong>{{ $fullItemTitle }}</strong>
                         @if(!empty($cleanDescription) && $cleanDescription !== '-')
                             <br>
                             <span style="font-size: 8.5pt; color: #444;">
@@ -280,18 +298,18 @@
         // Membagi lebar kotak secara merata berdasarkan jumlah total kotak (Prepared + Approver)
         $equalWidth = 100 / ($totalCols > 0 ? $totalCols : 1);
 
-        // 🔥 HELPER SAKTI: PENCARI FILE GAMBAR TTD ANTI-GAGAL (VERSI PO) 🔥
+        // HELPER: PENCARI FILE GAMBAR TTD
         $getSignatureBase64 = function($signatureDbPath) {
             if (empty($signatureDbPath)) return null;
 
             // Bersihkan path dari awalan public/ atau storage/
             $cleanPath = ltrim(str_replace(['public/', 'storage/'], '', $signatureDbPath), '/');
 
-            // Daftar kemungkinan lokasi file TTD sesuai struktur baru (users/{id}/signature/...)
+            // Daftar kemungkinan lokasi file TTD
             $paths = [
-                storage_path('app/public/' . $cleanPath),       // Path standar Laravel Storage
-                public_path('storage/' . $cleanPath),           // Path jika sudah di-symlink
-                storage_path('app/' . $cleanPath),              // Path jika tersimpan di root app/
+                storage_path('app/public/' . $cleanPath),
+                public_path('storage/' . $cleanPath),
+                storage_path('app/' . $cleanPath),
             ];
 
             foreach($paths as $path) {
@@ -301,7 +319,7 @@
                     return 'data:image/' . $type . ';base64,' . base64_encode($data);
                 }
             }
-            return null; // File fisik tidak ditemukan
+            return null;
         };
 
         // Siapkan TTD Pembuat (Requester)
@@ -340,7 +358,6 @@
             @foreach($approvals as $approval)
                 <td style="border-top: none; border-bottom: none; height: 70px; text-align: center; vertical-align: bottom;">
                     @php
-                        // 🔥 LOGIKA PENCARIAN TTD APPROVER MENGGUNAKAN HELPER BARU 🔥
                         $apprSigBase64 = null;
                         if ($approval->status == 'APPROVED' && $approval->approved_by) {
                             $apprUser = \App\Models\User::find($approval->approved_by);
@@ -352,7 +369,6 @@
 
                     @if(!isset($isDigital) || $isDigital)
                         @if($apprSigBase64)
-                            <!-- Jika sudah disetujui & ada TTD di profile, tempel gambarnya -->
                             <img src="{{ $apprSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
                         @elseif($approval->status == 'APPROVED')
                             <div style="color: green; font-size: 10px; margin-bottom: 15px;">[ APPROVED ]</div>

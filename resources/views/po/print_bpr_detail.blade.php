@@ -46,10 +46,6 @@
 
         $companyName = optional($po->company)->name ?? optional(optional($po->purchaseRequest)->company)->name ?? 'PT. KANTOR PUSAT';
 
-        // ==============================================================================
-        // 🔥 SOLUSI ANTI-BADAI: PAKSA PDF UNTUK QUERY SENDIRI BIAYA & POTONGAN TAMBAHAN
-        // JIKA CONTROLLER LUPA MENGIRIMKANNYA 🔥
-        // ==============================================================================
         $charges = \Illuminate\Support\Facades\DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
         $extraDiscounts = \Illuminate\Support\Facades\DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->get();
     @endphp
@@ -77,10 +73,7 @@
                         <tr>
                             <td>Supplier</td>
                             <td>
-                                : {{ optional($po->vendor)->name ?? $po->vendor_name }}
-                                @if(!empty($po->vendor_sub_name))
-                                    - {{ $po->vendor_sub_name }}
-                                @endif
+                                : {{ optional($po->vendor)->name ?? $po->vendor_name }}@if(!empty($po->vendor_sub_name)) - {{ $po->vendor_sub_name }}@endif
                             </td>
                         </tr>
                         <tr><td>Due Date</td><td>: {{ $po->due_date ? date('d-M-y', strtotime($po->due_date)) : ($po->delivery_date ? date('d-M-y', strtotime($po->delivery_date)) : '-') }}</td></tr>
@@ -98,7 +91,6 @@
                 if((float)($item->tax_amount ?? 0) > 0) $rowspanCount++;
             }
 
-            // Tambahkan baris Biaya Tambahan & Potongan Tambahan
             $rowspanCount += count($charges);
             $rowspanCount += count($extraDiscounts);
 
@@ -157,6 +149,27 @@
                         }
 
                         $cleanUomDisplay = trim(preg_replace('/ \[PO\]| \[PR\]| \[GR\]/i', '', $rawUom));
+                        $cleanDescription = trim(strip_tags($item->description ?? ''));
+
+                        // Format 1 Baris: Nama Master - Nama Alternatif
+                        $masterName = trim((string) (optional($masterItem)->name ?? ''));
+                        $customName = trim((string) ($item->item_name ?? ''));
+                        $remarkName = trim((string) ($item->remark ?? ''));
+
+                        $altName = '';
+                        if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                            $altName = $customName;
+                        } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                            $altName = $remarkName;
+                        }
+
+                        if ($masterName !== '' && $altName !== '') {
+                            $fullItemTitle = $masterName . ' - ' . $altName;
+                        } elseif ($masterName !== '') {
+                            $fullItemTitle = $masterName;
+                        } else {
+                            $fullItemTitle = $altName !== '' ? $altName : '-';
+                        }
                     @endphp
                     <tr>
                         <td style="text-align: center;">{{ $index + 1 }}</td>
@@ -166,9 +179,21 @@
                                 <u>{{ optional($po->vendor)->name }} - {{ $po->vendor_sub_name }}</u><br>
                             @endif
 
-                            <strong style="font-size: 13px;">{{ $item->item_name ?? optional($item->item)->name }}</strong>
-                            @if(!empty($item->description) && $item->description !== '-')
-                                <br><span style="font-size: 10px; color: #555;">{!! strip_tags($item->description) !!}</span>
+                            <strong style="font-size: 13px;">{{ $fullItemTitle }}</strong>
+
+                            @if(!empty($cleanDescription) && $cleanDescription !== '-')
+                                <br>
+                                <span style="font-size: 8.5pt; color: #444;">
+                                    <em>Spesifikasi / Rincian :</em><br>
+                                    {!! $item->description !!}
+                                </span>
+                            @endif
+
+                            @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                                <br>
+                                <span style="font-size: 8.5pt; color: #333;">
+                                    <strong>Remark :</strong> {{ $remarkName }}
+                                </span>
                             @endif
                         </td>
                         <td style="text-align: center;">
@@ -203,7 +228,7 @@
                     @if($discAmt > 0)
                     <tr>
                         <td colspan="2" style="border-right: none;"></td>
-                        <td style="color: red; border-left: none;">Diskon Item: {{ $item->item_name ?? optional($item->item)->name }}</td>
+                        <td style="color: red; border-left: none;">Diskon Item: {{ $fullItemTitle }}</td>
                         <td style="text-align: center;">1</td><td style="text-align: center;">-</td>
                         <td>
                             <table class="amount-box">
@@ -226,9 +251,7 @@
                     @endif
                 @endforeach
 
-                {{-- =============================================== --}}
                 {{-- BIAYA TAMBAHAN --}}
-                {{-- =============================================== --}}
                 @foreach($charges as $charge)
                 <tr>
                     <td colspan="2" style="border-right: none;"></td>
@@ -242,9 +265,7 @@
                 </tr>
                 @endforeach
 
-                {{-- =============================================== --}}
                 {{-- POTONGAN TAMBAHAN (VOUCHER/CASHBACK) --}}
-                {{-- =============================================== --}}
                 @foreach($extraDiscounts as $disc)
                 <tr>
                     <td colspan="2" style="border-right: none;"></td>
@@ -311,10 +332,26 @@
 
             $totalCols = 1 + $approvals->count();
 
+            $getSignatureBase64 = function($signatureDbPath) {
+                if (empty($signatureDbPath)) return null;
+                $cleanPath = ltrim(str_replace(['public/', 'storage/'], '', $signatureDbPath), '/');
+                $paths = [
+                    storage_path('app/public/' . $cleanPath),
+                    public_path('storage/' . $cleanPath),
+                    storage_path('app/' . $cleanPath),
+                ];
+                foreach ($paths as $path) {
+                    if (file_exists($path) && is_file($path)) {
+                        $type = pathinfo($path, PATHINFO_EXTENSION);
+                        return 'data:image/' . $type . ';base64,' . base64_encode(file_get_contents($path));
+                    }
+                }
+                return null;
+            };
+
             $prepSigBase64 = null;
-            if ($po->user && $po->user->signature) {
-                $path = public_path('storage/' . $po->user->signature);
-                if (file_exists($path)) { $prepSigBase64 = 'data:image/' . pathinfo($path, PATHINFO_EXTENSION) . ';base64,' . base64_encode(file_get_contents($path)); }
+            if ($po->user && !empty($po->user->signature)) {
+                $prepSigBase64 = $getSignatureBase64($po->user->signature);
             }
         @endphp
 
@@ -337,22 +374,34 @@
             </tr>
 
             <tr>
-                <td style="height: 70px; text-align: center;">
+                <td style="height: 70px; text-align: center; vertical-align: bottom;">
                     @if($prepSigBase64)
-                        <img src="{{ $prepSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain;">
+                        <img src="{{ $prepSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
                     @elseif($isDigital)
-                        <div class="stamp stamp-issued">DIAJUKAN</div>
+                        <div class="stamp stamp-issued" style="margin-bottom: 15px;">DIAJUKAN</div>
                     @endif
                 </td>
                 @foreach($approvals as $approval)
-                    <td style="height: 70px; text-align: center;">
+                    <td style="height: 70px; text-align: center; vertical-align: bottom;">
+                        @php
+                            $apprSigBase64 = null;
+                            if ($approval->status == 'APPROVED' && $approval->approved_by) {
+                                $apprUser = \App\Models\User::find($approval->approved_by);
+                                if ($apprUser && !empty($apprUser->signature)) {
+                                    $apprSigBase64 = $getSignatureBase64($apprUser->signature);
+                                }
+                            }
+                        @endphp
+
                         @if($isDigital)
-                            @if($approval->status == 'APPROVED')
-                                <div style="color: green; font-size: 10px; margin-top: 15px;">[ APPROVED ]</div>
+                            @if($apprSigBase64)
+                                <img src="{{ $apprSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
+                            @elseif($approval->status == 'APPROVED')
+                                <div style="color: green; font-size: 10px; margin-bottom: 15px;">[ APPROVED ]</div>
                             @elseif($approval->status == 'REJECTED')
-                                <div style="color: red; font-size: 10px; margin-top: 15px;">[ REJECTED ]</div>
+                                <div style="color: red; font-size: 10px; margin-bottom: 15px;">[ REJECTED ]</div>
                             @else
-                                <div style="color: gray; font-size: 10px; margin-top: 15px;">[ PENDING ]</div>
+                                <div style="height: 15px; margin-bottom: 15px;"></div>
                             @endif
                         @endif
                     </td>

@@ -55,12 +55,14 @@ class GoodsIssueController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'warehouse_id'   => 'required|exists:warehouses,id',
-            'issue_date'     => 'required|date|before_or_equal:today',
-            'requester_name' => 'required|string|max:255',
-            'items'          => 'required|array|min:1',
-            'items.*.item_id' => 'required|exists:items,id',
-            'items.*.item_name' => 'nullable|string|max:255',
+            'warehouse_id'        => 'required|exists:warehouses,id',
+            'issue_date'          => 'required|date|before_or_equal:today',
+            'requester_name'      => 'required|string|max:255',
+            'items'               => 'required|array|min:1',
+            'items.*.item_id'     => 'required|exists:items,id',
+            'items.*.item_name'   => 'nullable|string|max:255',
+            'items.*.is_tracked'  => 'nullable',
+            'items.*.manual_sn'   => 'nullable|string|max:500',
         ]);
 
         $warehouse = \App\Models\Warehouse::find($request->warehouse_id);
@@ -87,7 +89,8 @@ class GoodsIssueController extends Controller
 
             \DB::transaction(function () use ($request, &$gi) {
 
-                $companyId = auth()->user()->company_id ?? null;
+                $receiverUser = \App\Models\User::where('name', $request->requester_name)->first();
+                $companyId = $receiverUser?->company_id ?? auth()->user()->company_id ?? null;
                 $giNumber  = \App\Services\DocumentNumberService::gi($companyId, $request->issue_date);
                 $statusActiveId = \App\Models\Status::where('type', 'GI')->where('slug', 'active')->value('id') ?? 1;
 
@@ -102,13 +105,18 @@ class GoodsIssueController extends Controller
                     'issued_by'      => auth()->id(),
                 ]);
 
+                $invOffsetCounter = 0;
+
                 foreach ($request->items as $data) {
                     $item = \App\Models\Item::with(['uom'])->findOrFail($data['item_id']);
                     $satuanDasar = optional($item->uom)->name ?? 'Pieces';
 
-                    $namaSpesifik = $data['item_name'] ?? $item->name;
+                    $namaSpesifik = !empty(trim((string) ($data['item_name'] ?? '')))
+                        ? trim((string) $data['item_name'])
+                        : $item->name;
 
                     $isModeAsset = !empty($data['asset_ids']);
+                    $isRowTracked = !empty($data['is_tracked']) || !empty($data['sn_list']);
                     $finalUomString = $satuanDasar;
                     $uomId = null;
 
@@ -136,9 +144,11 @@ class GoodsIssueController extends Controller
                         $statusInUse = \App\Models\Status::where('type', 'AST')->where('slug', 'in_use')->first();
                         $statusIdToUse = $statusInUse ? $statusInUse->id : 32;
 
-                        foreach($assetDetails as $ad) {
+                        foreach ($assetDetails as $ad) {
                             $info = $ad->asset_number;
-                            if($ad->serial_number) { $info .= " (SN: " . $ad->serial_number . ")"; }
+                            if ($ad->serial_number) {
+                                $info .= " (SN: " . $ad->serial_number . ")";
+                            }
                             $assetInfoArr[] = "- " . $info;
 
                             \App\Models\FixedAssetHistory::create([
@@ -229,30 +239,47 @@ class GoodsIssueController extends Controller
                             }
                         }
 
-                        if (isset($item->is_trackable) && $item->is_trackable) {
+                        // Pelacakan per baris (menggunakan nomor urut terpusat dari DocumentNumberService)
+                        if ($isRowTracked) {
                             $snList = $data['sn_list'] ?? [];
-                            if (empty($snList) || count($snList) < intval($qtyRequested)) {
-                                throw new \Exception("Wajib memilih Serial Number (SN) sebanyak " . intval($qtyRequested) . " unit untuk barang " . $item->name);
+
+                            if (!empty($snList)) {
+                                if (count($snList) < intval($qtyRequested)) {
+                                    throw new \Exception("Wajib memilih Serial Number (SN) sebanyak " . intval($qtyRequested) . " unit untuk barang " . $namaSpesifik);
+                                }
+
+                                \DB::table('item_serials')
+                                    ->whereIn('serial_number', $snList)
+                                    ->update([
+                                        'status'     => 'IN_USE',
+                                        'updated_at' => now()
+                                    ]);
+                            } elseif (!empty($data['manual_sn'])) {
+                                $snList = array_values(array_filter(array_map('trim', explode(',', $data['manual_sn']))));
                             }
 
-                            \DB::table('item_serials')
-                                ->whereIn('serial_number', $snList)
-                                ->update([
-                                    'status' => 'IN_USE',
-                                    'updated_at' => now()
-                                ]);
+                            $unitCount = max(1, intval($qtyRequested));
 
-                            $kodeCompany = auth()->user()->company->code ?? 'HO';
-                            $bulanTahun = date('ym');
-                            foreach ($snList as $sn) {
-                                $kodeUnik = strtoupper(substr(uniqid(), -4));
-                                $daftarInventarisBaru[] = "INV-{$kodeCompany}-{$bulanTahun}-{$kodeUnik} [SN: " . trim($sn) . "]";
+                            for ($u = 0; $u < $unitCount; $u++) {
+                                $invNumber = \App\Services\DocumentNumberService::employeeInventory(
+                                    $companyId,
+                                    $request->issue_date,
+                                    $invOffsetCounter
+                                );
+                                $invOffsetCounter++;
+
+                                $snTag = isset($snList[$u]) && $snList[$u] !== '' ? " [SN: {$snList[$u]}]" : '';
+                                $daftarInventarisBaru[] = "{$invNumber} ({$namaSpesifik}){$snTag}";
                             }
 
-                            if (count($snList) > 3) {
-                                $snStringForNote = implode(', ', array_slice($snList, 0, 3)) . " ... (+" . (count($snList) - 3) . " unit)";
+                            if (!empty($snList)) {
+                                if (count($snList) > 3) {
+                                    $snStringForNote = implode(', ', array_slice($snList, 0, 3)) . " ... (+" . (count($snList) - 3) . " unit)";
+                                } else {
+                                    $snStringForNote = implode(', ', $snList);
+                                }
                             } else {
-                                $snStringForNote = implode(', ', $snList);
+                                $snStringForNote = "Tracked ({$unitCount} Unit)";
                             }
                         }
 
@@ -310,7 +337,7 @@ class GoodsIssueController extends Controller
                                 $skipped = 0;
                                 $tempTrueOut = $trueOutBefore;
 
-                                foreach($inMutations as $inMut) {
+                                foreach ($inMutations as $inMut) {
                                     if ($skipped + $inMut->qty <= $tempTrueOut) {
                                         $skipped += $inMut->qty;
                                         continue;
@@ -385,7 +412,7 @@ class GoodsIssueController extends Controller
                         'notes'          => $itemNote,
                     ]);
 
-                    if (!$isModeAsset && isset($item->is_trackable) && $item->is_trackable) {
+                    if (!$isModeAsset && $isRowTracked && !empty($daftarInventarisBaru)) {
                         foreach ($daftarInventarisBaru as $invRecord) {
                             \App\Models\EmployeeInventory::create([
                                 'employee_name'    => $request->requester_name,
@@ -426,7 +453,11 @@ class GoodsIssueController extends Controller
                 ->where('gi_number', $slug)
                 ->firstOrFail();
 
-        return view('goods_issues.show', compact('gi'));
+        $users = \App\Models\User::with(['department', 'company'])
+                ->orderBy('name', 'asc')
+                ->get();
+
+        return view('goods_issues.show', compact('gi', 'users'));
     }
 
     public function printLabels($slug)
@@ -457,25 +488,172 @@ class GoodsIssueController extends Controller
         return $pdf->stream('Pengeluaran_Stok_' . str_replace('/', '_', $gi->gi_number) . '.pdf');
     }
 
-    public function printBast($slug)
+
+    public function printBast(\Illuminate\Http\Request $request, $slug)
     {
-        $gi = \App\Models\GoodsIssue::with(['items.item', 'warehouse'])
+        $gi = \App\Models\GoodsIssue::with(['items.item', 'warehouse', 'issuer.department', 'issuer.company'])
                 ->where('gi_number', $slug)
                 ->firstOrFail();
 
-        $assets = \App\Models\FixedAsset::with('item')
+        // 1. Ambil Aset Tetap (FixedAsset) jika pengeluaran ini adalah Fixed Asset
+        $realAssets = \App\Models\FixedAsset::with(['item', 'company', 'assignee.company', 'histories'])
                     ->where('notes', 'like', "%{$gi->gi_number}%")
                     ->get();
 
-        if ($assets->isEmpty()) {
-            return back()->with('error', 'Tidak ada Aset Tetap yang diserahkan pada dokumen GI ini.');
+        // 2. Ambil riwayat item dilacak (EmployeeInventoryHistory / Minor Asset) jika ada
+        $trackedHistories = \App\Models\EmployeeInventoryHistory::with('item')
+                    ->where('reference_number', $gi->gi_number)
+                    ->where('type', 'IN')
+                    ->get();
+
+        if ($realAssets->isEmpty() && $trackedHistories->isEmpty()) {
+            return back()->with('error', 'Tidak ada Aset Tetap atau Barang Dilacak yang diserahkan pada dokumen GI ini.');
         }
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('goods_issues.bast', compact('gi', 'assets'))
-                    ->setPaper('A4', 'portrait');
+        // Siapkan Pihak 1 (Penyerah) & Pihak 2 (Penerima) — bisa dipilih dari modal atau default dari GI
+        $issuerUser = $request->filled('p1_id')
+            ? \App\Models\User::with(['department', 'company'])->find($request->p1_id)
+            : ($gi->issuer ?? auth()->user());
 
-        return $pdf->stream('BAST_' . str_replace('/', '_', $gi->gi_number) . '.pdf');
+        $receiverUser = $request->filled('p2_id')
+            ? \App\Models\User::with(['department', 'company'])->find($request->p2_id)
+            : \App\Models\User::with(['department', 'company'])->where('name', $gi->requester_name)->first();
+
+        $defaultCompany = optional($receiverUser)->company
+            ?? optional($issuerUser)->company
+            ?? \App\Models\Company::first();
+
+        // 3. Kumpulkan seluruh unit (Aset Tetap + Item Dilacak) ke dalam 1 koleksi standar
+        $assetItems = collect();
+
+        foreach ($realAssets as $ra) {
+            $assetItems->push($ra);
+        }
+
+        if ($realAssets->isEmpty() && $trackedHistories->isNotEmpty()) {
+            foreach ($gi->items as $giItem) {
+                $notes = (string) ($giItem->notes ?? '');
+                $isTrackedRow = str_contains($notes, 'SN:') || str_contains($notes, 'Tracked (');
+
+                if (!$isTrackedRow) {
+                    continue;
+                }
+
+                // Ekstrak daftar SN dari catatan GI jika ada
+                $snList = [];
+                if (preg_match('/SN:\s*([^|]+)/i', $notes, $m)) {
+                    $rawSn = trim($m[1]);
+                    if (!str_starts_with($rawSn, 'Tracked')) {
+                        $snList = array_values(array_filter(array_map('trim', explode(',', $rawSn))));
+                    }
+                }
+
+                // Ekstrak nomor inventaris INV-... dari EmployeeInventoryHistory
+                $historyRow = $trackedHistories->where('item_id', $giItem->item_id)->first();
+                $invCodes = [];
+                if ($historyRow && preg_match_all('/INV-[A-Z0-9\-]+/', (string) $historyRow->notes, $invMatches)) {
+                    $invCodes = $invMatches[0];
+                }
+
+                // Ambil spesifikasi dari PO item terakhir bila tersedia
+                $poItemSpec = \App\Models\PurchaseOrderItem::where('item_id', $giItem->item_id)
+                    ->whereNotNull('description')
+                    ->latest('id')
+                    ->value('description');
+
+                $unitCount = max(1, (int) round((float) $giItem->qty_issued));
+                $displayName = !empty(trim((string) $giItem->item_name))
+                    ? trim((string) $giItem->item_name)
+                    : (optional($giItem->item)->name ?? '-');
+
+                for ($i = 0; $i < $unitCount; $i++) {
+                    $cleanInv = str_replace('/', '-', $invCodes[$i] ?? ('INV-' . $gi->gi_number . '-' . ($i + 1)));
+                    $assetItems->push((object) [
+                        'id'                      => null,
+                        'asset_number'            => $cleanInv,
+                        'accounting_asset_number' => null,
+                        'name'                    => $displayName,
+                        'serial_number'           => $snList[$i] ?? null,
+                        'spesifikasi_detail'      => $poItemSpec,
+                        'updated_at'              => $gi->issue_date ?? $gi->created_at,
+                        'company'                 => $defaultCompany,
+                        'assignee'                => null,
+                        'histories'               => collect(),
+                        'item'                    => $giItem->item,
+                    ]);
+                }
+            }
+        }
+
+        if ($assetItems->isEmpty()) {
+            return back()->with('error', 'Data unit serah terima tidak ditemukan.');
+        }
+
+        // 4. Siapkan variabel sesuai kontrak template BAST Fixed Asset
+        $asset = $assetItems->first();
+        $cleanGiNumber = str_replace('/', '-', trim((string) $gi->gi_number));
+        $documentNumber = 'BAST-' . $cleanGiNumber;
+
+        // Pihak 1 (Yang Menyerahkan)
+        $p1 = (object) [
+            'name'           => $issuerUser->name ?? 'Admin Gudang',
+            'job_title'      => $issuerUser->job_title ?? 'Staff Gudang / Logistik',
+            'department'     => $issuerUser->department ?? (object) ['name' => 'Gudang / Logistik'],
+            'company'        => $issuerUser->company ?? null,
+            'signature_path' => $issuerUser->signature ?? null,
+        ];
+
+        // Pihak 2 (Yang Menerima)
+        $p2 = (object) [
+            'name'           => $receiverUser->name ?? $gi->requester_name,
+            'job_title'      => $receiverUser->job_title ?? 'Karyawan',
+            'department'     => $receiverUser->department ?? ($gi->department ? (object) ['name' => $gi->department] : null),
+            'company'        => $defaultCompany,
+            'signature_path' => $receiverUser->signature ?? null,
+        ];
+
+        $signers = collect([$p1, $p2]);
+
+        // 5. Tambahkan Saksi / Mengetahui (opsional dari modal, bisa lebih dari 1 saksi)
+        $witnessIds = array_filter((array) $request->input('witness_ids', []));
+        if (!empty($witnessIds)) {
+            $witnessUsers = \App\Models\User::with(['department', 'company'])
+                ->whereIn('id', $witnessIds)
+                ->get()
+                ->keyBy('id');
+
+            foreach ($witnessIds as $wId) {
+                if (isset($witnessUsers[$wId])) {
+                    $wUser = $witnessUsers[$wId];
+                    $signers->push((object) [
+                        'name'           => $wUser->name,
+                        'job_title'      => $wUser->job_title ?? 'Saksi / Mengetahui',
+                        'department'     => $wUser->department,
+                        'company'        => $wUser->company,
+                        'signature_path' => $wUser->signature ?? null,
+                    ]);
+                }
+            }
+        }
+
+        $signatureMode = $request->input('signature_mode', 'digital');
+
+        // Sesuaikan path view BAST Fixed Asset Anda (misal: 'fixed_assets.bast' atau 'assets.bast')
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('fixed_assets.bast', compact(
+            'asset',
+            'assetItems',
+            'documentNumber',
+            'signers',
+            'signatureMode',
+            'gi'
+        ))->setPaper('A4', 'portrait');
+
+        return $pdf->stream($documentNumber . '.pdf');
     }
+
+
+
+
 
     public function voidTransaction($slug)
     {
@@ -636,17 +814,28 @@ class GoodsIssueController extends Controller
         }
     }
 
+
+
     public function searchItems(Request $request)
     {
-        $search = $request->search;
+        $search = trim((string) $request->search);
         $warehouseId = $request->warehouse_id;
 
-        $items = \App\Models\Item::where(function($q) use ($search) {
+        $items = \App\Models\Item::where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('code', 'like', "%{$search}%");
+                  ->orWhere('code', 'like', "%{$search}%")
+                  ->orWhereHas('aliases', function ($qa) use ($search) {
+                      $qa->where('alias_name', 'like', "%{$search}%");
+                  })
+                  ->orWhereIn('id', function ($sub) use ($search) {
+                      $sub->select('item_id')
+                          ->from('purchase_order_items')
+                          ->where('item_name', 'like', "%{$search}%")
+                          ->orWhere('remark', 'like', "%{$search}%");
+                  });
             })
             ->with(['uom', 'uoms'])
-            ->limit(10)
+            ->limit(15)
             ->get();
 
         $results = [];
@@ -657,7 +846,7 @@ class GoodsIssueController extends Controller
 
             $assetStock = \App\Models\FixedAsset::where('item_id', $item->id)
                                 ->where('warehouse_id', $warehouseId)
-                                ->whereHas('status', function($q) {
+                                ->whereHas('status', function ($q) {
                                     $q->where('slug', 'available');
                                 })->count();
 
@@ -665,14 +854,88 @@ class GoodsIssueController extends Controller
 
             if ($totalStockDisplay <= 0) continue;
 
-            $historicalNames = \App\Models\PurchaseOrderItem::where('item_id', $item->id)
-                                ->whereNotNull('item_name')
-                                ->distinct()
-                                ->pluck('item_name')
-                                ->toArray();
+            $rawVariants = [];
 
-            if (!in_array($item->name, $historicalNames)) {
-                array_unshift($historicalNames, $item->name);
+            // 1. Ambil HANYA dari Batch/GR yang masih punya sisa stok di gudang ini
+            if ($availableBulk > 0) {
+                $totalOut = \App\Models\StockMutation::where('item_id', $item->id)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('type', '!=', 'IN')
+                    ->sum('qty');
+
+                $inMutations = \App\Models\StockMutation::where('item_id', $item->id)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('type', 'IN')
+                    ->orderBy('created_at', 'asc')
+                    ->orderBy('id', 'asc')
+                    ->get();
+
+                $activeGrNumbers = [];
+                foreach ($inMutations as $mut) {
+                    $qtyIn = (float) $mut->qty;
+                    if ($totalOut >= $qtyIn) {
+                        $totalOut -= $qtyIn;
+                    } else {
+                        $totalOut = 0;
+                        if (str_starts_with((string) $mut->reference_number, 'GR')) {
+                            $activeGrNumbers[] = $mut->reference_number;
+                        }
+                    }
+                }
+
+                if (!empty($activeGrNumbers)) {
+                    $activePoItemIds = \App\Models\GoodsReceiptItem::whereIn('goods_receipt_id', function ($q) use ($activeGrNumbers) {
+                            $q->select('id')->from('goods_receipts')->whereIn('gr_number', array_unique($activeGrNumbers));
+                        })
+                        ->where('item_id', $item->id)
+                        ->pluck('purchase_order_item_id')
+                        ->filter();
+
+                    $poRows = \App\Models\PurchaseOrderItem::whereIn('id', $activePoItemIds)
+                        ->select('item_name', 'remark')
+                        ->get();
+
+                    foreach ($poRows as $poRow) {
+                        $cName = trim((string) ($poRow->item_name ?? ''));
+                        $rName = trim((string) ($poRow->remark ?? ''));
+                        if ($cName !== '') $rawVariants[] = $cName;
+                        if ($rName !== '' && $rName !== '-') $rawVariants[] = $rName;
+                    }
+                }
+            }
+
+            // 2. Ambil HANYA dari FixedAsset yang statusnya AVAILABLE di gudang ini
+            if ($assetStock > 0) {
+                $assetRows = \App\Models\FixedAsset::where('item_id', $item->id)
+                    ->where('warehouse_id', $warehouseId)
+                    ->whereHas('status', fn($q) => $q->where('slug', 'available'))
+                    ->select('item_alias_name', 'name')
+                    ->get();
+
+                foreach ($assetRows as $aRow) {
+                    $aAlias = trim((string) ($aRow->item_alias_name ?? ''));
+                    $aName  = trim((string) ($aRow->name ?? ''));
+                    if ($aAlias !== '') $rawVariants[] = $aAlias;
+                    if ($aName !== '')  $rawVariants[] = $aName;
+                }
+            }
+
+            $rawVariants = array_unique($rawVariants);
+
+            $historicalNames = [];
+            foreach ($rawVariants as $variant) {
+                if ($variant === '' || strcasecmp($variant, $item->name) === 0) {
+                    continue;
+                }
+                $combinedLabel = "{$item->name} - {$variant}";
+                if (!in_array($combinedLabel, $historicalNames)) {
+                    $historicalNames[] = $combinedLabel;
+                }
+            }
+
+            // Jika tidak ada varian aktif sama sekali, baru fallback ke nama master
+            if (empty($historicalNames)) {
+                $historicalNames[] = $item->name;
             }
 
             $text = "[{$item->code}] {$item->name} ";
@@ -681,22 +944,24 @@ class GoodsIssueController extends Controller
             }
 
             $results[] = [
-                'id' => $item->id,
-                'text' => $text,
-                'raw_name' => $item->name,
+                'id'               => $item->id,
+                'text'             => $text,
+                'raw_name'         => $item->name,
                 'historical_names' => $historicalNames,
-                'is_asset' => $item->is_asset,
-                'is_trackable' => $item->is_trackable,
-                'stock' => $totalStockDisplay,
-                'available_bulk' => $availableBulk,
-                'available_asset' => $assetStock,
-                'uoms' => $item->uoms,
-                'base_uom_name' => optional($item->uom)->name ?? 'PCS'
+                'is_asset'         => $item->is_asset,
+                'is_trackable'     => $item->is_trackable,
+                'stock'            => $totalStockDisplay,
+                'available_bulk'   => $availableBulk,
+                'available_asset'  => $assetStock,
+                'uoms'             => $item->uoms,
+                'base_uom_name'    => optional($item->uom)->name ?? 'PCS'
             ];
         }
 
         return response()->json($results);
     }
+
+
 
     public function searchFixedAssets(Request $request)
     {

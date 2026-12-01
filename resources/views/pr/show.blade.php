@@ -200,13 +200,40 @@
                                         <tr class="align-top border-bottom">
                                             {{-- KOLOM 1: BARANG --}}
                                             <td class="py-4 ps-4">
-                                                <div class="fw-bold text-dark fs-6">{{ optional($item->item)->name ?? 'Item Terhapus' }}</div>
+                                                @php
+                                                    $masterName = trim((string) (optional($item->item)->name ?? ''));
+                                                    $customName = trim((string) ($item->item_name ?? $item->alias_name ?? ''));
+                                                    $remarkName = trim((string) ($item->remark ?? ''));
+
+                                                    $altName = '';
+                                                    if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                                                        $altName = $customName;
+                                                    } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                                                        $altName = $remarkName;
+                                                    }
+
+                                                    if ($masterName !== '' && $altName !== '') {
+                                                        $fullItemTitle = $masterName . ' - ' . $altName;
+                                                    } elseif ($masterName !== '') {
+                                                        $fullItemTitle = $masterName;
+                                                    } else {
+                                                        $fullItemTitle = $altName !== '' ? $altName : 'Item Terhapus';
+                                                    }
+                                                @endphp
+
+                                                <div class="fw-bold text-dark fs-6">{{ $fullItemTitle }}</div>
                                                 <div class="mb-3 small text-muted">Kode: {{ optional($item->item)->code ?? '-' }}</div>
 
                                                 @if($item->specification)
                                                     <div class="p-3 mb-2 shadow-sm spec-box">
                                                         <div class="mb-1 fw-bold" style="font-size: 0.75rem; text-transform: uppercase;">Spesifikasi / Detail Khusus:</div>
                                                         {!! $item->specification !!}
+                                                    </div>
+                                                @endif
+
+                                                @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                                                    <div class="mt-2 text-dark small">
+                                                        <strong>Remark:</strong> {{ $remarkName }}
                                                     </div>
                                                 @endif
 
@@ -240,7 +267,9 @@
                                                                     @endphp
                                                                     <tr>
                                                                         <td class="py-3 ps-3">
-                                                                            <div class="fw-bold text-dark small">{{ optional($quote->vendor)->name ?? 'Vendor Terhapus' }}</div>
+                                                                            <div class="fw-bold text-dark small">
+                                                                                {{ optional($quote->vendor)->name ?? 'Vendor Terhapus' }}@if(!empty($quote->vendor_sub_name)) <span class="text-primary">- {{ $quote->vendor_sub_name }}</span>@endif
+                                                                            </div>
                                                                             <div class="mt-1 border badge bg-success-subtle text-success border-success-subtle">{{ $currCode }} {{ number_format($quote->quoted_price ?? $quote->price ?? 0, 0, ',', '.') }}</div>
                                                                         </td>
                                                                         <td class="py-3">

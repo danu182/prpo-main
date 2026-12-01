@@ -11,7 +11,7 @@
 
         .wrapper { width: 100%; }
 
-        /* 🔥 CSS BORDER SUPER CLEAN 🔥 */
+        /* CSS BORDER SUPER CLEAN */
         table.info-table { width: 100%; border-collapse: collapse; border: 1px solid #000; border-bottom: none; }
         table.info-table .inner-table td { padding: 6px 8px; border: none; vertical-align: top; }
 
@@ -74,10 +74,7 @@
                         <tr>
                             <td>Supplier</td>
                             <td>
-                                : {{ optional($po->vendor)->name ?? $po->vendor_name }}
-                                @if(!empty($po->vendor_sub_name))
-                                    - {{ $po->vendor_sub_name }}
-                                @endif
+                                : {{ optional($po->vendor)->name ?? $po->vendor_name }}@if(!empty($po->vendor_sub_name)) - {{ $po->vendor_sub_name }}@endif
                             </td>
                         </tr>
                         <tr><td>Due Date</td><td>: {{ $po->due_date ? date('d-M-y', strtotime($po->due_date)) : ($po->delivery_date ? date('d-M-y', strtotime($po->delivery_date)) : '-') }}</td></tr>
@@ -124,7 +121,6 @@
                     @php
                         $qty = (float) ($item->qty ?? $item->qty_ordered ?? 1);
                         $price = (float) ($item->unit_price ?? $item->price ?? 0);
-                        // 🔥 MENGGUNAKAN $gross SEBAGAI NILAI MURNI, BUKAN FINAL NET 🔥
                         $gross = $qty * $price;
 
                         $discAmt = (float) ($item->discount_amount ?? 0);
@@ -153,9 +149,27 @@
                         }
 
                         $cleanUomDisplay = trim(preg_replace('/ \[PO\]| \[PR\]| \[GR\]/i', '', $rawUom));
-
-                        // 🔥 MEMBERSIHKAN TAG HTML UNTUK PENGECEKAN KOSONG/TIDAKNYA DESKRIPSI 🔥
                         $cleanDescription = trim(strip_tags($item->description ?? ''));
+
+                        // Format 1 Baris: Nama Master - Nama Alternatif
+                        $masterName = trim((string) (optional($masterItem)->name ?? ''));
+                        $customName = trim((string) ($item->item_name ?? ''));
+                        $remarkName = trim((string) ($item->remark ?? ''));
+
+                        $altName = '';
+                        if ($customName !== '' && strcasecmp($customName, $masterName) !== 0) {
+                            $altName = $customName;
+                        } elseif ($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $masterName) !== 0) {
+                            $altName = $remarkName;
+                        }
+
+                        if ($masterName !== '' && $altName !== '') {
+                            $fullItemTitle = $masterName . ' - ' . $altName;
+                        } elseif ($masterName !== '') {
+                            $fullItemTitle = $masterName;
+                        } else {
+                            $fullItemTitle = $altName !== '' ? $altName : '-';
+                        }
                     @endphp
                     <tr>
                         <td style="text-align: center;">{{ $index + 1 }}</td>
@@ -164,14 +178,21 @@
                             @if(!empty($po->vendor_sub_name))
                                 <u>{{ optional($po->vendor)->name }} - {{ $po->vendor_sub_name }}</u><br>
                             @endif
-                            <strong style="font-size: 13px;">{{ $item->item_name ?? optional($item->item)->name }}</strong>
+                            <strong style="font-size: 13px;">{{ $fullItemTitle }}</strong>
 
-                            <!-- 🔥 PERBAIKAN TAMPILAN SPESIFIKASI SEPERTI PO 🔥 -->
                             @if(!empty($cleanDescription) && $cleanDescription !== '-')
                                 <br>
                                 <span style="font-size: 8.5pt; color: #444;">
                                     <em>Spesifikasi / Rincian :</em><br>
                                     {!! $item->description !!}
+                                </span>
+                            @endif
+
+                            {{-- Tampilkan Remark terpisah hanya jika remark berbeda dengan nama alternatif yang sudah digabung di judul --}}
+                            @if($remarkName !== '' && $remarkName !== '-' && strcasecmp($remarkName, $altName) !== 0)
+                                <br>
+                                <span style="font-size: 8.5pt; color: #333;">
+                                    <strong>Remark :</strong> {{ $remarkName }}
                                 </span>
                             @endif
                         </td>
@@ -188,7 +209,6 @@
                                 </tr>
                             </table>
                         </td>
-                        {{-- 🔥 MENCETAK $gross ALIAS QTY x UNIT PRICE MURNI 🔥 --}}
                         <td style="padding: 6px 4px;">
                             <table class="amount-box">
                                 <tr>
@@ -208,7 +228,7 @@
                     @if($discAmt > 0)
                     <tr>
                         <td colspan="2" style="border-right: none;"></td>
-                        <td style="color: red; border-left: none;">Diskon Item: {{ $item->item_name ?? optional($item->item)->name }}</td>
+                        <td style="color: red; border-left: none;">Diskon Item: {{ $fullItemTitle }}</td>
                         <td style="text-align: center;">1</td><td style="text-align: center;">-</td>
                         <td>
                             <table class="amount-box">
@@ -303,139 +323,149 @@
         </table>
 
         {{-- KOTAK TANDA TANGAN (SMART LOOKUP) --}}
-    @php
-        $approvals = \App\Models\DocumentApproval::with(['role'])
-            ->where('document_id', $po->id)
-            ->whereIn('document_type', ['App\Models\PurchaseOrder', 'PO', 'PurchaseOrder', get_class($po)])
-            ->orderBy('step_order', 'asc')
-            ->get();
+        @php
+            $approvals = \App\Models\DocumentApproval::with(['role'])
+                ->where('document_id', $po->id)
+                ->whereIn('document_type', ['App\Models\PurchaseOrder', 'PO', 'PurchaseOrder', get_class($po)])
+                ->orderBy('step_order', 'asc')
+                ->get();
 
-        $totalCols = 1 + $approvals->count();
+            $totalCols = 1 + $approvals->count();
 
-        $prepSigBase64 = null;
-        if ($po->user && $po->user->signature) {
-            $path = public_path('storage/' . $po->user->signature);
-            if (file_exists($path)) { $prepSigBase64 = 'data:image/' . pathinfo($path, PATHINFO_EXTENSION) . ';base64,' . base64_encode(file_get_contents($path)); }
-        }
-    @endphp
+            $getSignatureBase64 = function($signatureDbPath) {
+                if (empty($signatureDbPath)) return null;
+                $cleanPath = ltrim(str_replace(['public/', 'storage/'], '', $signatureDbPath), '/');
+                $paths = [
+                    storage_path('app/public/' . $cleanPath),
+                    public_path('storage/' . $cleanPath),
+                    storage_path('app/' . $cleanPath),
+                ];
+                foreach ($paths as $path) {
+                    if (file_exists($path) && is_file($path)) {
+                        $type = pathinfo($path, PATHINFO_EXTENSION);
+                        return 'data:image/' . $type . ';base64,' . base64_encode(file_get_contents($path));
+                    }
+                }
+                return null;
+            };
 
-    <table class="sign-table">
-        <tr>
-            <td style="border-bottom: none; text-align: left; padding: 10px 10px 0 10px; width: {{ 100 / ($totalCols > 0 ? $totalCols : 1) }}%;">Prepared by :</td>
-            @foreach($approvals as $approval)
-                <td style="border-bottom: none; text-align: left; padding: 10px 10px 0 10px; width: {{ 100 / ($totalCols > 0 ? $totalCols : 1) }}%;">
-                    @if($loop->last)
-                        Approved by :
-                    @else
-                        @if($approvals->count() > 2)
-                            Checked by {{ $loop->iteration }} :
+            $prepSigBase64 = null;
+            if ($po->user && !empty($po->user->signature)) {
+                $prepSigBase64 = $getSignatureBase64($po->user->signature);
+            }
+        @endphp
+
+        <table class="sign-table">
+            <tr>
+                <td style="border-bottom: none; text-align: left; padding: 10px 10px 0 10px; width: {{ 100 / ($totalCols > 0 ? $totalCols : 1) }}%;">Prepared by :</td>
+                @foreach($approvals as $approval)
+                    <td style="border-bottom: none; text-align: left; padding: 10px 10px 0 10px; width: {{ 100 / ($totalCols > 0 ? $totalCols : 1) }}%;">
+                        @if($loop->last)
+                            Approved by :
                         @else
-                            Checked by :
+                            @if($approvals->count() > 2)
+                                Checked by {{ $loop->iteration }} :
+                            @else
+                                Checked by :
+                            @endif
                         @endif
+                    </td>
+                @endforeach
+            </tr>
+
+            <tr>
+                <td style="border-top: none; border-bottom: none; height: 70px; text-align: center; vertical-align: bottom;">
+                    @if($prepSigBase64)
+                        <img src="{{ $prepSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
+                    @elseif(isset($isDigital) && $isDigital)
+                        <div class="stamp stamp-issued" style="margin-bottom: 15px;">DIAJUKAN</div>
                     @endif
                 </td>
-            @endforeach
-        </tr>
-
-        <tr>
-            <td style="border-top: none; border-bottom: none; height: 70px; text-align: center; vertical-align: bottom;">
-                @if($prepSigBase64)
-                    <img src="{{ $prepSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
-                @elseif(isset($isDigital) && $isDigital)
-                    <div class="stamp stamp-issued" style="margin-bottom: 15px;">DIAJUKAN</div>
-                @endif
-            </td>
-            @foreach($approvals as $approval)
-                <td style="border-top: none; border-bottom: none; height: 70px; text-align: center; vertical-align: bottom;">
-                    @php
-                        // 🔥 LOGIKA PENCARIAN TANDA TANGAN APPROVER 🔥
-                        $apprSigBase64 = null;
-                        if ($approval->status == 'APPROVED' && $approval->approved_by) {
-                            $apprUser = \App\Models\User::find($approval->approved_by);
-                            if ($apprUser && $apprUser->signature) {
-                                $path = public_path('storage/' . $apprUser->signature);
-                                if (file_exists($path)) {
-                                    $apprSigBase64 = 'data:image/' . pathinfo($path, PATHINFO_EXTENSION) . ';base64,' . base64_encode(file_get_contents($path));
+                @foreach($approvals as $approval)
+                    <td style="border-top: none; border-bottom: none; height: 70px; text-align: center; vertical-align: bottom;">
+                        @php
+                            $apprSigBase64 = null;
+                            if ($approval->status == 'APPROVED' && $approval->approved_by) {
+                                $apprUser = \App\Models\User::find($approval->approved_by);
+                                if ($apprUser && !empty($apprUser->signature)) {
+                                    $apprSigBase64 = $getSignatureBase64($apprUser->signature);
                                 }
                             }
+                        @endphp
+
+                        @if(!isset($isDigital) || $isDigital)
+                            @if($apprSigBase64)
+                                <img src="{{ $apprSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
+                            @elseif($approval->status == 'APPROVED')
+                                <div style="color: green; font-size: 10px; margin-bottom: 15px;">[ APPROVED ]</div>
+                            @elseif($approval->status == 'REJECTED')
+                                <div style="color: red; font-size: 10px; margin-bottom: 15px;">[ REJECTED ]</div>
+                            @else
+                                <div style="height: 15px; margin-bottom: 15px;"></div>
+                            @endif
+                        @endif
+                    </td>
+                @endforeach
+            </tr>
+
+            <tr>
+                <td style="border-top: none; padding: 0 10px 15px 10px; text-align: center;">
+                    <strong><u>{{ $po->user->name ?? 'Requester' }}</u></strong><br>
+                    <span style="font-size: 7pt; color: #666;">{{ $po->created_at ? $po->created_at->format('d/m/y H:i') : '' }}</span>
+                </td>
+                @foreach($approvals as $approval)
+                    @php
+                        $namaTtd = "";
+                        $uid = $approval->user_id ?? $approval->approver_id ?? $approval->specific_user_id ?? null;
+
+                        if (!empty($uid)) {
+                            $userTtd = \App\Models\User::find($uid);
+                            $namaTtd = $userTtd ? $userTtd->name : '';
+                        }
+
+                        $roleName = optional($approval->role)->name ?? 'Manager';
+                        $deptName = '';
+                        if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
+                            $dept = \DB::table('departments')->where('id', $approval->target_department_id)->first();
+                            $deptName = $dept ? $dept->name : '';
+                        } else {
+                            $deptName = optional(optional($po->user)->department)->name ?? '';
+                        }
+
+                        $jabatanLengkap = trim($roleName . ' ' . $deptName);
+
+                        if (empty($namaTtd) && !empty($roleName)) {
+                            $potentialUsers = \App\Models\User::role($roleName);
+
+                            if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
+                                $potentialUsers->where('department_id', $approval->target_department_id);
+                            } elseif (empty($approval->target_department_id)) {
+                                $potentialUsers->where('department_id', optional($po->user)->department_id);
+                            }
+
+                            $firstUser = $potentialUsers->first();
+                            if ($firstUser) {
+                                $namaTtd = $firstUser->name;
+                            }
+                        }
+
+                        if (empty($namaTtd)) {
+                            $namaTtd = $jabatanLengkap;
+                            $jabatanLengkap = '';
                         }
                     @endphp
-
-                    @if(!isset($isDigital) || $isDigital)
-                        @if($apprSigBase64)
-                            <img src="{{ $apprSigBase64 }}" style="max-height: 60px; max-width: 140px; object-fit: contain; margin-bottom: 5px;">
-                        @elseif($approval->status == 'APPROVED')
-                            <div style="color: green; font-size: 10px; margin-bottom: 15px;">[ APPROVED ]</div>
-                        @elseif($approval->status == 'REJECTED')
-                            <div style="color: red; font-size: 10px; margin-bottom: 15px;">[ REJECTED ]</div>
+                    <td style="border-top: none; padding: 0 10px 15px 10px; text-align: center;">
+                        <strong><u>{{ $namaTtd }}</u></strong>
+                        @if(!empty($jabatanLengkap))
+                            <br>
                         @else
-                            <!-- 🔥 DIBIARKAN KOSONG AGAR BISA DITANDATANGANI MANUAL (TIDAK ADA TULISAN PENDING) 🔥 -->
-                            <div style="height: 15px; margin-bottom: 15px;"></div>
+                            <br>
+                            <span style="font-size: 8pt; color: transparent;">-</span>
                         @endif
-                    @endif
-                </td>
-            @endforeach
-        </tr>
-
-        <tr>
-            <td style="border-top: none; padding: 0 10px 15px 10px; text-align: center;">
-                <strong><u>{{ $po->user->name ?? 'Requester' }}</u></strong><br>
-                <span style="font-size: 7pt; color: #666;">{{ $po->created_at ? $po->created_at->format('d/m/y H:i') : '' }}</span>
-            </td>
-            @foreach($approvals as $approval)
-                @php
-                    $namaTtd = "";
-                    $uid = $approval->user_id ?? $approval->approver_id ?? $approval->specific_user_id ?? null;
-
-                    if (!empty($uid)) {
-                        $userTtd = \App\Models\User::find($uid);
-                        $namaTtd = $userTtd ? $userTtd->name : '';
-                    }
-
-                    $roleName = optional($approval->role)->name ?? 'Manager';
-                    $deptName = '';
-                    if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
-                        $dept = \DB::table('departments')->where('id', $approval->target_department_id)->first();
-                        $deptName = $dept ? $dept->name : '';
-                    } else {
-                        $deptName = optional(optional($po->user)->department)->name ?? '';
-                    }
-
-                    $jabatanLengkap = trim($roleName . ' ' . $deptName);
-
-                    if (empty($namaTtd) && !empty($roleName)) {
-                        $potentialUsers = \App\Models\User::role($roleName);
-
-                        if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
-                            $potentialUsers->where('department_id', $approval->target_department_id);
-                        } elseif (empty($approval->target_department_id)) {
-                            $potentialUsers->where('department_id', optional($po->user)->department_id);
-                        }
-
-                        $firstUser = $potentialUsers->first();
-                        if ($firstUser) {
-                            $namaTtd = $firstUser->name;
-                        }
-                    }
-
-                    if (empty($namaTtd)) {
-                        $namaTtd = $jabatanLengkap;
-                        $jabatanLengkap = '';
-                    }
-                @endphp
-                <td style="border-top: none; padding: 0 10px 15px 10px; text-align: center;">
-                    <strong><u>{{ $namaTtd }}</u></strong>
-                    @if(!empty($jabatanLengkap))
-                        <br>
-                        {{-- <span style="font-size: 8pt; color: #555;">{{ $jabatanLengkap }}</span> --}}
-                    @else
-                        <br>
-                        <span style="font-size: 8pt; color: transparent;">-</span>
-                    @endif
-                </td>
-            @endforeach
-        </tr>
-    </table>
+                    </td>
+                @endforeach
+            </tr>
+        </table>
 
     </div>
 
