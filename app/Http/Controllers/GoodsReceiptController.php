@@ -202,19 +202,34 @@ class GoodsReceiptController extends Controller
             ->latest()
             ->paginate(10);
 
+        // Sinkronkan terlebih dahulu bila ada PO yang statusnya tertinggal
+        $this->syncPoQtyReceivedAndStatus();
+
         $statusIds = \App\Models\Status::where('type', 'PO')
             ->where(function ($q) {
-                $q->whereIn('slug', ['issued', 'partial_receipt', 'partial_received'])
-                  ->orWhere('name', 'like', '%Parsial%');
+                $q->whereIn('slug', ['issued', 'sent', 'approved', 'processing', 'partial_receipt', 'partial_received', 'partial_po'])
+                  ->orWhere('name', 'like', '%Parsial%')
+                  ->orWhere('name', 'like', '%Partial%');
             })
             ->pluck('id');
 
         $readyPOs = \App\Models\PurchaseOrder::with(['vendor', 'company', 'status', 'items.item'])
-            ->whereIn('status_id', $statusIds)
+            ->where(function ($q) use ($statusIds) {
+                $q->whereIn('status_id', $statusIds)
+                  // Cadangan: tetap tampilkan PO yang masih punya item dengan qty_received < qty_ordered (selama bukan draft/cancel/closed)
+                  ->orWhere(function ($qSub) {
+                      $qSub->whereHas('status', function ($qs) {
+                          $qs->whereNotIn('slug', ['draft', 'pending', 'rejected', 'canceled', 'cancelled', 'closed', 'void', 'fully_received', 'completed']);
+                      })->whereHas('items', function ($qi) {
+                          $qi->whereColumn('qty_received', '<', 'qty_ordered');
+                      });
+                  });
+            })
             ->orderBy('updated_at', 'desc')
             ->get();
 
-        return view('gr.index', compact('grs', 'readyPOs'));
+        
+            return view('gr.index', compact('grs', 'readyPOs'));
     }
 
     public function create($slug)
@@ -604,18 +619,33 @@ class GoodsReceiptController extends Controller
                 $po->refresh();
                 $allFullyReceived = true;
                 foreach ($po->items as $item) {
-                    if (round((float)($item->qty_received ?? 0), 4) < round((float)$item->qty_ordered, 4)) {
-                        $allFullyReceived = false; break;
+                    if (round((float) ($item->qty_received ?? 0), 4) < round((float) $item->qty_ordered, 4)) {
+                        $allFullyReceived = false;
+                        break;
                     }
                 }
 
-                $newStatusSlug = $allFullyReceived ? 'fully_received' : 'partial_receipt';
-                $statusTarget = \App\Models\Status::where('type', 'PO')
-                                    ->whereIn('slug', [$newStatusSlug, ($newStatusSlug == 'partial_receipt' ? 'partial_received' : '')])
-                                    ->orWhere('name', 'like', ($newStatusSlug == 'partial_receipt' ? '%Parsial%' : '%Selesai%'))
-                                    ->first();
+                if ($allFullyReceived) {
+                    $statusTarget = \App\Models\Status::where('type', 'PO')
+                        ->where(function ($q) {
+                            $q->whereIn('slug', ['fully_received', 'completed'])
+                              ->orWhere('name', 'like', '%Selesai%')
+                              ->orWhere('name', 'like', '%Full%');
+                        })
+                        ->first();
+                } else {
+                    $statusTarget = \App\Models\Status::where('type', 'PO')
+                        ->where(function ($q) {
+                            $q->whereIn('slug', ['partial_receipt', 'partial_received', 'partial_po'])
+                              ->orWhere('name', 'like', '%Parsial%')
+                              ->orWhere('name', 'like', '%Partial%');
+                        })
+                        ->first();
+                }
 
-                if ($statusTarget) $po->update(['status_id' => $statusTarget->id]);
+                if ($statusTarget) {
+                    $po->update(['status_id' => $statusTarget->id]);
+                }
 
                 return $grNumber;
             });

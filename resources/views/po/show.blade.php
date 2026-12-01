@@ -225,10 +225,23 @@
                 </div>
             @endif
 
+            @php
+                $hasRemainingQty = $po->items->contains(function ($itm) {
+                    $ordered  = (float) ($itm->qty ?? $itm->qty_ordered ?? 0);
+                    $received = (float) ($itm->qty_received ?? 0);
+                    return round($ordered, 4) > round($received, 4);
+                });
+                $isPoOpenForGr = $hasRemainingQty
+                    && !in_array($statusSlug, ['draft', '', 'pending_approval', 'rejected', 'canceled', 'cancelled', 'closed', 'void', 'fully_received', 'completed'])
+                    && (in_array($statusSlug, ['issued', 'approved', 'processing', 'partial', 'partial_po', 'partial_receipt', 'partial_received', 'partially_received'])
+                        || str_contains($statusSlug, 'partial')
+                        || str_contains(strtolower(optional($po->status)->name ?? ''), 'parsial'));
+            @endphp
+
             {{-- 5. TOMBOL TERIMA BARANG (GOODS RECEIPT) --}}
-            @if(in_array($statusSlug, ['issued', 'approved', 'partial_receipt', 'partial_received']))
+            @if($isPoOpenForGr)
                 @can('create_gr')
-                <a href="{{ route('gr.create', $po->id) }}" class="px-4 shadow-sm btn btn-success rounded-pill fw-bold">
+                <a href="{{ route('gr.create', $po->po_number) }}" class="px-4 shadow-sm btn btn-success rounded-pill fw-bold">
                     <i class="bi bi-box-seam me-1"></i> Terima Barang
                 </a>
                 @endcan
@@ -248,7 +261,7 @@
             @endif
 
             {{-- 7. TOMBOL FORCE CLOSE PO --}}
-            @if(in_array($statusSlug, ['issued', 'approved', 'partial_receipt', 'partial_received']))
+            @if($isPoOpenForGr)
                 <form action="{{ route('po.force_close', $po->po_number) }}" method="POST" class="d-inline" id="formForceClose">
                     @csrf
                     <input type="hidden" name="reason" id="forceCloseReasonInput">
