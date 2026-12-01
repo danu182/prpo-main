@@ -548,10 +548,10 @@ class GoodsIssueController extends Controller
                     }
                 }
 
-                // Ekstrak nomor inventaris INV-... dari EmployeeInventoryHistory
+                // Ekstrak nomor inventaris EMP-... (dan INV-... untuk data lama) dari EmployeeInventoryHistory
                 $historyRow = $trackedHistories->where('item_id', $giItem->item_id)->first();
                 $invCodes = [];
-                if ($historyRow && preg_match_all('/INV-[A-Z0-9\-]+/', (string) $historyRow->notes, $invMatches)) {
+                if ($historyRow && preg_match_all('/(?:EMP|INV)-[A-Z0-9\-]+/', (string) $historyRow->notes, $invMatches)) {
                     $invCodes = $invMatches[0];
                 }
 
@@ -567,7 +567,7 @@ class GoodsIssueController extends Controller
                     : (optional($giItem->item)->name ?? '-');
 
                 for ($i = 0; $i < $unitCount; $i++) {
-                    $cleanInv = str_replace('/', '-', $invCodes[$i] ?? ('INV-' . $gi->gi_number . '-' . ($i + 1)));
+                    $cleanInv = str_replace('/', '-', $invCodes[$i] ?? ('EMP-' . $gi->gi_number . '-' . ($i + 1)));
                     $assetItems->push((object) [
                         'id'                      => null,
                         'asset_number'            => $cleanInv,
@@ -591,8 +591,7 @@ class GoodsIssueController extends Controller
 
         // 4. Siapkan variabel sesuai kontrak template BAST Fixed Asset
         $asset = $assetItems->first();
-        $cleanGiNumber = str_replace('/', '-', trim((string) $gi->gi_number));
-        $documentNumber = 'BAST-' . $cleanGiNumber;
+        $documentNumber = \App\Services\DocumentNumberService::handoverFromReference('BAST', $gi->gi_number);
 
         // Pihak 1 (Yang Menyerahkan)
         $p1 = (object) [
@@ -638,7 +637,6 @@ class GoodsIssueController extends Controller
 
         $signatureMode = $request->input('signature_mode', 'digital');
 
-        // Sesuaikan path view BAST Fixed Asset Anda (misal: 'fixed_assets.bast' atau 'assets.bast')
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('fixed_assets.bast', compact(
             'asset',
             'assetItems',
@@ -682,7 +680,7 @@ class GoodsIssueController extends Controller
                 $masterItem = \App\Models\Item::lockForUpdate()->find($giItem->item_id);
                 if (!$masterItem) continue;
 
-                preg_match_all('/AST[-\/][0-9]{4}(?:[-\/][0-9]{2})?[-\/][0-9]{4}/', $giItem->notes, $matches);
+                preg_match_all('/AST[-\/][0-9]{4}(?:[-\/][0-9]{2})?[-\/][0-9]{4}/', (string) $giItem->notes, $matches);
                 $borrowedAssets = $matches[0];
                 $isAssetIssue = !empty($borrowedAssets);
 
@@ -729,7 +727,7 @@ class GoodsIssueController extends Controller
                     if ($giItem->uom_id) {
                         $uomDb = \App\Models\ItemUom::find($giItem->uom_id);
                         if ($uomDb) $conversionFactor = (float) $uomDb->conversion_qty;
-                    } elseif (preg_match('/Isi\s+([0-9.]+)/i', $giItem->uom, $matches)) {
+                    } elseif (preg_match('/Isi\s+([0-9.]+)/i', (string) $giItem->uom, $matches)) {
                         $conversionFactor = (float) $matches[1];
                     }
 
@@ -767,9 +765,19 @@ class GoodsIssueController extends Controller
 
                     $masterItem->update(['current_stock' => $balanceAfter]);
 
-                    if (isset($masterItem->is_trackable) && $masterItem->is_trackable) {
-                        preg_match_all('/SN:\s*([a-zA-Z0-9\-_]+)/', $giItem->notes, $snMatches);
-                        $borrowedSns = $snMatches[1] ?? [];
+                    $notesStr = (string) ($giItem->notes ?? '');
+                    $wasTracked = (isset($masterItem->is_trackable) && $masterItem->is_trackable)
+                        || str_contains($notesStr, 'SN:')
+                        || str_contains($notesStr, 'Tracked (');
+
+                    if ($wasTracked) {
+                        $borrowedSns = [];
+                        if (preg_match('/SN:\s*([^|]+)/i', $notesStr, $snMatch)) {
+                            $rawSnStr = trim($snMatch[1]);
+                            if (!str_starts_with($rawSnStr, 'Tracked') && !str_contains($rawSnStr, '... (+')) {
+                                $borrowedSns = array_values(array_filter(array_map('trim', explode(',', $rawSnStr))));
+                            }
+                        }
 
                         if (!empty($borrowedSns)) {
                             \DB::table('item_serials')
@@ -777,23 +785,42 @@ class GoodsIssueController extends Controller
                                 ->update(['status' => 'AVAILABLE', 'updated_at' => now()]);
                         }
 
-                        $empInventory = \App\Models\EmployeeInventory::where(['employee_name' => $gi->requester_name, 'item_id' => $masterItem->id])->first();
+                        // Hapus record EmployeeInventory yang tercatat dari GI ini (berdasarkan kode EMP-/INV- di history)
+                        $historyEntry = \App\Models\EmployeeInventoryHistory::where('reference_number', $gi->gi_number)
+                            ->where('item_id', $masterItem->id)
+                            ->where('type', 'IN')
+                            ->first();
 
-                        if ($empInventory && !empty($borrowedSns)) {
-                            $currentSns = array_filter(array_map('trim', explode('|', $empInventory->specific_details)));
-                            $empInventory->specific_details = implode(' | ', array_diff($currentSns, $borrowedSns));
-                            $empInventory->qty = max(0, $empInventory->qty - $qtyToRestore);
-                            $empInventory->save();
-
-                            \App\Models\EmployeeInventoryHistory::create([
-                                'employee_name'    => $gi->requester_name,
-                                'item_id'          => $masterItem->id,
-                                'type'             => 'OUT',
-                                'qty'              => $qtyToRestore,
-                                'reference_number' => $gi->gi_number . '-VOID',
-                                'notes'            => "Penarikan otomatis karena transaksi VOID. SN: " . implode(', ', $borrowedSns),
-                            ]);
+                        $trackedCodes = [];
+                        if ($historyEntry && preg_match_all('/(?:EMP|INV)-[A-Z0-9\-]+/', (string) $historyEntry->notes, $codeMatches)) {
+                            $trackedCodes = $codeMatches[0];
                         }
+
+                        if (!empty($trackedCodes)) {
+                            \App\Models\EmployeeInventory::where('employee_name', $gi->requester_name)
+                                ->where('item_id', $masterItem->id)
+                                ->where(function ($q) use ($trackedCodes) {
+                                    foreach ($trackedCodes as $code) {
+                                        $q->orWhere('specific_details', 'like', "%{$code}%");
+                                    }
+                                })
+                                ->delete();
+                        } else {
+                            \App\Models\EmployeeInventory::where('employee_name', $gi->requester_name)
+                                ->where('item_id', $masterItem->id)
+                                ->latest('id')
+                                ->limit(max(1, (int) round($qtyToRestore)))
+                                ->delete();
+                        }
+
+                        \App\Models\EmployeeInventoryHistory::create([
+                            'employee_name'    => $gi->requester_name,
+                            'item_id'          => $masterItem->id,
+                            'type'             => 'OUT',
+                            'qty'              => $qtyToRestore,
+                            'reference_number' => $gi->gi_number . '-VOID',
+                            'notes'            => "Penarikan otomatis karena transaksi GI {$gi->gi_number} di-VOID.",
+                        ]);
                     }
                 }
             }

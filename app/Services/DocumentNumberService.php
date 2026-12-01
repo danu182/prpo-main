@@ -306,7 +306,7 @@ class DocumentNumberService
 
 
     /**
-     * Generate Nomor Inventaris Karyawan / Minor Asset (Contoh: INV-HO-001-20261201-0001)
+     * Generate Nomor Inventaris Karyawan / Minor Asset (Contoh: EMP-HO-001-20261201-0001)
      * Mendukung parameter $offset untuk pembuatan massal dalam 1 transaksi GI (qty > 1)
      */
     public static function employeeInventory(?int $companyId, $date = null, int $offset = 0): string
@@ -317,7 +317,7 @@ class DocumentNumberService
         $resetPart   = self::RESET_PER_MONTH ? $carbon->format('Ym') : $datePart;
         $companyCode = self::resolveCompanyCode($companyId);
 
-        $basePrefix  = "INV{$sep}{$companyCode}";
+        $basePrefix  = "EMP{$sep}{$companyCode}";
         $fullPrefix  = "{$basePrefix}{$sep}{$datePart}{$sep}";
         $searchLike  = "{$basePrefix}{$sep}{$resetPart}%";
 
@@ -358,7 +358,21 @@ class DocumentNumberService
             : "{$cleanPre}{$sep}{$cleanRef}";
     }
 
-    
+    /**
+     * Generate Nomor BAST / BAPA terstandarisasi dari nomor dokumen referensi (Contoh: BAST-GI-HO-001-20261201-0001)
+     */
+    public static function handoverFromReference(string $prefix, string $referenceNumber): string
+    {
+        $sep      = self::SEPARATOR;
+        $cleanRef = str_replace(['/', '\\'], $sep, trim($referenceNumber));
+        $cleanPre = trim($prefix, '-/');
+
+        return str_starts_with(strtoupper($cleanRef), strtoupper($cleanPre . $sep))
+            ? $cleanRef
+            : "{$cleanPre}{$sep}{$cleanRef}";
+    }
+
+
 
 
 
