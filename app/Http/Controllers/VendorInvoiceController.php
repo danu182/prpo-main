@@ -288,17 +288,21 @@ class VendorInvoiceController extends Controller
             'items.goodsReceiptItem.purchaseOrderItem',
             'creator',
             'status',
-            'payments',
-            'attachments' // 🔥 Relasi Lampiran Dipanggil di sini!
+            'payments.bank',
+            'payments.attachments',
+            'attachments'
         ])->where('invoice_number', $slug)->firstOrFail();
 
-        $payment_method= PaymentMethod::all();
+        $payment_method = PaymentMethod::all();
+        $banks = \App\Models\Bank::orderBy('name', 'asc')->get();
 
-        return view('vendor_invoices.show', compact('invoice','payment_method'));
+        return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks'));
+    }
 
-        }
-
-    // ==========================================
+    
+    
+    
+        // ==========================================
     // 6. UPDATE DATA INVOICE FISIK
     // ==========================================
     public function update(\Illuminate\Http\Request $request, $slug)
@@ -341,6 +345,7 @@ class VendorInvoiceController extends Controller
         $request->validate([
             'payment_date'     => 'required|date',
             'payment_method'   => 'required|string',
+            'bank_id'          => 'nullable|exists:banks,id',
             'amount'           => 'required|numeric|min:1',
             'attachments'      => 'nullable|array',
             'attachments.*'    => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
@@ -353,19 +358,25 @@ class VendorInvoiceController extends Controller
             // Generate nomor pembayaran terpusat & concurrency-safe via DocumentNumberService
             $paymentNumber = DocumentNumberService::vendorPayment($invoice->company_id, $request->payment_date);
 
+            // Ambil data bank dari master jika dipilih (simpan bank_id sekaligus snapshot bank_name)
+            $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
+            $bankDisplayName = $selectedBank
+                ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
+                : ($request->bank_name ?? null);
+
             $payment = \App\Models\VendorPayment::create([
                 'payment_number'    => $paymentNumber,
                 'vendor_invoice_id' => $invoice->id,
                 'payment_date'      => $request->payment_date,
                 'payment_method'    => $request->payment_method,
-                'bank_name'         => $request->bank_name,
+                'bank_id'           => $selectedBank?->id,
+                'bank_name'         => $bankDisplayName,
                 'reference_number'  => $request->reference_number,
                 'amount'            => $request->amount,
                 'notes'             => $request->notes,
                 'created_by'        => auth()->id(),
             ]);
 
-            // Ambil dari tabel setting (Payment Attachment)
             if ($request->hasFile('attachments')) {
                 $setting = \DB::table('system_settings')->where('setting_key', 'path_payment_attachment')->first();
                 $rootFolder = $setting ? $setting->setting_value : 'attachments/payments';
@@ -386,9 +397,6 @@ class VendorInvoiceController extends Controller
                 }
             }
 
-            // ========================================================
-            // LOGIKA UPDATE STATUS (FIXED PRECISION)
-            // ========================================================
             $totalPaidSoFar = round($invoice->payments()->sum('amount'), 2);
             $grandTotal     = round($invoice->grand_total, 2);
 
@@ -399,7 +407,6 @@ class VendorInvoiceController extends Controller
                 $invoice->update(['status_id' => $newStatus->id]);
             }
 
-            // Update PO Status jika invoice lunas
             if ($statusTarget === 'paid' && $invoice->purchase_order_id) {
                 $poCompletedStatus = \App\Models\Status::where('type', 'PO')->where('slug', 'completed')->first();
                 if ($poCompletedStatus) {
@@ -616,7 +623,8 @@ class VendorInvoiceController extends Controller
     public function printPayment($id)
     {
         // 🔥 PERBAIKAN: Hanya panggil relasi yang benar-benar ada dan dibutuhkan (invoice dan vendor)
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
 
         // Hitung total yang sudah dibayar hingga titik pembayaran ini (untuk mengetahui sisa)
         $invoice = $payment->invoice;
@@ -633,7 +641,8 @@ class VendorInvoiceController extends Controller
     // ==========================================
     public function pdfVoucher($id)
     {
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
@@ -651,7 +660,8 @@ class VendorInvoiceController extends Controller
     // ========================================================
     public function pdfComplete($id)
     {
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'attachments'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');

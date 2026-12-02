@@ -70,6 +70,14 @@
             <div class="px-4 py-2 bg-warning-subtle text-warning-emphasis small fw-bold border-bottom">
                 <i class="bi bi-info-circle me-1"></i> Jika barang belum pernah dibeli, silakan isi <strong>Harga Satuan (Rp)</strong> secara manual untuk menetapkan HPP barang tersebut.
             </div>
+            <div class="mx-3 mt-3 mb-2 alert alert-primary border-primary-subtle rounded-3 d-flex align-items-start gap-2 py-2 px-3 small">
+                <i class="bi bi-exclamation-circle-fill fs-5 text-primary mt-1"></i>
+                <div>
+                    <strong class="text-dark">PENTING — Pengisian Kuantitas Wajib Menggunakan Satuan Terkecil (Base UOM):</strong><br>
+                    Angka pada kolom <strong>SISTEM</strong> dan <strong>FISIK (REAL)</strong> dihitung dalam <strong>satuan terkecil</strong> barang tersebut (contoh: <code>PCS</code> / <code>LEMBAR</code> / <code>UNIT</code>).
+                    Jika fisik di gudang berjumlah <strong>1 DUS (isi 24 PCS)</strong>, maka masukkan angka <strong><code>24</code></strong> pada kolom Fisik (Real) dan isi HPP per <strong>1 PCS</strong>.
+                </div>
+            </div>
 
             <div class="p-0 card-body table-responsive" style="min-height: 300px;">
                 <table class="table mb-0 align-middle table-borderless table-hover">
@@ -109,7 +117,7 @@
         let tbody = $('#item-tbody');
         let warehouseSelect = $('#warehouse_id');
         let rowCount = 0;
-        
+
         let activeAjaxRequests = {};
 
         // Reset tabel jika gudang diganti
@@ -207,7 +215,7 @@
             if (tbody.find('tr.item-row').length > 1) {
                 let row = $(this).closest('tr.item-row');
                 let rowId = row.data('row-id');
-                
+
                 if (activeAjaxRequests[rowId]) activeAjaxRequests[rowId].abort();
 
                 row.find('.item-select-ajax').select2('destroy');
@@ -223,9 +231,9 @@
             let data = e.params.data;
             let currentSelect = $(this);
             let tr = currentSelect.closest('tr.item-row');
-            
+
             tr.data('item-id', data.id);
-            tr.data('trackable', data.is_trackable); 
+            tr.data('trackable', data.is_trackable);
 
             let sysInput = tr.find('.sys-stock');
             let priceInput = tr.find('.unit-price');
@@ -249,7 +257,7 @@
                 data: { item_id: data.id, warehouse_id: warehouseSelect.val() },
                 success: function(res) {
                     sysInput.val(res.stock);
-                    priceInput.val(res.unit_price || 0); 
+                    priceInput.val(res.unit_price || 0);
                     tr.find('.real-stock').val('').trigger('input');
                 },
                 error: function() {
@@ -264,7 +272,7 @@
             let tr = $(this).closest('tr.item-row');
             let rowId = tr.data('row-id');
             let itemId = tr.data('item-id');
-            let isTrackable = tr.data('trackable'); 
+            let isTrackable = tr.data('trackable');
 
             let sys = parseFloat(tr.find('.sys-stock').val()) || 0;
             let real = parseFloat(tr.find('.real-stock').val());
@@ -273,7 +281,7 @@
             let diffBox = tr.find('.diff-box');
             let diffIcon = tr.find('.diff-icon');
             let diffText = tr.find('.diff-text');
-            
+
             let snRow = $(`#sn-row-${rowId}`);
             let snContainer = $(`#sn-container-${rowId}`);
 
@@ -309,7 +317,7 @@
             if (isTrackable && diff !== 0) {
                 snRow.show();
                 snContainer.empty();
-                
+
                 let absDiff = Math.abs(diff);
 
                 if (diff > 0) {
@@ -327,14 +335,14 @@
 
                 } else if (diff < 0) {
                     snContainer.append(`<div class="mb-2 text-danger fw-bold" id="loading-sn-${rowId}"><span class="spinner-border spinner-border-sm me-2"></span> Mencari data SN di gudang...</div>`);
-                    
+
                     activeAjaxRequests[rowId] = $.get("{{ route('stock-adjustments.search-sns') }}", { item_id: itemId, warehouse_id: warehouseSelect.val() }, function(data) {
-                        
+
                         snContainer.find(`#loading-sn-${rowId}`).remove();
                         snContainer.append(`<div class="mb-2 text-danger fw-bold"><i class="bi bi-dash-circle-fill me-1"></i> Pilih ${absDiff} Serial Number (SN) yang hilang/rusak:</div>`);
 
                         let options = data.map(sn => `<option value="${sn.id}">${sn.text}</option>`).join('');
-                        
+
                         let selectHtml = `
                             <select name="items[${rowId}][lost_sns][]" class="form-select border-danger select2-lost-sn" multiple="multiple" required style="width: 100%;">
                                 ${options}
@@ -342,7 +350,7 @@
                             <small class="mt-1 text-muted d-block">Sistem membatasi maksimal pilihan sejumlah ${absDiff} unit sesuai selisih.</small>
                         `;
                         snContainer.append(selectHtml);
-                        
+
                         // 🔥 KUNCI UX STABIL: Menggunakan format murni Select2 (Pill Style) tanpa Hack CSS 🔥
                         snContainer.find('.select2-lost-sn').select2({
                             theme: 'bootstrap-5',

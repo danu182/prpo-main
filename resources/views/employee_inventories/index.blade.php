@@ -20,6 +20,15 @@
         cursor: pointer;
     }
 
+    /* Rotasi ikon chevron saat panel terbuka */
+    .btn-toggle-detail .bi-chevron-down {
+        display: inline-block;
+        transition: transform 0.25s ease;
+    }
+    .btn-toggle-detail[aria-expanded="true"] .bi-chevron-down {
+        transform: rotate(180deg);
+    }
+
     /* Animasi Baris Expandable */
     .collapse-row td {
         padding: 0 !important;
@@ -58,14 +67,14 @@
             <div class="mt-1 text-muted small">Daftar rekapitulasi barang perusahaan yang dipegang oleh personil.</div>
         </div>
 
-        <form action="{{ route('employee-inventories.index') }}" method="GET" class="d-flex" style="min-width: 350px;">
+        <form action="{{ route('employee-inventories.index') }}" method="GET" class="d-flex" style="min-width: 360px;">
             <div class="overflow-hidden border shadow-sm input-group rounded-pill">
-                <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Cari nama karyawan..." value="{{ request('search') }}">
+                <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Cari nama karyawan / No. Aset / SN..." value="{{ request('search') }}">
                 <button class="px-4 text-white border-0 btn btn-info fw-bold" type="submit">
                     <i class="bi bi-search"></i>
                 </button>
                 @if(request('search'))
-                    <a href="{{ route('employee-inventories.index') }}" class="px-3 btn btn-light border-start text-danger" title="Reset">
+                    <a href="{{ route('employee-inventories.index') }}" class="px-3 btn btn-light border-start text-danger d-flex align-items-center" title="Reset">
                         <i class="bi bi-x-lg"></i>
                     </a>
                 @endif
@@ -131,7 +140,7 @@
                             <td class="py-3 pe-4 text-end">
                                 <div class="gap-2 d-flex justify-content-end">
                                     @if($totalCount > 0)
-                                        <button class="shadow-sm btn btn-sm btn-outline-dark rounded-pill fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-{{ $index }}" aria-expanded="false">
+                                        <button class="shadow-sm btn btn-sm btn-outline-dark rounded-pill fw-bold btn-toggle-detail" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-{{ $index }}" aria-expanded="false">
                                             <i class="bi bi-chevron-down me-1"></i> Rincian Barang
                                         </button>
                                     @endif
@@ -157,7 +166,6 @@
                                                         <i class="bi bi-pc-display me-1"></i> Aset Tetap (Major)
                                                     </h6>
 
-                                                    {{-- 🔥 TOMBOL CETAK MASSAL ASET KARYAWAN 🔥 --}}
                                                     @if($majorCount > 1)
                                                         <a href="{{ route('inventory.print_label', ['ids' => implode(',', $majorItems->pluck('id')->toArray())]) }}"
                                                            target="_blank"
@@ -169,12 +177,11 @@
                                                 </div>
 
                                                 @if($majorCount > 0)
-                                                    <div class="list-group item-list-group custom-scrollbar" style="max-height: 250px; overflow-y: auto;">
+                                                    <div class="list-group item-list-group custom-scrollbar" style="max-height: 280px; overflow-y: auto;">
                                                         @foreach($majorItems as $asset)
                                                             <div class="p-3 mb-2 bg-white border shadow-sm rounded-3">
                                                                 <div class="flex-wrap gap-2 d-flex justify-content-between align-items-center">
                                                                     <div>
-                                                                        {{-- Nama Utama Barang --}}
                                                                         <strong class="text-dark text-uppercase fs-6">{{ $asset->name ?? optional($asset->item)->name }}</strong>
                                                                         <div class="mt-1">
                                                                             <span class="border badge bg-primary-subtle text-primary border-primary-subtle rounded-pill" style="font-size: 0.75rem;">
@@ -188,7 +195,6 @@
                                                                         </div>
                                                                     </div>
 
-                                                                    {{-- 🔥 TOMBOL CETAK SATUAN (TERINTEGRASI LABEL SERVICE) 🔥 --}}
                                                                     <div>
                                                                         <a href="{{ route('inventory.print_label', $asset->id) }}" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill fw-bold" style="font-size: 0.75rem;">
                                                                             <i class="bi bi-printer-fill me-1"></i> Print Label
@@ -196,7 +202,6 @@
                                                                     </div>
                                                                 </div>
 
-                                                                {{-- 🔥 BAGIAN ACCORDION SPESIFIKASI ASSET 🔥 --}}
                                                                 @php
                                                                     $spekDetail = $asset->spesifikasi_detail ?? optional($asset->item)->specification;
                                                                 @endphp
@@ -231,24 +236,51 @@
                                             <div class="col-md-6">
                                                 <h6 class="mb-3 text-secondary fw-bold small text-uppercase"><i class="bi bi-box-seam me-1"></i> Inventaris (Minor)</h6>
                                                 @if($activeMinorCount > 0)
-                                                    <div class="list-group item-list-group custom-scrollbar" style="max-height: 250px; overflow-y: auto;">
+                                                    <div class="list-group item-list-group custom-scrollbar" style="max-height: 280px; overflow-y: auto;">
                                                         @foreach($minorItems as $inv)
                                                             @if($inv->qty > 0)
-                                                                <div class="list-group-item d-flex justify-content-between align-items-center">
+                                                                @php
+                                                                    $specRaw = (string) ($inv->specific_details ?? '');
+                                                                    $empCode = null;
+                                                                    $extractedSn = $inv->serial_number ?? null;
+
+                                                                    if (preg_match('/((?:EMP|INV)-[A-Z0-9\-]+)/', $specRaw, $mCode)) {
+                                                                        $empCode = $mCode[1];
+                                                                    }
+                                                                    if (empty($extractedSn) && preg_match('/\[SN:\s*([^\]]+)\]/i', $specRaw, $mSn)) {
+                                                                        $extractedSn = trim($mSn[1]);
+                                                                    }
+
+                                                                    $minorUom = strtoupper(optional(optional($inv->item)->uom)->name ?? ($inv->item->unit ?? 'PCS'));
+                                                                @endphp
+                                                                <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
                                                                     <div>
                                                                         <div class="fw-bold text-dark">{{ optional($inv->item)->name }}</div>
-                                                                        <div class="text-muted" style="font-size: 0.7rem;">Kode: {{ optional($inv->item)->code }}</div>
+                                                                        <div class="text-muted" style="font-size: 0.72rem;">Kode: {{ optional($inv->item)->code ?? '-' }}</div>
+                                                                        @if($empCode || $extractedSn)
+                                                                            <div class="mt-1 d-flex flex-wrap gap-1">
+                                                                                @if($empCode)
+                                                                                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill" style="font-size: 0.68rem;">
+                                                                                        <i class="bi bi-tag me-1"></i>{{ $empCode }}
+                                                                                    </span>
+                                                                                @endif
+                                                                                @if($extractedSn)
+                                                                                    <span class="badge bg-light text-secondary border border-secondary-subtle rounded-pill" style="font-size: 0.68rem;">
+                                                                                        <i class="bi bi-upc-scan me-1"></i>SN: {{ $extractedSn }}
+                                                                                    </span>
+                                                                                @endif
+                                                                            </div>
+                                                                        @endif
                                                                     </div>
-                                                                    <div class="text-end">
-                                                                        <div class="mb-1 border badge bg-light text-dark">{{ (float)$inv->qty }} {{ optional($inv->item)->unit ?? 'pcs' }}</div><br>
+                                                                    <div class="text-end flex-shrink-0">
+                                                                        <div class="mb-1 border badge bg-light text-dark">{{ (float)$inv->qty }} {{ $minorUom }}</div><br>
 
-                                                                        {{-- 🔥 CEK JIKA PUNYA SN MAKA PAKAI LABEL SERVICE, JIKA TIDAK PAKAI ROUTE BAWAAN 🔥 --}}
-                                                                        @if(!empty($inv->serial_number))
-                                                                            <a href="{{ route('inventory.print_label', ['item_id' => $inv->item_id, 'raw_sn' => $inv->serial_number]) }}" target="_blank" class="p-0 btn btn-sm btn-link text-primary fw-bold" style="font-size: 0.7rem; text-decoration: none;">
+                                                                        @if(!empty($extractedSn))
+                                                                            <a href="{{ route('inventory.print_label', ['item_id' => $inv->item_id, 'raw_sn' => $extractedSn]) }}" target="_blank" class="p-0 btn btn-sm btn-link text-primary fw-bold" style="font-size: 0.72rem; text-decoration: none;">
                                                                                 <i class="bi bi-printer-fill"></i> Print Label (T&J)
                                                                             </a>
                                                                         @else
-                                                                            <a href="{{ route('inventory.print_label', $inv->id) }}" target="_blank" class="p-0 btn btn-sm btn-link text-secondary" style="font-size: 0.7rem; text-decoration: none;">
+                                                                            <a href="{{ route('inventory.print_label', $inv->id) }}" target="_blank" class="p-0 btn btn-sm btn-link text-secondary" style="font-size: 0.72rem; text-decoration: none;">
                                                                                 <i class="bi bi-qr-code"></i> Print Label
                                                                             </a>
                                                                         @endif
@@ -284,7 +316,7 @@
             </table>
         </div>
 
-        {{-- PAGINATION (Jika controller menggunakan Paginate) --}}
+        {{-- PAGINATION --}}
         @if(method_exists($allNames, 'links'))
             <div class="p-3 bg-white border-0 card-footer rounded-bottom-4">
                 {{ $allNames->links() }}
@@ -296,12 +328,10 @@
 
 @push('scripts')
 <script>
-    // UX Enhancement: Klik baris utama untuk otomatis expand rinciannya
     document.addEventListener('DOMContentLoaded', function () {
         const rows = document.querySelectorAll('.main-row');
         rows.forEach(row => {
             row.addEventListener('click', function(e) {
-                // Jangan jalankan kalau yang diklik adalah tombol/link di dalam baris
                 if(e.target.tagName === 'BUTTON' || e.target.tagName === 'A' || e.target.closest('a') || e.target.closest('button')) {
                     return;
                 }

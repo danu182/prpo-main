@@ -11,29 +11,29 @@ class VendorPayment extends Model
 
     protected $guarded = [];
 
-    // Relasi ke Tagihan
     public function invoice()
     {
         return $this->belongsTo(VendorInvoice::class, 'vendor_invoice_id');
     }
 
-    // Relasi ke Pembuat (User)
-    public function creator()
+    public function vendorInvoice()
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsTo(VendorInvoice::class, 'vendor_invoice_id');
     }
 
+    public function bank()
+    {
+        return $this->belongsTo(Bank::class, 'bank_id');
+    }
 
     public function attachments()
     {
         return $this->hasMany(VendorPaymentAttachment::class, 'vendor_payment_id');
     }
 
-
-    // Relasi ke Tagihan (Vendor Invoice)
-    public function vendorInvoice()
+    public function creator()
     {
-        return $this->belongsTo(\App\Models\VendorInvoice::class, 'vendor_invoice_id');
+        return $this->belongsTo(User::class, 'created_by');
     }
 
 }

@@ -12,17 +12,57 @@ use Illuminate\Support\Facades\DB;
 
 class StockAdjustmentController extends Controller
 {
-    public function index()
-    {
-        // Kita ambil data Header, muat relasi gudang & uploader,
-        // dan hitung jumlah item di dalamnya secara otomatis.
-        $adjustments = StockAdjustment::with(['warehouse', 'adjuster'])
-            ->withCount('items') // Ini yang akan mengisi data "100 Item" di tabel
-            ->latest()
-            ->paginate(10);
 
-        return view('stock_adjustments.index', compact('adjustments'));
+
+    public function index(Request $request)
+    {
+        $search      = trim((string) $request->input('search', ''));
+        $warehouseId = $request->input('warehouse_id');
+        $dateFrom    = $request->input('date_from');
+        $dateTo      = $request->input('date_to');
+
+        $adjustments = \App\Models\StockAdjustment::with(['warehouse', 'adjuster'])
+            ->withCount('items')
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('adjustment_number', 'like', "%{$search}%")
+                      ->orWhere('reason', 'like', "%{$search}%")
+                      ->orWhereHas('adjuster', function ($qUser) use ($search) {
+                          $qUser->where('name', 'like', "%{$search}%");
+                      })
+                      ->orWhereHas('items.item', function ($qItem) use ($search) {
+                          $qItem->where('name', 'like', "%{$search}%")
+                                ->orWhere('code', 'like', "%{$search}%");
+                      });
+                });
+            })
+            ->when(!empty($warehouseId), function ($query) use ($warehouseId) {
+                $query->where('warehouse_id', $warehouseId);
+            })
+            ->when(!empty($dateFrom), function ($query) use ($dateFrom) {
+                $query->whereDate('adjustment_date', '>=', $dateFrom);
+            })
+            ->when(!empty($dateTo), function ($query) use ($dateTo) {
+                $query->whereDate('adjustment_date', '<=', $dateTo);
+            })
+            ->latest('adjustment_date')
+            ->latest('id')
+            ->paginate(10)
+            ->withQueryString();
+
+        $warehouses = \App\Models\Warehouse::orderBy('name', 'asc')->get();
+
+        return view('stock_adjustments.index', compact(
+            'adjustments',
+            'warehouses',
+            'search',
+            'warehouseId',
+            'dateFrom',
+            'dateTo'
+        ));
     }
+
+
 
     // 1. Tampilkan Form Koreksi Stok (Massal)
     public function create()

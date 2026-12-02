@@ -361,16 +361,16 @@ class DocumentNumberService
     /**
      * Generate Nomor BAST / BAPA terstandarisasi dari nomor dokumen referensi (Contoh: BAST-GI-HO-001-20261201-0001)
      */
-    public static function handoverFromReference(string $prefix, string $referenceNumber): string
-    {
-        $sep      = self::SEPARATOR;
-        $cleanRef = str_replace(['/', '\\'], $sep, trim($referenceNumber));
-        $cleanPre = trim($prefix, '-/');
+    // public static function handoverFromReference(string $prefix, string $referenceNumber): string
+    // {
+    //     $sep      = self::SEPARATOR;
+    //     $cleanRef = str_replace(['/', '\\'], $sep, trim($referenceNumber));
+    //     $cleanPre = trim($prefix, '-/');
 
-        return str_starts_with(strtoupper($cleanRef), strtoupper($cleanPre . $sep))
-            ? $cleanRef
-            : "{$cleanPre}{$sep}{$cleanRef}";
-    }
+    //     return str_starts_with(strtoupper($cleanRef), strtoupper($cleanPre . $sep))
+    //         ? $cleanRef
+    //         : "{$cleanPre}{$sep}{$cleanRef}";
+    // }
 
 
 

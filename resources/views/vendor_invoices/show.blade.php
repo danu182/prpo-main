@@ -13,7 +13,7 @@
 @endpush
 
 @section('content')
-<div class="container-fluid pb-5 text-dark">
+<div class="pb-5 container-fluid text-dark">
 
     @php
         $statusSlug = strtolower(optional($invoice->status)->slug ?? 'draft');
@@ -232,132 +232,131 @@
             </div>
 
             {{-- TABEL RINCIAN BARANG DITAGIH --}}
-                <div class="mb-4 border-0 shadow-sm card rounded-4">
-                    <div class="py-3 bg-white border-bottom card-header">
-                        <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-list-columns me-2 text-primary"></i>Rincian Barang Ditagih</h6>
-                    </div>
-                    <div class="p-0 card-body table-responsive">
-                        <table class="table mb-0 align-middle table-hover table-items">
-                            <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
-                                <tr>
-                                    <th class="py-3 ps-4" width="25%">Barang & Spesifikasi</th>
-                                    <th class="py-3" width="25%">Referensi Dokumen</th>
-                                    <th class="py-3 text-center" width="15%">Qty Ditagih</th>
-                                    <th class="py-3 text-end" width="15%">Harga Satuan</th>
-                                    <th class="py-3 text-end pe-4" width="20%">Subtotal Baris</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                        @foreach($invoice->items as $item)
-                        @php
-                            // 1. 🔥 BYPASS RELASI: Cari Langsung Pakai ID (Anti-Gagal) 🔥
-                            $grItem = \App\Models\GoodsReceiptItem::find($item->goods_receipt_item_id);
-                            $poItem = $grItem ? \App\Models\PurchaseOrderItem::find($grItem->purchase_order_item_id) : null;
-
-                            // 2. Tarik Nomor Header (GR & PO)
-                            $grNum = $grItem ? optional($grItem->goodsReceipt)->gr_number : null;
-                            $poNum = $poItem ? optional($poItem->purchaseOrder)->po_number : null;
-
-                            // 3. Hitung Potongan Retur
-                            $qtyGrAsli = $grItem ? (float) $grItem->qty_received : (float) $item->qty_invoiced;
-                            $returQty = $qtyGrAsli - (float) $item->qty_invoiced;
-
-                            // 4. TARIK DOKUMEN RTV (JIKA ADA RETUR)
-                            $rtvDocs = [];
-                            if ($returQty > 0 && $grItem && $grItem->goods_receipt_id) {
-                                $rtvRecords = \Illuminate\Support\Facades\DB::table('return_to_vendors')
-                                    ->where('goods_receipt_id', $grItem->goods_receipt_id)
-                                    ->select('rtv_number')
-                                    ->get();
-
-                                $rtvDocs = $rtvRecords->pluck('rtv_number')->filter()->toArray();
-                            }
-
-                            // 5. 🔥 LOGIKA NAMA SPESIFIK & MASTER 🔥
-                            $masterItem = $item->item;
-                            $masterName = optional($masterItem)->name ?? '-';
-
-                            // Ambil nama alias dari GR, jika tidak ada, ambil dari PO, jika tidak ada, ambil Master
-                            $specificName = optional($grItem)->item_name ?? optional($poItem)->item_name ?? $masterName;
-                        @endphp
-                        <tr class="border-bottom">
-                            {{-- KOLOM 1: NAMA BARANG --}}
-                            <td class="py-3 ps-4">
-                                {{-- 🔥 MENAMPILKAN NAMA SPESIFIK & MASTER BERSUSUN 🔥 --}}
-                                <h6 class="mb-0 fw-bold text-dark text-uppercase">{{ $specificName }}</h6>
-
-                                @if(strtolower(trim($specificName)) !== strtolower(trim($masterName)))
-                                    <div class="mt-1 mb-1 text-muted" style="font-size: 0.75rem;">
-                                        <i class="bi bi-box me-1"></i>Master: {{ $masterName }}
-                                    </div>
-                                @endif
-
-                                <div class="mt-1 text-muted small">{{ optional($masterItem)->code }}</div>
-                            </td>
-
-                            {{-- KOLOM 2: SUMBER REFERENSI (PO, GR, RTV) --}}
-                            <td class="py-3">
-                                <div class="gap-1 d-flex flex-column" style="font-size: 0.75rem;">
-
-                                    {{-- Link ke PO --}}
-                                    @if($poNum)
-                                        <a href="{{ route('po.show', $poNum) }}" target="_blank" class="text-decoration-none text-primary fw-semibold" title="Lihat PO">
-                                            <i class="bi bi-cart2 me-1"></i> {{ $poNum }}
-                                        </a>
-                                    @endif
-
-                                    {{-- Link ke GR --}}
-                                    @if($grNum)
-                                        <a href="{{ route('gr.show', $grNum) }}" target="_blank" class="text-decoration-none text-success fw-semibold" title="Lihat Surat Jalan / GR">
-                                            <i class="bi bi-box-arrow-in-down-left me-1"></i> {{ $grNum }}
-                                        </a>
-                                    @endif
-
-                                    {{-- Label & Link RTV --}}
-                                    @if($returQty > 0)
-                                        <span class="mt-1 text-danger fw-bold" style="font-size: 0.7rem;">
-                                            <i class="bi bi-arrow-return-left me-1"></i> Potong Retur: {{ $returQty }}
-                                        </span>
-
-                                        {{-- Munculkan Nomor RTV --}}
-                                        @if(!empty($rtvDocs))
-                                            @foreach($rtvDocs as $rtvNum)
-                                                <a href="{{ route('rtv.show', $rtvNum) }}" target="_blank" class="text-decoration-none text-danger fw-semibold" title="Lihat Detail Retur">
-                                                    <i class="bi bi-file-earmark-minus me-1"></i> {{ $rtvNum }}
-                                                </a>
-                                            @endforeach
-                                        @endif
-                                    @endif
-
-                                </div>
-                            </td>
-
-                            {{-- KOLOM 3: QTY DITAGIH --}}
-                            <td class="text-center fw-bold text-primary">
-                                <span class="fs-6">{{ (float) $item->qty_invoiced }}</span><br>
-                                <span class="text-muted fw-normal" style="font-size: 0.65rem; text-transform: uppercase;">
-                                    {{ optional($poItem)->uom ?? 'Unit' }}
-                                </span>
-                            </td>
-
-                            {{-- KOLOM 4: HARGA SATUAN --}}
-                            <td class="text-end">
-                                {{ number_format($item->price, 2, ',', '.') }}
-                                @if($item->discount_amount > 0)
-                                    <div class="text-danger small fw-semibold"><i class="bi bi-arrow-down-short"></i> Disc: {{ number_format($item->discount_amount, 2, ',', '.') }}</div>
-                                @endif
-                            </td>
-
-                            {{-- KOLOM 5: SUBTOTAL --}}
-                            <td class="text-end pe-4 fw-bold text-dark fs-6">
-                                {{ number_format($item->subtotal, 2, ',', '.') }}
-                            </td>
-                        </tr>
-                        @endforeach
-                    </tbody>
-                        </table>
-                    </div>
+            <div class="mb-4 border-0 shadow-sm card rounded-4">
+                <div class="py-3 bg-white border-bottom card-header">
+                    <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-list-columns me-2 text-primary"></i>Rincian Barang Ditagih</h6>
                 </div>
+                <div class="p-0 card-body table-responsive">
+                    <table class="table mb-0 align-middle table-hover table-items">
+                        <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
+                            <tr>
+                                <th class="py-3 ps-4" width="25%">Barang & Spesifikasi</th>
+                                <th class="py-3" width="25%">Referensi Dokumen</th>
+                                <th class="py-3 text-center" width="15%">Qty Ditagih</th>
+                                <th class="py-3 text-end" width="15%">Harga Satuan</th>
+                                <th class="py-3 text-end pe-4" width="20%">Subtotal Baris</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                    @foreach($invoice->items as $item)
+                    @php
+                        // 1. BYPASS RELASI: Cari Langsung Pakai ID (Anti-Gagal)
+                        $grItem = \App\Models\GoodsReceiptItem::find($item->goods_receipt_item_id);
+                        $poItem = $grItem ? \App\Models\PurchaseOrderItem::find($grItem->purchase_order_item_id) : null;
+
+                        // 2. Tarik Nomor Header (GR & PO)
+                        $grNum = $grItem ? optional($grItem->goodsReceipt)->gr_number : null;
+                        $poNum = $poItem ? optional($poItem->purchaseOrder)->po_number : null;
+
+                        // 3. Hitung Potongan Retur
+                        $qtyGrAsli = $grItem ? (float) $grItem->qty_received : (float) $item->qty_invoiced;
+                        $returQty = $qtyGrAsli - (float) $item->qty_invoiced;
+
+                        // 4. TARIK DOKUMEN RTV (JIKA ADA RETUR)
+                        $rtvDocs = [];
+                        if ($returQty > 0 && $grItem && $grItem->goods_receipt_id) {
+                            $rtvRecords = \Illuminate\Support\Facades\DB::table('return_to_vendors')
+                                ->where('goods_receipt_id', $grItem->goods_receipt_id)
+                                ->select('rtv_number')
+                                ->get();
+
+                            $rtvDocs = $rtvRecords->pluck('rtv_number')->filter()->toArray();
+                        }
+
+                        // 5. LOGIKA NAMA SPESIFIK & MASTER
+                        $masterItem = $item->item;
+                        $masterName = optional($masterItem)->name ?? '-';
+
+                        // Ambil nama alias dari GR, jika tidak ada, ambil dari PO, jika tidak ada, ambil Master
+                        $specificName = optional($grItem)->item_name ?? optional($poItem)->item_name ?? $masterName;
+                    @endphp
+                    <tr class="border-bottom">
+                        {{-- KOLOM 1: NAMA BARANG --}}
+                        <td class="py-3 ps-4">
+                            <h6 class="mb-0 fw-bold text-dark text-uppercase">{{ $specificName }}</h6>
+
+                            @if(strtolower(trim($specificName)) !== strtolower(trim($masterName)))
+                                <div class="mt-1 mb-1 text-muted" style="font-size: 0.75rem;">
+                                    <i class="bi bi-box me-1"></i>Master: {{ $masterName }}
+                                </div>
+                            @endif
+
+                            <div class="mt-1 text-muted small">{{ optional($masterItem)->code }}</div>
+                        </td>
+
+                        {{-- KOLOM 2: SUMBER REFERENSI (PO, GR, RTV) --}}
+                        <td class="py-3">
+                            <div class="gap-1 d-flex flex-column" style="font-size: 0.75rem;">
+
+                                {{-- Link ke PO --}}
+                                @if($poNum)
+                                    <a href="{{ route('po.show', $poNum) }}" target="_blank" class="text-decoration-none text-primary fw-semibold" title="Lihat PO">
+                                        <i class="bi bi-cart2 me-1"></i> {{ $poNum }}
+                                    </a>
+                                @endif
+
+                                {{-- Link ke GR --}}
+                                @if($grNum)
+                                    <a href="{{ route('gr.show', $grNum) }}" target="_blank" class="text-decoration-none text-success fw-semibold" title="Lihat Surat Jalan / GR">
+                                        <i class="bi bi-box-arrow-in-down-left me-1"></i> {{ $grNum }}
+                                    </a>
+                                @endif
+
+                                {{-- Label & Link RTV --}}
+                                @if($returQty > 0)
+                                    <span class="mt-1 text-danger fw-bold" style="font-size: 0.7rem;">
+                                        <i class="bi bi-arrow-return-left me-1"></i> Potong Retur: {{ $returQty }}
+                                    </span>
+
+                                    {{-- Munculkan Nomor RTV --}}
+                                    @if(!empty($rtvDocs))
+                                        @foreach($rtvDocs as $rtvNum)
+                                            <a href="{{ route('rtv.show', $rtvNum) }}" target="_blank" class="text-decoration-none text-danger fw-semibold" title="Lihat Detail Retur">
+                                                <i class="bi bi-file-earmark-minus me-1"></i> {{ $rtvNum }}
+                                            </a>
+                                        @endforeach
+                                    @endif
+                                @endif
+
+                            </div>
+                        </td>
+
+                        {{-- KOLOM 3: QTY DITAGIH --}}
+                        <td class="text-center fw-bold text-primary">
+                            <span class="fs-6">{{ (float) $item->qty_invoiced }}</span><br>
+                            <span class="text-muted fw-normal" style="font-size: 0.65rem; text-transform: uppercase;">
+                                {{ optional($poItem)->uom ?? 'Unit' }}
+                            </span>
+                        </td>
+
+                        {{-- KOLOM 4: HARGA SATUAN --}}
+                        <td class="text-end">
+                            {{ number_format($item->price, 2, ',', '.') }}
+                            @if($item->discount_amount > 0)
+                                <div class="text-danger small fw-semibold"><i class="bi bi-arrow-down-short"></i> Disc: {{ number_format($item->discount_amount, 2, ',', '.') }}</div>
+                            @endif
+                        </td>
+
+                        {{-- KOLOM 5: SUBTOTAL --}}
+                        <td class="text-end pe-4 fw-bold text-dark fs-6">
+                            {{ number_format($item->subtotal, 2, ',', '.') }}
+                        </td>
+                    </tr>
+                    @endforeach
+                </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
         {{-- KOLOM KANAN: RINGKASAN & PEMBAYARAN --}}
@@ -439,8 +438,16 @@
                                     <span class="fw-bold">{{ strtoupper(optional($pay->paymentMethod)->name ?? $pay->payment_method ?? 'METODE LAINNYA') }}</span>
                                 </div>
 
-                                @if($pay->bank_name)
-                                    <div class="mb-2 text-muted" style="font-size: 0.7rem;">Bank: {{ $pay->bank_name }} (Ref: {{ $pay->reference_number ?? '-' }})</div>
+                                @php
+                                    $displayBank = optional($pay->bank)->name
+                                        ? (optional($pay->bank)->name . (!empty(optional($pay->bank)->account_number) ? ' - ' . optional($pay->bank)->account_number : ''))
+                                        : $pay->bank_name;
+                                @endphp
+
+                                @if($displayBank)
+                                    <div class="mb-2 text-muted" style="font-size: 0.7rem;">
+                                        Bank: <strong>{{ $displayBank }}</strong> (Ref: {{ $pay->reference_number ?? '-' }})
+                                    </div>
                                 @endif
 
                                 {{-- Menampilkan File Bukti Transfer Jika Ada --}}
@@ -454,7 +461,7 @@
                                     </div>
                                 @endif
 
-                                {{-- 🔥 ACTION BUTTONS: CETAK MULTI-VERSION & BATALKAN 🔥 --}}
+                                {{-- ACTION BUTTONS: CETAK MULTI-VERSION & BATALKAN --}}
                                 <div class="gap-2 pt-2 mt-3 border-top d-flex justify-content-end align-items-center">
 
                                     {{-- Dropdown Pilihan Cetak PDF --}}
@@ -538,7 +545,6 @@
                             <select name="payment_method" id="payment_method_select" class="form-select" required>
                                 <option value="" data-require-ref="1">-- Pilih Metode --</option>
                                 @foreach ($payment_method as $paymed)
-                                    {{-- 🔥 SISIPKAN DATA REQUIRE_REFERENCE DI SINI 🔥 --}}
                                     <option value="{{ $paymed->name }}" data-require-ref="{{ $paymed->require_reference }}">
                                         {{ $paymed->name }}
                                     </option>
@@ -551,13 +557,20 @@
                         </div>
                     </div>
                     <div class="mb-3 row g-3">
-                        <div class="col-md-6">
+                        <div class="col-md-6" id="bank_wrapper">
                             <label class="mb-1 fw-bold small text-muted">Bank Asal (Opsional)</label>
-                            <input type="text" name="bank_name" class="form-control" placeholder="Cth: BCA Pusat">
+                            <select name="bank_id" id="bank_select" class="form-select">
+                                <option value="">-- Pilih Bank --</option>
+                                @foreach($banks as $bank)
+                                    <option value="{{ $bank->id }}">
+                                        {{ $bank->name }}{{ !empty($bank->account_number) ? ' - ' . $bank->account_number : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
                         </div>
                         <div class="mb-3 col-md-6" id="reference_wrapper">
                             <label class="mb-1 fw-bold small text-muted">Nomor Referensi / Bank</label>
-                            <input type="text" name="reference_number" id="reference_input" class="form-control" placeholder="Cth: BCA / TRX-123456...">
+                            <input type="text" name="reference_number" id="reference_input" class="form-control" placeholder="Cth: TRX-123456...">
                         </div>
                     </div>
                     <div class="mb-3">
@@ -652,7 +665,7 @@
         }
     }
 
-    // 🔥 LOGIKA POP-UP HAPUS DOKUMEN LAMPIRAN (SWEETALERT) 🔥
+    // LOGIKA POP-UP HAPUS DOKUMEN LAMPIRAN (SWEETALERT)
     document.querySelectorAll('.btn-delete-doc').forEach(button => {
         button.addEventListener('click', function() {
             let form = this.closest('.form-delete-doc');
@@ -662,13 +675,12 @@
                 text: "File lampiran ini akan dihapus secara permanen dari sistem dan tidak dapat dikembalikan.",
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonColor: '#dc3545', // Warna merah danger
-                cancelButtonColor: '#6c757d', // Warna abu-abu secondary
+                confirmButtonColor: '#dc3545',
+                cancelButtonColor: '#6c757d',
                 confirmButtonText: '<i class="bi bi-trash"></i> Ya, Hapus File!',
                 cancelButtonText: 'Batal'
             }).then((result) => {
                 if (result.isConfirmed) {
-                    // Tampilkan animasi loading saat menghapus
                     Swal.fire({
                         title: 'Menghapus Dokumen...',
                         allowOutsideClick: false,
@@ -680,8 +692,7 @@
         });
     });
 
-
-    // 🔥 LOGIKA POP-UP ALASAN PEMBATALAN PEMBAYARAN 🔥
+    // LOGIKA POP-UP ALASAN PEMBATALAN PEMBAYARAN
     document.addEventListener('DOMContentLoaded', function() {
         document.querySelectorAll('.btn-trigger-cancel').forEach(button => {
             button.addEventListener('click', function() {
@@ -692,7 +703,7 @@
                     title: 'Batalkan Pembayaran?',
                     text: 'Uang akan ditarik dari sistem. Silakan masukkan alasan pembatalan ini untuk keperluan Audit.',
                     icon: 'warning',
-                    input: 'textarea', // Memunculkan kotak teks
+                    input: 'textarea',
                     inputPlaceholder: 'Cth: Salah input nominal, harusnya 10 juta...',
                     inputAttributes: {
                         'aria-label': 'Alasan Pembatalan'
@@ -711,10 +722,8 @@
                     }
                 }).then((result) => {
                     if (result.isConfirmed) {
-                        // Masukkan alasan ke input tersembunyi
                         reasonInput.value = result.value;
 
-                        // Tampilkan loading lalu submit form
                         Swal.fire({
                             title: 'Membatalkan Transaksi...',
                             allowOutsideClick: false,
@@ -727,8 +736,7 @@
         });
     });
 
-
-    // 🔥 LOGIKA POP-UP ALASAN PEMBATALAN TAGIHAN (INVOICE) 🔥
+    // LOGIKA POP-UP ALASAN PEMBATALAN TAGIHAN (INVOICE)
     function confirmVoidInvoice() {
         Swal.fire({
             title: 'Batalkan Tagihan Ini?',
@@ -762,25 +770,21 @@
     }
 
     $(document).ready(function() {
-        // 🔥 DETEKSI PERUBAHAN PADA DROPDOWN METODE PEMBAYARAN 🔥
+        // DETEKSI PERUBAHAN PADA DROPDOWN METODE PEMBAYARAN
         $('#payment_method_select').on('change', function() {
-
-            // Tangkap nilai require_reference (0 atau 1) dari opsi yang sedang dipilih
             let requireRef = $(this).find(':selected').data('require-ref');
 
-            // Jika metode pembayaran TIDAK butuh referensi (Contoh: Kas Tunai = 0)
             if (requireRef == 0) {
-                $('#reference_wrapper').slideUp(); // Animasi menyembunyikan kolom
-                $('#reference_input').val('');     // Kosongkan isinya otomatis agar tidak masuk ke database
-                $('#reference_input').removeAttr('required'); // Hapus atribut wajib isi (jika ada)
-            }
-            // Jika butuh referensi (Contoh: Transfer = 1)
-            else {
-                $('#reference_wrapper').slideDown(); // Animasi memunculkan kolom
-                // $('#reference_input').attr('required', true); // Aktifkan jika Anda ingin referensi wajib diisi
+                $('#bank_wrapper').slideUp();
+                $('#bank_select').val('');
+                $('#reference_wrapper').slideUp();
+                $('#reference_input').val('');
+                $('#reference_input').removeAttr('required');
+            } else {
+                $('#bank_wrapper').slideDown();
+                $('#reference_wrapper').slideDown();
             }
         });
     });
-
 </script>
 @endpush

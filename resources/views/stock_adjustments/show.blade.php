@@ -120,7 +120,7 @@
                             <div class="p-2 bg-white text-primary rounded-circle shadow-sm"><i class="bi bi-cash-stack"></i></div>
                         </div>
                         <h2 class="fw-bolder text-primary mb-0 display-6">Rp {{ number_format($totalValuasiMutasi, 0, ',', '.') }}</h2>
-                        <span class="small text-muted fw-medium">*Total nilai absolut seluruh perubahan stok</span>
+                        <span class="small text-muted fw-medium">*Total nilai absolut seluruh perubahan stok (dihitung dalam satuan terkecil)</span>
                     </div>
 
                     <div class="mt-3 pt-3 border-top border-primary-subtle d-flex justify-content-between align-items-center">
@@ -142,8 +142,11 @@
     {{-- 4. TABEL RINCIAN BARANG & SERIAL NUMBER --}}
     {{-- ========================================================================= --}}
     <div class="overflow-hidden border-0 shadow-sm card rounded-4 border-top border-4 border-primary">
-        <div class="py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+        <div class="py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-list-check me-2 text-primary"></i>Daftar Rincian Mutasi Barang</h6>
+            <span class="badge bg-light text-secondary border px-3 py-2">
+                <i class="bi bi-rulers me-1 text-primary"></i> Seluruh kuantitas tercatat dalam <strong>Satuan Terkecil (Base UOM)</strong>
+            </span>
         </div>
         <div class="p-0 card-body">
             <div class="table-responsive">
@@ -151,17 +154,29 @@
                     <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
                         <tr>
                             <th class="py-3 ps-4" width="5%">No</th>
-                            <th class="py-3" width="25%">Barang & Kode</th>
-                            <th class="py-3 text-end" width="15%">HPP / Unit (Rp)</th>
+                            <th class="py-3" width="27%">Barang, Kode & Satuan</th>
+                            <th class="py-3 text-end" width="14%">HPP / Satuan (Rp)</th>
                             <th class="py-3 text-center" width="12%">Stok Lama</th>
                             <th class="py-3 text-center text-dark" width="12%">Stok Baru</th>
-                            <th class="py-3 text-center" width="15%">Selisih Qty</th>
+                            <th class="py-3 text-center" width="14%">Selisih Qty</th>
                             <th class="py-3 text-end pe-4" width="16%">Nilai Mutasi</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($adjustment->items as $index => $item)
                         @php
+                            $masterItem = $item->item;
+                            $baseUomName = strtoupper(trim(optional(optional($masterItem)->uom)->name ?? ($masterItem->unit ?? 'PCS')));
+
+                            // Ambil daftar satuan kemasan/alternatif jika barang memiliki multi-UOM (misal: 1 DUS = 24 PCS)
+                            $altUoms = collect();
+                            if ($masterItem) {
+                                $altUoms = \DB::table('item_uoms')
+                                    ->where('item_id', $masterItem->id)
+                                    ->where('conversion_qty', '>', 1)
+                                    ->get();
+                            }
+
                             $unitPrice = (float) ($item->unit_price ?? 0);
 
                             if ($unitPrice <= 0 && $item->difference > 0) {
@@ -172,17 +187,15 @@
                             }
 
                             if ($unitPrice <= 0) {
-                                $unitPrice = (float) (optional($item->item)->purchase_price ?? optional($item->item)->unit_price ?? 0);
+                                $unitPrice = (float) (optional($masterItem)->purchase_price ?? optional($masterItem)->unit_price ?? 0);
                             }
 
                             $totalVal = abs($item->difference) * $unitPrice;
                             $rowClass = $item->difference < 0 ? 'table-danger-subtle' : ($item->difference > 0 ? 'table-info-subtle' : '');
 
-                            // =========================================================
-                            // 🔥 MEMBACA SN LANGSUNG DARI ID DOKUMEN (SANGAT VALID) 🔥
-                            // =========================================================
+                            // Membaca SN langsung dari ID dokumen
                             $snList = [];
-                            if (optional($item->item)->is_trackable) {
+                            if (optional($masterItem)->is_trackable) {
                                 if ($item->difference > 0) {
                                     $snList = \DB::table('item_serials')
                                         ->where('stock_adjustment_id', $adjustment->id)
@@ -201,16 +214,30 @@
                         @endphp
                         <tr class="{{ $rowClass }}">
                             <td class="py-3 ps-4 text-muted fw-bold align-top">{{ $index + 1 }}</td>
-                            <td class="py-3">
-                                <div class="fw-bold text-dark">{{ optional($item->item)->name ?? 'Item Tidak Ditemukan' }}</div>
-                                <div class="small text-muted font-monospace"><i class="bi bi-upc-scan me-1"></i>{{ optional($item->item)->code ?? '-' }}</div>
+                            <td class="py-3 align-top">
+                                <div class="fw-bold text-dark">{{ optional($masterItem)->name ?? 'Item Tidak Ditemukan' }}</div>
+                                <div class="small text-muted font-monospace mt-1">
+                                    <i class="bi bi-upc-scan me-1"></i>{{ optional($masterItem)->code ?? '-' }}
+                                    <span class="ms-2 badge bg-primary-subtle text-primary border border-primary-subtle">
+                                        Satuan Dasar: {{ $baseUomName }}
+                                    </span>
+                                </div>
 
-                                {{-- 🔥 TAMPILAN SN JIKA DITEMUKAN 🔥 --}}
+                                @if($altUoms->count() > 0)
+                                    <div class="mt-1 small text-muted" style="font-size: 0.72rem;">
+                                        <i class="bi bi-box-seam me-1"></i>Kemasan:
+                                        @foreach($altUoms as $au)
+                                            <span class="badge bg-light text-dark border me-1">1 {{ strtoupper($au->uom_name) }} = {{ (float)$au->conversion_qty }} {{ $baseUomName }}</span>
+                                        @endforeach
+                                    </div>
+                                @endif
+
+                                {{-- Tampilan SN jika ditemukan --}}
                                 @if(count($snList) > 0)
                                     <div class="mt-2 p-2 bg-white rounded shadow-sm border {{ $item->difference > 0 ? 'border-success-subtle' : 'border-danger-subtle' }}">
                                         <span class="d-block small fw-bold mb-1 {{ $item->difference > 0 ? 'text-success' : 'text-danger' }}">
                                             <i class="bi {{ $item->difference > 0 ? 'bi-plus-circle-fill' : 'bi-dash-circle-fill' }} me-1"></i>
-                                            SN {{ $item->difference > 0 ? 'Ditemukan' : 'Hilang' }} ({{ count($snList) }} unit):
+                                            SN {{ $item->difference > 0 ? 'Ditemukan' : 'Hilang' }} ({{ count($snList) }} {{ $baseUomName }}):
                                         </span>
                                         <div class="d-flex flex-wrap gap-1">
                                             @foreach($snList as $sn)
@@ -224,25 +251,28 @@
                             </td>
                             <td class="py-3 text-end fw-semibold text-secondary align-top">
                                 Rp {{ number_format($unitPrice, 0, ',', '.') }}
+                                <div class="small text-muted" style="font-size: 0.7rem;">/ {{ $baseUomName }}</div>
                             </td>
                             <td class="py-3 text-center fw-bold text-muted align-top">
-                                {{ (float)$item->previous_stock }} <span class="small fw-normal">{{ optional($item->item)->unit }}</span>
+                                {{ (float)$item->previous_stock }}
+                                <div class="mt-1"><span class="badge bg-light text-secondary border" style="font-size: 0.65rem;">{{ $baseUomName }}</span></div>
                             </td>
                             <td class="py-3 text-center fw-bolder text-primary fs-6 align-top">
-                                {{ (float)$item->new_stock }} <span class="small fw-normal">{{ optional($item->item)->unit }}</span>
+                                {{ (float)$item->new_stock }}
+                                <div class="mt-1"><span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.65rem;">{{ $baseUomName }}</span></div>
                             </td>
                             <td class="py-3 text-center align-top">
                                 @if($item->difference > 0)
                                     <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 shadow-sm">
-                                        <i class="bi bi-arrow-down-left me-1"></i> +{{ (float)$item->difference }}
+                                        <i class="bi bi-arrow-down-left me-1"></i> +{{ (float)$item->difference }} {{ $baseUomName }}
                                     </span>
                                 @elseif($item->difference < 0)
                                     <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill px-3 py-2 shadow-sm">
-                                        <i class="bi bi-arrow-up-right me-1"></i> {{ (float)$item->difference }}
+                                        <i class="bi bi-arrow-up-right me-1"></i> {{ (float)$item->difference }} {{ $baseUomName }}
                                     </span>
                                 @else
                                     <span class="badge bg-light text-muted border rounded-pill px-3 py-2 shadow-sm">
-                                        = 0 (Tetap)
+                                        = 0 {{ $baseUomName }} (Tetap)
                                     </span>
                                 @endif
                             </td>
@@ -268,7 +298,7 @@
             </div>
         </div>
         <div class="p-4 bg-light card-footer border-top small text-muted">
-            <i class="bi bi-info-circle me-1"></i> Dokumen penyesuaian ini bersifat mutlak dan telah memperbarui saldo kuantitas serta HPP di tabel riwayat Kartu Stok Gudang.
+            <i class="bi bi-info-circle me-1"></i> Dokumen penyesuaian ini bersifat mutlak dan telah memperbarui saldo kuantitas (dalam satuan terkecil) serta HPP di tabel riwayat Kartu Stok Gudang.
         </div>
     </div>
 </div>
