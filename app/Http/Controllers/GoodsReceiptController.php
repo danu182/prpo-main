@@ -79,10 +79,19 @@ class GoodsReceiptController extends Controller
 
     private function syncPoQtyReceivedAndStatus()
     {
-        // Hanya proses PO yang statusnya masih berjalan (bukan yang sudah final/draft/batal)
-        $activePos = \App\Models\PurchaseOrder::with(['items.item'])
-            ->whereHas('status', function ($q) {
-                $q->whereIn('slug', ['issued', 'partial_receipt', 'partial_received']);
+       // Proses PO yang masih berjalan MAUPUN yang terlanjur completed padahal itemnya masih kurang
+        $activePos = \App\Models\PurchaseOrder::with(['items.item', 'status'])
+            ->where(function ($query) {
+                $query->whereHas('status', function ($q) {
+                    $q->whereIn('slug', ['issued', 'partial_receipt', 'partial_received', 'partial'])
+                      ->orWhere('name', 'like', '%Parsial%');
+                })->orWhere(function ($q2) {
+                    $q2->whereHas('status', function ($qs) {
+                        $qs->whereIn('slug', ['completed', 'fully_received']);
+                    })->whereHas('items', function ($qi) {
+                        $qi->whereColumn('qty_received', '<', 'qty_ordered');
+                    });
+                });
             })
             ->get();
 

@@ -302,7 +302,7 @@ class VendorInvoiceController extends Controller
     
     
     
-        // ==========================================
+    // ==========================================
     // 6. UPDATE DATA INVOICE FISIK
     // ==========================================
     public function update(\Illuminate\Http\Request $request, $slug)
@@ -407,11 +407,28 @@ class VendorInvoiceController extends Controller
                 $invoice->update(['status_id' => $newStatus->id]);
             }
 
+            // Update PO Status jika invoice lunas DAN seluruh barang di PO sudah diterima penuh
             if ($statusTarget === 'paid' && $invoice->purchase_order_id) {
-                $poCompletedStatus = \App\Models\Status::where('type', 'PO')->where('slug', 'completed')->first();
-                if ($poCompletedStatus) {
-                    \App\Models\PurchaseOrder::where('id', $invoice->purchase_order_id)
-                                             ->update(['status_id' => $poCompletedStatus->id]);
+                $po = \App\Models\PurchaseOrder::with('items')->find($invoice->purchase_order_id);
+
+                if ($po) {
+                    $allItemsFullyReceived = $po->items->every(function ($poItem) {
+                        return round((float) ($poItem->qty_received ?? 0), 4) >= round((float) $poItem->qty_ordered, 4);
+                    });
+
+                    // Juga pastikan tidak ada invoice lain pada PO ini yang belum lunas
+                    $hasUnpaidInvoices = \App\Models\VendorInvoice::where('purchase_order_id', $po->id)
+                        ->whereHas('status', function ($q) {
+                            $q->where('slug', '!=', 'paid');
+                        })
+                        ->exists();
+
+                    if ($allItemsFullyReceived && !$hasUnpaidInvoices) {
+                        $poCompletedStatus = \App\Models\Status::where('type', 'PO')->where('slug', 'completed')->first();
+                        if ($poCompletedStatus) {
+                            $po->update(['status_id' => $poCompletedStatus->id]);
+                        }
+                    }
                 }
             }
 
@@ -500,7 +517,7 @@ class VendorInvoiceController extends Controller
     {
         DB::beginTransaction();
         try {
-            $payment = \App\Models\VendorPayment::with(['invoice.purchaseOrder', 'attachments'])->findOrFail($id);
+            $payment = \App\Models\VendorPayment::with(['invoice.purchaseOrder.items', 'attachments'])->findOrFail($id);
             $invoice = $payment->invoice;
 
             // Tangkap alasan dari Pop-up SweetAlert
@@ -514,7 +531,7 @@ class VendorInvoiceController extends Controller
             }
             \App\Models\VendorPaymentAttachment::where('vendor_payment_id', $payment->id)->delete();
 
-            // 🔥 JEJAK AUDIT: Catat alasan batal di kolom notes invoice
+            // JEJAK AUDIT: Catat alasan batal di kolom notes invoice
             $auditTrail = "\n\n[VOID] Pembayaran " . $payment->payment_number . " senilai " . number_format($payment->amount, 0, ',', '.') . " dibatalkan pada " . date('d/m/Y H:i') . ".\nAlasan: " . $reason;
             $invoice->notes = $invoice->notes . $auditTrail;
             $invoice->save();
@@ -523,19 +540,44 @@ class VendorInvoiceController extends Controller
             $payment->delete();
 
             // 2. Hitung ulang sisa tagihan & Status Invoice
-            $totalPaidSoFar = $invoice->payments()->sum('amount');
-            $statusTarget = ($totalPaidSoFar == 0) ? 'posted' : 'partial';
+            $totalPaidSoFar = round($invoice->payments()->sum('amount'), 2);
+            $statusTarget   = ($totalPaidSoFar <= 0) ? 'posted' : 'partial';
 
             $newInvStatus = \App\Models\Status::where('type', 'INV')->where('slug', $statusTarget)->first();
             if ($newInvStatus) {
                 $invoice->update(['status_id' => $newInvStatus->id]);
             }
 
-            // 3. Kembalikan Status PO
-            if ($invoice->purchaseOrder && strtolower(optional($invoice->purchaseOrder->status)->slug) === 'completed') {
-                $poProcessingStatus = \App\Models\Status::where('type', 'PO')->where('slug', 'processing')->first();
-                if ($poProcessingStatus) {
-                    $invoice->purchaseOrder->update(['status_id' => $poProcessingStatus->id]);
+            // 3. Kembalikan Status PO secara akurat berdasarkan kondisi penerimaan barang (GR)
+            $po = $invoice->purchaseOrder;
+            if ($po && strtolower(optional($po->status)->slug) === 'completed') {
+                $allItemsFullyReceived = $po->items->every(function ($poItem) {
+                    return round((float) ($poItem->qty_received ?? 0), 4) >= round((float) $poItem->qty_ordered, 4);
+                });
+
+                $anyReceived = $po->items->contains(function ($poItem) {
+                    return round((float) ($poItem->qty_received ?? 0), 4) > 0;
+                });
+
+                if ($allItemsFullyReceived) {
+                    $poRestoreStatus = \App\Models\Status::where('type', 'PO')
+                        ->whereIn('slug', ['fully_received', 'processing', 'issued'])
+                        ->first();
+                } elseif ($anyReceived) {
+                    $poRestoreStatus = \App\Models\Status::where('type', 'PO')
+                        ->where(function ($q) {
+                            $q->whereIn('slug', ['partial_receipt', 'partial_received', 'partial'])
+                              ->orWhere('name', 'like', '%Parsial%');
+                        })
+                        ->first();
+                } else {
+                    $poRestoreStatus = \App\Models\Status::where('type', 'PO')
+                        ->whereIn('slug', ['issued', 'processing'])
+                        ->first();
+                }
+
+                if ($poRestoreStatus) {
+                    $po->update(['status_id' => $poRestoreStatus->id]);
                 }
             }
 
