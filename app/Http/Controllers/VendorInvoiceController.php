@@ -825,4 +825,209 @@ class VendorInvoiceController extends Controller
 
         return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
     }
+
+
+    // ==========================================
+    // 18. CETAK BUNDLE AUDIT LENGKAP (INVOICE + BPR + PO + GR + LAMPIRAN)
+    // ==========================================
+    public function printAuditBundle(Request $request, $slug)
+    {
+        ini_set('memory_limit', '512M');
+        ini_set('max_execution_time', 300);
+
+        $type   = $request->query('type', 'digital');
+        $format = $request->query('format', 'standar');
+
+        $invoice = VendorInvoice::with([
+            'vendor',
+            'company',
+            'purchaseOrder.items.item.itemUoms',
+            'purchaseOrder.vendor',
+            'purchaseOrder.company',
+            'purchaseOrder.billToCompany',
+            'purchaseOrder.status',
+            'purchaseOrder.user',
+            'purchaseOrder.purchaseRequest.department',
+            'purchaseOrder.approvals.approver',
+            'purchaseOrder.approvals.role',
+            'purchaseOrder.attachments',
+            'goodsReceipt.items.item',
+            'goodsReceipt.po.vendor',
+            'goodsReceipt.po.company',
+            'goodsReceipt.receiver',
+            'items.item',
+            'items.goodsReceiptItem.goodsReceipt',
+            'payments.attachments',
+            'payments.bank',
+            'attachments',
+            'creator',
+            'status',
+        ])->where('invoice_number', $slug)->firstOrFail();
+
+        $tempDir = storage_path('app/public/temp_pdf');
+        if (!file_exists($tempDir)) {
+            mkdir($tempDir, 0777, true);
+        }
+
+        $merger    = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
+        $tempFiles = [];
+
+        // ------------------------------------------------------------------
+        // DOKUMEN 1: TAGIHAN VENDOR (VENDOR INVOICE)
+        // ------------------------------------------------------------------
+        $invPdf  = Pdf::loadView('vendor_invoices.print', compact('invoice'))->setPaper('a4', 'portrait');
+        $invPath = $tempDir . '/bundle_inv_' . $invoice->id . '_' . uniqid() . '.pdf';
+        file_put_contents($invPath, $invPdf->output());
+        $merger->addPDF($invPath, 'all');
+        $tempFiles[] = $invPath;
+
+        // ------------------------------------------------------------------
+        // DOKUMEN 2: BPR (BANK PAYMENT REQUEST) DARI BprPrintService
+        // ------------------------------------------------------------------
+        $bprPdf  = \App\Services\BprPrintService::renderBprPdf('inv', $slug, $type, $format);
+        $bprPath = $tempDir . '/bundle_inv_bpr_' . $invoice->id . '_' . uniqid() . '.pdf';
+        file_put_contents($bprPath, $bprPdf->output());
+        $merger->addPDF($bprPath, 'all');
+        $tempFiles[] = $bprPath;
+
+        // ------------------------------------------------------------------
+        // DOKUMEN 3: PURCHASE ORDER (PO) TERKAIT
+        // ------------------------------------------------------------------
+        if ($invoice->purchaseOrder) {
+            $po              = $invoice->purchaseOrder;
+            $charges         = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
+            $extraDiscounts  = DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->get();
+            $hasBeenApproved = $po->approvals->where('status', 'APPROVED')->isNotEmpty();
+
+            $poPdf  = Pdf::loadView('po.print_pdf', compact('po', 'charges', 'extraDiscounts', 'hasBeenApproved', 'type'))
+                ->setPaper('a4', 'portrait');
+            $poPath = $tempDir . '/bundle_inv_po_' . $po->id . '_' . uniqid() . '.pdf';
+            file_put_contents($poPath, $poPdf->output());
+            $merger->addPDF($poPath, 'all');
+            $tempFiles[] = $poPath;
+        }
+
+        // ------------------------------------------------------------------
+        // DOKUMEN 4: GOODS RECEIPT / SURAT JALAN (GR) TERKAIT (SINGLE / BULK)
+        // ------------------------------------------------------------------
+        $grIds = collect();
+        if ($invoice->goods_receipt_id) {
+            $grIds->push($invoice->goods_receipt_id);
+        }
+        foreach ($invoice->items as $invItem) {
+            if ($invItem->goodsReceiptItem && $invItem->goodsReceiptItem->goods_receipt_id) {
+                $grIds->push($invItem->goodsReceiptItem->goods_receipt_id);
+            }
+        }
+        $grIds = $grIds->unique()->values();
+
+        if ($grIds->isNotEmpty() && view()->exists('gr.print')) {
+            // $grList = GoodsReceipt::with(['items.item.uom', 'items.purchaseOrderItem', 'po.vendor', 'po.company', 'receiver', 'status'])
+            //     ->whereIn('id', $grIds)
+            //     ->get();
+
+            $grList = GoodsReceipt::with(['items.item.uom', 'items.purchaseOrderItem', 'po.vendor', 'po.company', 'receiver', 'status'])
+                ->whereIn('id', $grIds)
+                ->orderBy('received_date', 'asc')
+                ->orderBy('id', 'asc')
+                ->get();
+
+            foreach ($grList as $gr) {
+                $groupedItems = $gr->items->groupBy(function ($item) use ($gr) {
+                    $whId = $item->warehouse_id ?? $gr->warehouse_id ?? null;
+                    if ($whId && \Illuminate\Support\Facades\Schema::hasTable('warehouses')) {
+                        $whName = DB::table('warehouses')->where('id', $whId)->value('name');
+                        if ($whName) {
+                            return $whName;
+                        }
+                    }
+                    return $item->warehouse_name ?? $gr->warehouse_name ?? 'Gudang Utama';
+                });
+
+                $grPdf  = Pdf::loadView('gr.print', compact('gr', 'groupedItems'))->setPaper('a4', 'portrait');
+                $grPath = $tempDir . '/bundle_inv_gr_' . $gr->id . '_' . uniqid() . '.pdf';
+                file_put_contents($grPath, $grPdf->output());
+                $merger->addPDF($grPath, 'all');
+                $tempFiles[] = $grPath;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // DOKUMEN 5: SELURUH LAMPIRAN (LACI INVOICE + BUKTI BAYAR + LAMPIRAN PO)
+        // ------------------------------------------------------------------
+        $allFiles = [];
+        foreach ($invoice->attachments as $att) {
+            $allFiles[] = [
+                'path' => storage_path('app/public/' . ltrim($att->file_path, '/')),
+                'name' => ($att->document_type ? "[{$att->document_type}] " : '') . $att->file_name,
+            ];
+        }
+        foreach ($invoice->payments as $pay) {
+            foreach ($pay->attachments as $att) {
+                $allFiles[] = [
+                    'path' => storage_path('app/public/' . ltrim($att->file_path, '/')),
+                    'name' => "Bukti_Bayar_{$pay->payment_number}_" . $att->file_name,
+                ];
+            }
+        }
+        if ($invoice->purchaseOrder && $invoice->purchaseOrder->attachments) {
+            foreach ($invoice->purchaseOrder->attachments as $att) {
+                $allFiles[] = [
+                    'path' => storage_path('app/public/' . ltrim($att->file_path, '/')),
+                    'name' => 'Lampiran_PO_' . $att->file_name,
+                ];
+            }
+        }
+
+        foreach ($allFiles as $file) {
+            $path = $file['path'];
+            $name = $file['name'];
+
+            if (!file_exists($path)) {
+                continue;
+            }
+
+            $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            if ($ext === 'pdf') {
+                try {
+                    $fpdi = new \setasign\Fpdi\Fpdi();
+                    $fpdi->setSourceFile($path);
+                    $merger->addPDF($path, 'all');
+                } catch (\Exception $e) {
+                    $infoPdf  = Pdf::loadHTML("<div style='border:2px solid #0d6efd;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#0d6efd;'>Lampiran PDF Terenkripsi</h3><p>Berkas: <b>{$name}</b></p><p>Silakan unduh file asli langsung melalui sistem.</p></div>")->setPaper('a4', 'portrait');
+                    $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
+                    file_put_contents($infoPath, $infoPdf->output());
+                    $merger->addPDF($infoPath, 'all');
+                    $tempFiles[] = $infoPath;
+                }
+            } elseif (in_array($ext, ['jpg', 'jpeg', 'png'])) {
+                $base64  = 'data:' . mime_content_type($path) . ';base64,' . base64_encode(file_get_contents($path));
+                $imgPdf  = Pdf::loadHTML("<html><body style='margin:0;padding:20px;text-align:center;'><div style='font-family:sans-serif;font-size:10pt;color:#64748b;margin-bottom:10px;'>Lampiran: {$name}</div><img src='{$base64}' style='max-width:100%;max-height:980px;object-fit:contain;'></body></html>")->setPaper('a4', 'portrait');
+                $imgPath = $tempDir . '/img_' . uniqid() . '.pdf';
+                file_put_contents($imgPath, $imgPdf->output());
+                $merger->addPDF($imgPath, 'all');
+                $tempFiles[] = $imgPath;
+            }
+        }
+
+        $merger->merge();
+        $finalOutput = $merger->output();
+
+        foreach ($tempFiles as $tmp) {
+            if (file_exists($tmp)) {
+                @unlink($tmp);
+            }
+        }
+
+        $safeInv   = str_replace(['/', '\\'], '_', $invoice->invoice_number);
+        $formatTag = $format === 'detail' ? 'DTL' : 'STD';
+        $typeTag   = ucfirst($type);
+
+        return response($finalOutput)
+            ->header('Content-Type', 'application/pdf')
+            ->header('Content-Disposition', "inline; filename=\"BUNDLE_AUDIT_INV_BPR_PO_GR_{$formatTag}_{$typeTag}_{$safeInv}.pdf\"");
+    }
+
+
+
 }

@@ -97,15 +97,15 @@ Route::middleware('auth')->group(function () {
         Route::post('/store-direct', [PurchaseOrderController::class, 'storeDirect'])->name('store_direct');
 
         // RUTE PRINT
-        Route::get('/print/{slug}', [PurchaseOrderController::class, 'printPdf'])->name('print')->middleware('can:view_po');
-        Route::get('/{slug}/print-complete', [PurchaseOrderController::class, 'printCompletePdf'])->name('print_complete');
-        Route::get('/print-bpr/{slug}', [\App\Http\Controllers\PurchaseOrderController::class, 'printBpr'])->name('print_bpr');
+        Route::get('/print/{slug}', [PurchaseOrderController::class, 'printPdf'])->name('print')->middleware('can:view_po')->where('slug', '.*');;
+        Route::get('/{slug}/print-complete', [PurchaseOrderController::class, 'printCompletePdf'])->name('print_complete')->where('slug', '.*');;
+        Route::get('/print-bpr/{slug}', [\App\Http\Controllers\PurchaseOrderController::class, 'printBpr'])->name('print_bpr')->where('slug', '.*');;
         Route::get('/{slug}/print-bpr-standar-attachments', [\App\Http\Controllers\PurchaseOrderController::class, 'printBprStandarWithAttachments'])->name('print_bpr_standar_attachments')->where('slug', '.*');
-        Route::get('/print-bpr-detail/{slug}', [\App\Http\Controllers\PurchaseOrderController::class, 'printBprDetail'])->name('print_bpr_detail');
+        Route::get('/print-bpr-detail/{slug}', [\App\Http\Controllers\PurchaseOrderController::class, 'printBprDetail'])->name('print_bpr_detail')->where('slug', '.*');;
         Route::get('/{slug}/print-bpr-attachments', [\App\Http\Controllers\PurchaseOrderController::class, 'printBprWithAttachments'])->name('print_bpr_attachments')->where('slug', '.*');
         // cetakbundle_standa
-        Route::get('/{slug}/print-bundle-standar', [\App\Http\Controllers\PurchaseOrderController::class, 'printBundleStandar'])->name('print_bundle_standar');
-        Route::get('/{slug}/print-bundle-detail', [\App\Http\Controllers\PurchaseOrderController::class, 'printBundleDetail'])->name('print_bundle_detail');
+        Route::get('/{slug}/print-bundle-standar', [\App\Http\Controllers\PurchaseOrderController::class, 'printBundleStandar'])->name('print_bundle_standar')->where('slug', '.*');;
+        Route::get('/{slug}/print-bundle-detail', [\App\Http\Controllers\PurchaseOrderController::class, 'printBundleDetail'])->name('print_bundle_detail')->where('slug', '.*');;
 
         // Approval Khusus
         Route::post('/decide/{slug}', [PurchaseOrderController::class, 'decide'])->name('decide');
@@ -426,41 +426,36 @@ Route::middleware('auth')->group(function () {
         Route::get('/{warehouse}', [\App\Http\Controllers\WarehouseController::class, 'show'])->name('show');
     });
 
-
-   // ====================================================
+// ====================================================
     // 5. MODUL FINANCE (A/P, BILLS, PAYMENTS)
     // ====================================================
     Route::prefix('vendor-invoices')->name('vendor-invoices.')->middleware(['can:view_invoices'])->group(function () {
+        // 1. Route statis & daftar
         Route::get('/', [VendorInvoiceController::class, 'index'])->name('index');
-
         Route::get('/vendor-payments', [VendorInvoiceController::class, 'paymentList'])->name('vendor-payments.list');
         Route::post('/bulk-from-gr', [VendorInvoiceController::class, 'createBulkFromGr'])->name('createBulkFromGr');
-        Route::delete('/attachment/{id}', [VendorInvoiceController::class, 'deleteAttachment'])->name('deleteAttachment');
-        Route::delete('/payment/{id}/cancel', [VendorInvoiceController::class, 'cancelPayment'])->name('cancelPayment');
-
-        Route::get('/{slug}/print', [VendorInvoiceController::class, 'print'])->name('print')->where('slug', '.*');
-        Route::get('/{id}/Paymentsprint', [\App\Http\Controllers\VendorInvoiceController::class, 'printPayment'])->name('payment.print');
-
-        Route::get('/vendor-payments/{id}/pdf-voucher', [\App\Http\Controllers\VendorInvoiceController::class, 'pdfVoucher'])
-            ->name('vendor-payments.pdf-voucher')
-            ->middleware(['can:view_invoices']);
-
-        Route::get('/vendor-payments/{id}/pdf-complete', [\App\Http\Controllers\VendorInvoiceController::class, 'pdfComplete'])
-            ->name('vendor-payments.pdf-complete')
-            ->middleware(['can:view_invoices']);
-
         Route::post('/from-gr/{slug}', [VendorInvoiceController::class, 'createFromGr'])->name('createFromGr')->where('slug', '.*');
-        Route::put('/{slug}', [VendorInvoiceController::class, 'update'])->name('update')->where('slug', '.*');
+
+        // 2. Route aksi pembayaran & lampiran berdasarkan ID
+        Route::get('/vendor-payments/{id}/pdf-voucher', [VendorInvoiceController::class, 'pdfVoucher'])->name('vendor-payments.pdf-voucher');
+        Route::get('/vendor-payments/{id}/pdf-complete', [VendorInvoiceController::class, 'pdfComplete'])->name('vendor-payments.pdf-complete');
+        Route::put('/payments/{id}', [VendorInvoiceController::class, 'updatePayment'])->name('updatePayment');
+        Route::delete('/payment/{id}/cancel', [VendorInvoiceController::class, 'cancelPayment'])->name('cancelPayment');
+        Route::delete('/attachment/{id}', [VendorInvoiceController::class, 'deleteAttachment'])->name('deleteAttachment');
+
+        // 3. Route spesifik berakhiran sub-path (WAJIB DI ATAS route /{slug} show)
+        Route::get('/final-receipt/{slug}', [VendorInvoiceController::class, 'finalReceipt'])->name('final-receipt')->where('slug', '.*');
+        Route::get('/{slug}/print-audit-bundle', [VendorInvoiceController::class, 'printAuditBundle'])->name('print_audit_bundle')->where('slug', '.*');
+        Route::get('/{slug}/print', [VendorInvoiceController::class, 'print'])->name('print')->where('slug', '.*');
+        Route::get('/{id}/Paymentsprint', [VendorInvoiceController::class, 'printPayment'])->name('payment.print');
+
         Route::post('/{slug}/pay', [VendorInvoiceController::class, 'storePayment'])->name('storePayment')->where('slug', '.*');
         Route::post('/{slug}/upload-attachment', [VendorInvoiceController::class, 'uploadAttachment'])->name('uploadAttachment')->where('slug', '.*');
+        Route::put('/{slug}', [VendorInvoiceController::class, 'update'])->name('update')->where('slug', '.*');
         Route::delete('/{slug}/cancel-invoice', [VendorInvoiceController::class, 'cancelInvoice'])->name('cancelInvoice')->where('slug', '.*');
 
-        Route::get('/final-receipt/{slug}', [\App\Http\Controllers\VendorInvoiceController::class, 'finalReceipt'])->name('final-receipt')->where('slug', '.*'); // <--- PASTIKAN ADA DI DALAM GROUP INI
+        // 4. Route catch-all detail invoice (WAJIB PALING BAWAH untuk method GET)
         Route::get('/{slug}', [VendorInvoiceController::class, 'show'])->name('show')->where('slug', '.*');
-
-        // Route::put('/payments/{id}', [VendorInvoiceController::class, 'updatePayment'])->name('vendor-invoices.updatePayment');
-        Route::put('/payments/{id}', [VendorInvoiceController::class, 'updatePayment'])->name('updatePayment');
-
     });
 
 

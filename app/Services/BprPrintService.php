@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\BillRequest;
 use App\Models\DocumentApproval;
+use App\Models\GoodsReceiptItem;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\VendorInvoice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +15,9 @@ use Webklex\PDFMerger\Facades\PDFMergerFacade;
 
 class BprPrintService
 {
+    /**
+     * Render BPR ke browser (stream PDF) secara terpusat untuk semua modul.
+     */
     public static function stream(
         string $module,
         string $slug,
@@ -27,15 +32,8 @@ class BprPrintService
         $type   = in_array($type, ['digital', 'manual', 'hybrid']) ? $type : 'digital';
         $format = in_array($format, ['standar', 'detail']) ? $format : 'standar';
 
-        // 1. Normalisasi data dari berbagai modul menjadi 1 struktur seragam
-        $bpr = match ($module) {
-            'opex', 'bills', 'payments' => self::mapFromOpex($slug),
-            'po', 'purchase-orders'     => self::mapFromPo($slug),
-            'inv', 'vendor-invoices'    => self::mapFromVendorInvoice($slug),
-            default                     => abort(404, "Modul cetak BPR [{$module}] tidak dikenali."),
-        };
+        $bpr = self::resolveModuleData($module, $slug);
 
-        // 2. Render 1 Template Universal: resources/views/prints/bpr.blade.php
         $pdf = Pdf::loadView('prints.bpr', [
             'bpr'    => $bpr,
             'type'   => $type,
@@ -50,8 +48,42 @@ class BprPrintService
             return $pdf->stream("BPR_{$formatLabel}_{$typeLabel}_{$safeDocNo}.pdf");
         }
 
-        // 3. Gabungkan dengan seluruh lampiran dokumen & bukti bayar
         return self::mergeWithAttachments($pdf, $bpr['attachments'], "BPR_{$formatLabel}_{$typeLabel}_Lampiran_{$safeDocNo}.pdf");
+    }
+
+    /**
+     * Menghasilkan objek DomPDF BPR mentah (untuk digabung ke dalam Bundle PO + BPR).
+     */
+    public static function renderBprPdf(
+        string $module,
+        string $slug,
+        string $type = 'digital',
+        string $format = 'standar'
+    ) {
+        $module = strtolower($module);
+        $type   = in_array($type, ['digital', 'manual', 'hybrid']) ? $type : 'digital';
+        $format = in_array($format, ['standar', 'detail']) ? $format : 'standar';
+
+        $bpr = self::resolveModuleData($module, $slug);
+
+        return Pdf::loadView('prints.bpr', [
+            'bpr'    => $bpr,
+            'type'   => $type,
+            'format' => $format,
+        ])->setPaper('a4', 'portrait');
+    }
+
+    /**
+     * Pemilih mapper sesuai nama modul.
+     */
+    private static function resolveModuleData(string $module, string $slug): array
+    {
+        return match ($module) {
+            'opex', 'bills', 'payments' => self::mapFromOpex($slug),
+            'po', 'purchase-orders'     => self::mapFromPo($slug),
+            'inv', 'vendor-invoices'    => self::mapFromVendorInvoice($slug),
+            default                     => abort(404, "Modul cetak BPR [{$module}] tidak dikenali."),
+        };
     }
 
     /**
@@ -97,12 +129,12 @@ class BprPrintService
         }
 
         $items = $bill->items->map(function ($it) {
-            $gross = (float) $it->subtotal ?: ((float) $it->qty * (float) $it->price);
+            $gross  = (float) $it->subtotal ?: ((float) $it->qty * (float) $it->price);
             $satuan = 'LS';
             if ($it->item) {
                 $namaSatuan = optional($it->item->uom)->name ?? optional($it->item->unit)->name ?? $it->item->uom_code ?? 'LS';
-                $pecah = explode(' - ', $namaSatuan);
-                $satuan = trim(end($pecah));
+                $pecah      = explode(' - ', $namaSatuan);
+                $satuan     = trim(end($pecah));
             }
             return [
                 'code'            => optional($it->item)->code ?? '-',
@@ -237,7 +269,6 @@ class BprPrintService
                 'amount' => (float) $d->amount,
             ])->toArray();
 
-        // Kumpulkan lampiran Header PO & Item PO
         $attachments = [];
         if ($po->attachments) {
             foreach ($po->attachments as $att) {
@@ -306,13 +337,15 @@ class BprPrintService
     private static function mapFromVendorInvoice(string $invoiceNumber): array
     {
         $inv = VendorInvoice::with([
-            'items.item',
+            'items.item.uom',
             'company',
             'vendor',
-            'purchaseOrder',
+            'purchaseOrder.company',
+            'goodsReceipt',
             'creator.department',
             'attachments',
             'payments.attachments',
+            'payments.bank',
             'status',
         ])->where('invoice_number', $invoiceNumber)->firstOrFail();
 
@@ -333,20 +366,81 @@ class BprPrintService
         }
 
         $items = $inv->items->map(function ($it) {
-            $gross = (float) $it->qty_invoiced * (float) $it->price;
+            $grItem = $it->goods_receipt_item_id ? GoodsReceiptItem::find($it->goods_receipt_item_id) : null;
+            $poItem = ($grItem && $grItem->purchase_order_item_id) ? PurchaseOrderItem::find($grItem->purchase_order_item_id) : null;
+
+            $masterName   = optional($it->item)->name ?? '-';
+            $specificName = optional($grItem)->item_name ?? optional($poItem)->item_name ?? $masterName;
+
+            $uomText = trim(preg_replace('/ \[PO\]| \[PR\]| \[GR\]/i', '', (string) (optional($poItem)->uom ?? '')));
+            if ($uomText === '') {
+                $uomText = optional(optional($it->item)->uom)->name ?? 'Unit';
+            }
+
+            $qty   = (float) $it->qty_invoiced;
+            $price = (float) $it->price;
+            $gross = $qty * $price;
+            $disc  = (float) ($it->discount_amount ?? 0);
+            $tax   = (float) ($it->tax_amount ?? 0);
+
+            $refParts = [];
+            if ($poItem && $poItem->purchaseOrder) {
+                $refParts[] = 'PO: ' . $poItem->purchaseOrder->po_number;
+            }
+            if ($grItem && $grItem->goodsReceipt) {
+                $refParts[] = 'GR: ' . $grItem->goodsReceipt->gr_number;
+            }
+
             return [
                 'code'            => optional($it->item)->code ?? '-',
-                'name'            => optional($it->item)->name ?? '-',
-                'description'     => null,
-                'qty'             => (float) $it->qty_invoiced,
-                'uom'             => 'Unit',
-                'price'           => (float) $it->price,
+                'name'            => $specificName,
+                'description'     => !empty($refParts) ? implode(' | ', $refParts) : null,
+                'qty'             => $qty,
+                'uom'             => $uomText,
+                'price'           => $price,
                 'gross'           => $gross,
-                'discount_amount' => (float) ($it->discount_amount ?? 0),
-                'tax_amount'      => (float) ($it->tax_amount ?? 0),
+                'discount_amount' => $disc,
+                'tax_amount'      => $tax,
                 'total'           => (float) $it->subtotal,
             ];
         })->toArray();
+
+        $discounts = [];
+        if ((float) ($inv->global_discount_total ?? 0) > 0) {
+            $discounts[] = [
+                'name'   => 'Diskon Global (PO)',
+                'note'   => null,
+                'amount' => (float) $inv->global_discount_total,
+            ];
+        }
+        if ((float) ($inv->extra_discount_total ?? 0) > 0) {
+            $discounts[] = [
+                'name'   => 'Potongan Tambahan',
+                'note'   => null,
+                'amount' => (float) $inv->extra_discount_total,
+            ];
+        }
+
+        $accountNumber = optional($inv->purchaseOrder)->account_number
+            ?? optional($inv->vendor)->bank_account
+            ?? optional($inv->vendor)->account_number
+            ?? null;
+
+        if (empty($accountNumber) && $inv->vendor && !empty($inv->vendor->bank_name)) {
+            $accountNumber = $inv->vendor->bank_name;
+        }
+
+        $approvals = collect();
+        if ($inv->purchase_order_id) {
+            $approvals = DocumentApproval::with(['role'])
+                ->where('document_id', $inv->purchase_order_id)
+                ->whereIn('document_type', ['App\Models\PurchaseOrder', 'PO', 'PurchaseOrder'])
+                ->orderBy('step_order', 'asc')
+                ->get();
+        }
+
+        $companyObj = $inv->company ?? optional($inv->purchaseOrder)->company;
+        $poRef      = optional($inv->purchaseOrder)->po_number;
 
         return [
             'module_label'     => 'VENDOR INVOICE (ACCOUNTS PAYABLE)',
@@ -356,25 +450,25 @@ class BprPrintService
             'created_at'       => $inv->created_at,
             'period_label'     => null,
             'vendor_invoice'   => $inv->vendor_invoice_number,
-            'account_number'   => optional($inv->vendor)->bank_account ?? null,
-            'company'          => $inv->company,
+            'account_number'   => $accountNumber,
+            'company'          => $companyObj,
             'vendor_name'      => optional($inv->vendor)->name ?? '-',
             'vendor_sub_name'  => optional($inv->purchaseOrder)->vendor_sub_name,
-            'currency'         => 'IDR',
-            'title'            => 'Tagihan PO: ' . (optional($inv->purchaseOrder)->po_number ?? '-'),
+            'currency'         => optional($inv->purchaseOrder)->currency ?? 'IDR',
+            'title'            => 'Tagihan Vendor' . ($poRef ? " (Ref PO: {$poRef})" : ''),
             'notes'            => $inv->notes,
             'creator'          => $inv->creator,
             'status_name'      => optional($inv->status)->name ?? 'DRAFT',
             'status_slug'      => strtolower(optional($inv->status)->slug ?? 'draft'),
             'items'            => $items,
             'charges'          => [],
-            'discounts'        => [],
+            'discounts'        => $discounts,
             'subtotal'         => (float) $inv->subtotal,
             'total_discount'   => (float) (($inv->item_discount_total ?? 0) + ($inv->global_discount_total ?? 0) + ($inv->extra_discount_total ?? 0)),
             'total_tax'        => (float) $inv->tax_amount,
             'total_charge'     => (float) $inv->charge_total,
             'grand_total'      => (float) $inv->grand_total,
-            'approvals'        => collect(),
+            'approvals'        => $approvals,
             'attachments'      => $attachments,
         ];
     }
@@ -454,34 +548,4 @@ class BprPrintService
             ->header('Content-Type', 'application/pdf')
             ->header('Content-Disposition', "inline; filename=\"{$downloadFilename}\"");
     }
-
-
-    /**
-     * Menghasilkan objek DomPDF BPR mentah (untuk digabung ke dalam Bundle PO + BPR).
-     */
-    public static function renderBprPdf(
-        string $module,
-        string $slug,
-        string $type = 'digital',
-        string $format = 'standar'
-    ) {
-        $module = strtolower($module);
-        $type   = in_array($type, ['digital', 'manual', 'hybrid']) ? $type : 'digital';
-        $format = in_array($format, ['standar', 'detail']) ? $format : 'standar';
-
-        $bpr = match ($module) {
-            'opex', 'bills', 'payments' => self::mapFromOpex($slug),
-            'po', 'purchase-orders'     => self::mapFromPo($slug),
-            'inv', 'vendor-invoices'    => self::mapFromVendorInvoice($slug),
-            default                     => abort(404, "Modul cetak BPR [{$module}] tidak dikenali."),
-        };
-
-        return Pdf::loadView('prints.bpr', [
-            'bpr'    => $bpr,
-            'type'   => $type,
-            'format' => $format,
-        ])->setPaper('a4', 'portrait');
-    }
-
-
 }

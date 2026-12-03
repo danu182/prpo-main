@@ -33,7 +33,7 @@
                 No. Internal: <strong class="text-primary">{{ $invoice->invoice_number }}</strong>
             </div>
         </div>
-        <div class="flex-wrap gap-2 d-flex">
+        <div class="flex-wrap gap-2 d-flex align-items-center">
             <a href="{{ route('vendor-invoices.index') }}" class="shadow-sm btn btn-outline-secondary rounded-pill fw-bold">
                 <i class="bi bi-arrow-left me-1"></i> Kembali
             </a>
@@ -50,16 +50,70 @@
                 </form>
             @endif
 
-            {{-- Cetak Resmi --}}
-            <a href="{{ route('vendor-invoices.print', $invoice->invoice_number) }}" target="_blank" class="shadow-sm btn btn-dark rounded-pill fw-bold">
-                <i class="bi bi-printer me-1"></i> Cetak Resmi
-            </a>
+            {{-- DROPDOWN 1: CETAK INVOICE & BUNDLE AUDIT (INVOICE + BPR + PO + GR + LAMPIRAN) --}}
+            @if(!$isCanceled)
+                <div class="shadow-sm btn-group">
+                    <button class="btn btn-primary fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
+                        <i class="bi bi-file-earmark-pdf me-1"></i> Cetak Invoice &amp; Bundle
+                    </button>
+                    <button type="button" class="px-3 btn btn-primary dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
+                        <span class="visually-hidden">Toggle Dropdown</span>
+                    </button>
 
-            {{-- Tampilkan Tombol Kwitansi Lunas Jika Paid --}}
-            @if($statusSlug === 'paid')
-                <a href="{{ route('vendor-invoices.print', ['slug' => $invoice->invoice_number]) }}" target="_blank" class="shadow-sm btn btn-outline-success rounded-pill fw-bold">
-                    <i class="bi bi-patch-check-fill me-1"></i> Cetak Kwitansi Lunas
-                </a>
+                    <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 460px; max-height: 80vh; overflow-y: auto;">
+                        <li><h6 class="py-2 dropdown-header text-dark fw-bold fs-6 bg-light"><i class="bi bi-receipt me-1"></i> DOKUMEN TAGIHAN STANDAR</h6></li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-medium" href="{{ route('vendor-invoices.print', $invoice->invoice_number) }}" target="_blank">
+                                <i class="bi bi-printer text-dark me-2"></i> Cetak Resmi Tagihan Vendor
+                            </a>
+                        </li>
+                        @if($statusSlug === 'paid')
+                        <li>
+                            <a class="py-2 dropdown-item fw-bold text-success" href="{{ route('vendor-invoices.final-receipt', $invoice->invoice_number) }}" target="_blank">
+                                <i class="bi bi-patch-check-fill text-success me-2"></i> Cetak Kwitansi Pelunasan Final
+                            </a>
+                        </li>
+                        @endif
+
+                        <li><hr class="my-2 border-3 opacity-10 dropdown-divider border-dark"></li>
+
+                        {{-- PAKET BUNDLE AUDIT LENGKAP (3-WAY MATCHING) --}}
+                        <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-layers-fill me-1"></i> BUNDLE AUDIT (INV + BPR + PO + GR + LAMPIRAN)</h6></li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-primary" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'digital', 'format' => 'standar']) }}" target="_blank">
+                                <i class="bi bi-laptop me-2"></i> Digital — BPR Standar + PO + GR + Lampiran
+                            </a>
+                        </li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-primary" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'digital', 'format' => 'detail']) }}" target="_blank">
+                                <i class="bi bi-laptop me-2"></i> Digital — BPR Detail + PO + GR + Lampiran
+                            </a>
+                        </li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-danger" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'manual', 'format' => 'standar']) }}" target="_blank">
+                                <i class="bi bi-pen me-2"></i> Manual (TTD Basah) — BPR Standar + PO + GR + Lampiran
+                            </a>
+                        </li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-danger" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'manual', 'format' => 'detail']) }}" target="_blank">
+                                <i class="bi bi-pen me-2"></i> Manual (TTD Basah) — BPR Detail + PO + GR + Lampiran
+                            </a>
+                        </li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-success" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'hybrid', 'format' => 'standar']) }}" target="_blank">
+                                <i class="bi bi-magic me-2"></i> Hybrid — BPR Standar + PO + GR + Lampiran
+                            </a>
+                        </li>
+                        <li>
+                            <a class="py-2 dropdown-item fw-semibold text-success" href="{{ route('vendor-invoices.print_audit_bundle', ['slug' => $invoice->invoice_number, 'type' => 'hybrid', 'format' => 'detail']) }}" target="_blank">
+                                <i class="bi bi-magic me-2"></i> Hybrid — BPR Detail + PO + GR + Lampiran
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+
+                {{-- DROPDOWN 2: CETAK BPR SAJA (12 OPSI SERAGAM) --}}
+                <x-bpr-print-dropdown module="inv" :slug="$invoice->invoice_number" label="Cetak BPR (Invoice)" />
             @endif
 
             @if($isPayable)

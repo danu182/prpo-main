@@ -55,28 +55,30 @@
 
         <div class="flex-wrap gap-2 d-flex">
             {{-- MEGA DROPDOWN: CETAK PO & BUNDLE --}}
+            <div class="flex-wrap gap-2 d-flex">
+            {{-- MEGA DROPDOWN: CETAK PO & BUNDLE --}}
             @if(!in_array($statusSlug, ['rejected', 'canceled', 'cancelled']))
                 <div class="shadow-sm btn-group">
-                    <button class="btn btn-dark fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
-                        <i class="bi bi-printer me-1"></i> Cetak PO &amp; Bundle
+                    <button class="btn btn-primary fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
+                        <i class="bi bi-file-earmark-pdf me-1"></i> Cetak PO &amp; Bundle
                     </button>
-                    <button type="button" class="px-3 btn btn-dark dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
+                    <button type="button" class="px-3 btn btn-primary dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
                         <span class="visually-hidden">Toggle Dropdown</span>
                     </button>
 
-                    <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 450px; max-height: 80vh; overflow-y: auto;">
+                    <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 440px; max-height: 80vh; overflow-y: auto;">
 
                         {{-- ================= OPSI 1: DIGITAL ================= --}}
                         <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark text-primary me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-primary me-2"></i> Cetak PO + Lampiran</a></li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
                             </a>
                         </li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
                                 <i class="bi bi-layers-half me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Detail + Lampiran)
                             </a>
                         </li>
@@ -86,12 +88,12 @@
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark text-danger me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-danger me-2"></i> Cetak PO + Lampiran</a></li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
                             </a>
                         </li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
                                 <i class="bi bi-layers-half me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Detail + Lampiran)
                             </a>
                         </li>
@@ -101,19 +103,19 @@
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark text-success me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-success me-2"></i> Cetak PO + Lampiran</a></li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
                             </a>
                         </li>
                         <li>
-                            <a class="dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
+                            <a class="py-2 dropdown-item fw-bold text-primary bg-light border-bottom" href="{{ route('po.print_bundle_detail', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
                                 <i class="bi bi-layers-half me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Detail + Lampiran)
                             </a>
                         </li>
                     </ul>
                 </div>
 
-                {{-- KOMPONEN DROPDOWN BPR TERPUSAT (12 OPSI SERAGAM DENGAN OPEX) --}}
+                {{-- KOMPONEN DROPDOWN BPR TERPUSAT --}}
                 <x-bpr-print-dropdown module="po" :slug="$po->po_number" label="Cetak BPR (PO)" />
             @endif
 
