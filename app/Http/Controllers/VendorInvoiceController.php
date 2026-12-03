@@ -19,34 +19,80 @@ class VendorInvoiceController extends Controller
 
 
     // ==========================================
-    // 2. TAMPILKAN INDEX & MODAL GR
+    // 2. TAMPILKAN INDEX & MODAL GR (DENGAN FILTER LENGKAP)
     // ==========================================
     public function index(\Illuminate\Http\Request $request)
     {
-        $search = $request->input('search');
+        $search      = trim((string) $request->input('search', ''));
+        $vendorId    = $request->input('vendor_id');
+        $statusSlug  = $request->input('status');
+        $dueDateFrom = $request->input('due_date_from');
+        $dueDateTo   = $request->input('due_date_to');
 
-        $invoices = VendorInvoice::with(['vendor', 'purchaseOrder', 'status'])
-            ->when($search, function ($query) use ($search) {
+        $invoices = VendorInvoice::with(['vendor', 'purchaseOrder', 'status', 'payments'])
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('invoice_number', 'like', "%{$search}%")
+                      ->orWhere('vendor_invoice_number', 'like', "%{$search}%")
                       ->orWhereHas('vendor', function ($qVendor) use ($search) {
                           $qVendor->where('name', 'like', "%{$search}%");
                       })
                       ->orWhereHas('purchaseOrder', function ($qPo) use ($search) {
-                          $qPo->where('po_number', 'like', "%{$search}%");
+                          $qPo->where('po_number', 'like', "%{$search}%")
+                              ->orWhere('vendor_sub_name', 'like', "%{$search}%");
                       });
                 });
+            })
+            ->when(!empty($vendorId), function ($query) use ($vendorId) {
+                $query->where('vendor_id', $vendorId);
+            })
+            ->when(!empty($statusSlug), function ($query) use ($statusSlug) {
+                if ($statusSlug === 'overdue') {
+                    // Filter khusus tagihan yang belum lunas dan sudah lewat jatuh tempo
+                    $query->whereDate('due_date', '<', now()->toDateString())
+                          ->whereHas('status', function ($qStatus) {
+                              $qStatus->whereNotIn('slug', ['paid', 'canceled', 'cancelled']);
+                          });
+                } else {
+                    $query->whereHas('status', function ($qStatus) use ($statusSlug) {
+                        $qStatus->where('slug', $statusSlug);
+                    });
+                }
+            })
+            ->when(!empty($dueDateFrom), function ($query) use ($dueDateFrom) {
+                $query->whereDate('due_date', '>=', $dueDateFrom);
+            })
+            ->when(!empty($dueDateTo), function ($query) use ($dueDateTo) {
+                $query->whereDate('due_date', '<=', $dueDateTo);
             })
             ->latest()
             ->paginate(10)
             ->withQueryString();
 
+
+        // Data Master untuk Dropdown Filter
+        $vendors = \App\Models\Vendor::orderBy('name', 'asc')->get();
+        $statuses = \App\Models\Status::where('type', 'INV')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        // Data GR yang siap ditagihkan (untuk Modal Buat Tagihan Baru)
         $readyGrs = GoodsReceipt::with(['po.vendor', 'po.company', 'receiver'])
             ->whereDoesntHave('vendorInvoice')
             ->latest()
             ->get();
 
-        return view('vendor_invoices.index', compact('invoices', 'readyGrs', 'search'));
+        return view('vendor_invoices.index', compact(
+            'invoices',
+            'readyGrs',
+            'vendors',
+            'statuses',
+            'search',
+            'vendorId',
+            'statusSlug',
+            'dueDateFrom',
+            'dueDateTo'
+        ));
     }
 
     // ==========================================
@@ -299,30 +345,52 @@ class VendorInvoiceController extends Controller
         return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks'));
     }
 
-    
-    
-    
+
+
+
     // ==========================================
-    // 6. UPDATE DATA INVOICE FISIK
+    // 6. UPDATE DATA INVOICE FISIK (BISA REVISI METADATA + AUDIT TRAIL)
     // ==========================================
     public function update(\Illuminate\Http\Request $request, $slug)
     {
         $invoice = VendorInvoice::with('status')->where('invoice_number', $slug)->firstOrFail();
 
         $statusSlug = $invoice->status ? strtolower($invoice->status->slug) : 'draft';
-        if (!in_array($statusSlug, ['draft', ''])) {
-            return redirect()->back()->with('error', 'Akses Ditolak: Hanya tagihan berstatus DRAFT yang dapat diubah.');
+        if (in_array($statusSlug, ['canceled', 'cancelled'])) {
+            return redirect()->back()->with('error', 'Akses Ditolak: Tagihan yang sudah dibatalkan tidak dapat diubah.');
         }
 
         $request->validate([
-            'vendor_invoice_number' => 'required|string',
+            'vendor_invoice_number' => 'required|string|max:150',
             'due_date'              => 'required|date',
         ]);
 
-        $invoice->vendor_invoice_number = $request->input('vendor_invoice_number');
-        $invoice->due_date              = $request->input('due_date');
+        $oldInvNum  = $invoice->vendor_invoice_number;
+        $oldDueDate = $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('Y-m-d') : null;
 
-        if ($request->has('post_invoice')) {
+        $newInvNum  = trim($request->input('vendor_invoice_number'));
+        $newDueDate = \Carbon\Carbon::parse($request->input('due_date'))->format('Y-m-d');
+
+        // Catat jejak audit jika sudah bukan DRAFT dan ada perubahan data
+        $changes = [];
+        if ($statusSlug !== 'draft') {
+            if ($oldInvNum !== $newInvNum) {
+                $changes[] = "No. Faktur Vendor: '{$oldInvNum}' -> '{$newInvNum}'";
+            }
+            if ($oldDueDate !== $newDueDate) {
+                $changes[] = "Jatuh Tempo: '{$oldDueDate}' -> '{$newDueDate}'";
+            }
+        }
+
+        $invoice->vendor_invoice_number = $newInvNum;
+        $invoice->due_date              = $newDueDate;
+
+        if (!empty($changes)) {
+            $user = auth()->user()->name ?? 'Sistem';
+            $invoice->notes .= "\n\n[REVISI DATA FAKTUR - " . now()->format('d/m/Y H:i') . " oleh {$user}]\n" . implode("\n", $changes);
+        }
+
+        if ($statusSlug === 'draft' && $request->has('post_invoice')) {
             $statusPosted = \App\Models\Status::where('type', 'INV')->where('slug', 'posted')->first();
             if ($statusPosted) {
                 $invoice->status_id = $statusPosted->id;
@@ -331,7 +399,10 @@ class VendorInvoiceController extends Controller
 
         $invoice->save();
 
-        $pesan = $request->has('post_invoice') ? 'Tagihan berhasil diposting dan kini siap dibayar!' : 'Data tagihan berhasil disimpan!';
+        $pesan = ($statusSlug === 'draft' && $request->has('post_invoice'))
+            ? 'Tagihan berhasil diposting dan kini siap dibayar!'
+            : 'Data faktur fisik berhasil diperbarui!';
+
         return redirect()->back()->with('success', $pesan);
     }
 
@@ -666,7 +737,8 @@ class VendorInvoiceController extends Controller
     {
         // 🔥 PERBAIKAN: Hanya panggil relasi yang benar-benar ada dan dibutuhkan (invoice dan vendor)
         // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
         // Hitung total yang sudah dibayar hingga titik pembayaran ini (untuk mengetahui sisa)
         $invoice = $payment->invoice;
@@ -684,7 +756,8 @@ class VendorInvoiceController extends Controller
     public function pdfVoucher($id)
     {
         // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
@@ -703,7 +776,8 @@ class VendorInvoiceController extends Controller
     public function pdfComplete($id)
     {
         // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'attachments'])->findOrFail($id);
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
@@ -762,18 +836,39 @@ class VendorInvoiceController extends Controller
     // ========================================================
     // 9. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
     // ========================================================
+    // public function finalReceipt($slug)
+    // {
+
+    //     // Panggil invoice beserta seluruh riwayat pembayarannya
+    //     // $invoice = \App\Models\VendorInvoice::with(['vendor', 'payments'])->where('invoice_number', $slug)->firstOrFail();
+    //     $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
+
+    //     // Proteksi keamanan: Jika belum lunas, tidak boleh cetak kwitansi final
+    //     if (optional($invoice->status)->slug !== 'paid') {
+    //         return back()->with('error', 'Kwitansi Final belum bisa dicetak karena tagihan belum lunas!');
+    //     }
+
+    //     // Render menggunakan DomPDF
+    //     $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_final_receipt', compact('invoice'))
+    //               ->setPaper('a4', 'portrait');
+
+    //     return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
+    // }
+
+
+    // ========================================================
+    // 9. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
+    // ========================================================
     public function finalReceipt($slug)
     {
+        $invoice = \App\Models\VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'status'])
+            ->where('invoice_number', $slug)
+            ->firstOrFail();
 
-        // Panggil invoice beserta seluruh riwayat pembayarannya
-        $invoice = \App\Models\VendorInvoice::with(['vendor', 'payments'])->where('invoice_number', $slug)->firstOrFail();
-
-        // Proteksi keamanan: Jika belum lunas, tidak boleh cetak kwitansi final
         if (optional($invoice->status)->slug !== 'paid') {
             return back()->with('error', 'Kwitansi Final belum bisa dicetak karena tagihan belum lunas!');
         }
 
-        // Render menggunakan DomPDF
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_final_receipt', compact('invoice'))
                   ->setPaper('a4', 'portrait');
 

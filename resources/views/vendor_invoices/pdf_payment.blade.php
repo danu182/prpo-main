@@ -48,8 +48,15 @@
             <tr>
                 <td style="width: 50%;">
                     <strong>Dibayarkan Kepada:</strong><br>
-                    <span style="font-size: 13px; font-weight: bold;">{{ optional($invoice->vendor)->name ?? 'Vendor Internal' }}</span><br>
-                    {{ optional($invoice->vendor)->address ?? 'Alamat tidak tersedia' }}
+                    @php
+                        $subVendor = optional(optional($invoice)->purchaseOrder)->vendor_sub_name;
+                    @endphp
+                    <strong>
+                        {{ optional($invoice->vendor)->name ?? '-' }}
+                        @if(!empty($subVendor))
+                            - {{ $subVendor }}
+                        @endif
+                    </strong>
                 </td>
                 <td style="width: 50%; text-align: right; line-height: 1.5;">
                     <strong>No. Voucher:</strong> {{ $payment->payment_number }}<br>

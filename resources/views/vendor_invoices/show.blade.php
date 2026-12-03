@@ -7,6 +7,7 @@
     .status-posted { background-color: #cce5ff; color: #004085; }
     .status-partial { background-color: #fff3cd; color: #856404; }
     .status-paid { background-color: #d4edda; color: #155724; }
+    .status-canceled, .status-cancelled { background-color: #f8d7da; color: #721c24; }
     .table-items th { font-size: 0.8rem; text-transform: uppercase; background-color: #f1f4f9; }
     .summary-box { background: #f8f9fa; border-radius: 10px; padding: 15px; }
 </style>
@@ -17,9 +18,10 @@
 
     @php
         $statusSlug = strtolower(optional($invoice->status)->slug ?? 'draft');
-        $isDraft = $statusSlug === 'draft';
-        $isPayable = in_array($statusSlug, ['posted', 'partial']);
-        $totalPaid = $invoice->payments->sum('amount');
+        $isDraft    = $statusSlug === 'draft';
+        $isCanceled = in_array($statusSlug, ['canceled', 'cancelled']);
+        $isPayable  = in_array($statusSlug, ['posted', 'partial']);
+        $totalPaid  = $invoice->payments->sum('amount');
         $sisaTagihan = $invoice->grand_total - $totalPaid;
     @endphp
 
@@ -37,7 +39,7 @@
             </a>
 
             {{-- Tombol Batal Tagihan (SweetAlert UI) --}}
-            @if($totalPaid == 0)
+            @if($totalPaid == 0 && !$isCanceled)
                 <form id="form-void-invoice" action="{{ route('vendor-invoices.cancelInvoice', $invoice->invoice_number) }}" method="POST" class="d-inline">
                     @csrf
                     @method('DELETE')
@@ -48,13 +50,14 @@
                 </form>
             @endif
 
-            {{-- KODE BARU: MENGARAHKAN KE HALAMAN KERTAS CETAK (TAB BARU) --}}
+            {{-- Cetak Resmi --}}
             <a href="{{ route('vendor-invoices.print', $invoice->invoice_number) }}" target="_blank" class="shadow-sm btn btn-dark rounded-pill fw-bold">
                 <i class="bi bi-printer me-1"></i> Cetak Resmi
             </a>
-            {{-- TAMPILKAN TOMBOL KWITANSI HANYA JIKA STATUS SUDAH LUNAS (PAID) --}}
-            @if(optional($invoice->status)->slug === 'paid')
-                <a href="{{ route('vendor-invoices.print', ['slug' => $invoice->invoice_number]) }}" target="_blank" class="btn btn-outline-success fw-bold">
+
+            {{-- Tampilkan Tombol Kwitansi Lunas Jika Paid --}}
+            @if($statusSlug === 'paid')
+                <a href="{{ route('vendor-invoices.print', ['slug' => $invoice->invoice_number]) }}" target="_blank" class="shadow-sm btn btn-outline-success rounded-pill fw-bold">
                     <i class="bi bi-patch-check-fill me-1"></i> Cetak Kwitansi Lunas
                 </a>
             @endif
@@ -89,7 +92,22 @@
                 <div class="row g-3">
                     <div class="col-md-6">
                         <h6 class="mb-3 text-uppercase fw-bold text-muted small">Informasi Vendor</h6>
-                        <h5 class="mb-1 fw-bold text-dark">{{ optional($invoice->vendor)->name }}</h5>
+                        @php
+                            $subVendor = optional($invoice->purchaseOrder)->vendor_sub_name;
+                        @endphp
+                        <h5 class="mb-1 fw-bold text-dark">
+                            {{ optional($invoice->vendor)->name }}
+                            @if(!empty($subVendor))
+                                <span class="text-primary">- {{ $subVendor }}</span>
+                            @endif
+                        </h5>
+                        @if(!empty($subVendor))
+                            <div class="mb-1">
+                                <span class="border badge bg-primary-subtle text-primary border-primary-subtle">
+                                    <i class="bi bi-shop me-1"></i> Toko: {{ $subVendor }}
+                                </span>
+                            </div>
+                        @endif
                         <p class="mb-0 text-muted small"><i class="bi bi-geo-alt-fill me-1"></i>{{ optional($invoice->vendor)->address ?? 'Alamat tidak tersedia' }}</p>
                     </div>
                     <div class="col-md-6 border-start">
@@ -103,8 +121,8 @@
                 </div>
             </div>
 
-            {{-- FORM EDIT DRAF / TAMPILAN POSTED --}}
-            <div class="mb-4 border-0 shadow-sm card rounded-4">
+            {{-- FORM EDIT DRAF / REVISI DATA FAKTUR FISIK --}}
+            <div class="mb-4 border-0 shadow-sm card rounded-4" id="card-faktur-fisik">
                 <div class="py-3 bg-white border-bottom card-header d-flex justify-content-between align-items-center">
                     <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-info-square me-2 text-primary"></i>Data Faktur Fisik</h6>
                     <span class="badge status-{{ $statusSlug }} rounded-pill px-3 py-2 fw-bold border">
@@ -119,11 +137,16 @@
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="mb-1 fw-bold small text-muted">No. Faktur Vendor <span class="text-danger">*</span></label>
-                                <input type="text" name="vendor_invoice_number" class="form-control fw-bold" value="{{ old('vendor_invoice_number', $invoice->vendor_invoice_number) }}" {{ !$isDraft ? 'readonly' : 'required' }} placeholder="Ketik nomor tagihan fisik dari vendor...">
+                                <input type="text" id="input_vendor_invoice_number" name="vendor_invoice_number" class="form-control fw-bold"
+                                       value="{{ old('vendor_invoice_number', $invoice->vendor_invoice_number) }}"
+                                       {{ $isCanceled ? 'readonly' : 'required' }}
+                                       placeholder="Ketik nomor tagihan fisik dari vendor...">
                             </div>
                             <div class="col-md-6">
                                 <label class="mb-1 fw-bold small text-muted">Tanggal Jatuh Tempo <span class="text-danger">*</span></label>
-                                <input type="date" name="due_date" class="form-control" value="{{ old('due_date', \Carbon\Carbon::parse($invoice->due_date)->format('Y-m-d')) }}" {{ !$isDraft ? 'readonly' : 'required' }}>
+                                <input type="date" name="due_date" class="form-control"
+                                       value="{{ old('due_date', \Carbon\Carbon::parse($invoice->due_date)->format('Y-m-d')) }}"
+                                       {{ $isCanceled ? 'readonly' : 'required' }}>
                             </div>
                         </div>
 
@@ -133,15 +156,26 @@
                                     <input class="form-check-input" type="checkbox" role="switch" id="postInvoiceCheck" name="post_invoice" value="1">
                                     <label class="fw-bold form-check-label text-dark" for="postInvoiceCheck">Posting Tagihan Ini (Kunci & Siap Dibayar)</label>
                                 </div>
-                                <div class="mb-3 small text-muted"><i class="bi bi-info-circle me-1"></i>Jika di-posting, tagihan tidak dapat diubah lagi angkanya dan akan masuk ke daftar hutang yang siap dibayar.</div>
-                                <button type="submit" class="shadow-sm btn btn-primary fw-bold"><i class="bi bi-save me-1"></i> Simpan Perubahan</button>
+                                <div class="mb-3 small text-muted"><i class="bi bi-info-circle me-1"></i>Jika di-posting, tagihan akan masuk ke daftar hutang yang siap dibayar.</div>
+                                <button type="submit" class="px-4 shadow-sm btn btn-primary fw-bold rounded-pill">
+                                    <i class="bi bi-save me-1"></i> Simpan Perubahan
+                                </button>
+                            </div>
+                        @elseif(!$isCanceled)
+                            <div class="flex-wrap gap-2 pt-3 mt-3 border-top d-flex justify-content-between align-items-center">
+                                <div class="small text-muted">
+                                    <i class="bi bi-shield-check text-primary me-1"></i>Koreksi nomor faktur atau jatuh tempo akan dicatat otomatis ke log audit.
+                                </div>
+                                <button type="submit" class="px-3 shadow-sm btn btn-sm btn-outline-primary fw-bold rounded-pill">
+                                    <i class="bi bi-pencil-square me-1"></i> Update Data Faktur
+                                </button>
                             </div>
                         @endif
                     </form>
                 </div>
             </div>
 
-            {{-- LACI DOKUMEN FAKTUR PAJAK / GARANSI (SEKARANG SELALU TERBUKA) --}}
+            {{-- LACI DOKUMEN FAKTUR PAJAK / GARANSI --}}
             <div class="mb-4 border-0 shadow-sm card rounded-4">
                 <div class="py-3 bg-white border-bottom card-header d-flex justify-content-between align-items-center">
                     <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-folder2-open me-2 text-warning"></i>Laci Dokumen Invoice</h6>
@@ -165,7 +199,6 @@
                                     <input type="file" name="attachment_files[]" class="form-control form-control-sm" accept=".pdf,.jpg,.jpeg,.png" required>
                                 </div>
                                 <div class="col-md-1 text-end">
-                                    {{-- Tombol hapus baris --}}
                                     <button type="button" class="btn btn-sm btn-outline-danger w-100" onclick="removeInvoiceDocRow(this)" title="Hapus"><i class="bi bi-trash"></i></button>
                                 </div>
                             </div>
@@ -612,7 +645,6 @@
 
 @push('scripts')
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
 <script>
@@ -692,8 +724,16 @@
         });
     });
 
-    // LOGIKA POP-UP ALASAN PEMBATALAN PEMBAYARAN
+    // LOGIKA POP-UP ALASAN PEMBATALAN PEMBAYARAN & AUTO-FOKUS EDIT FAKTUR
     document.addEventListener('DOMContentLoaded', function() {
+        if (window.location.hash === '#edit-faktur') {
+            const inputFaktur = document.getElementById('input_vendor_invoice_number');
+            if (inputFaktur) {
+                inputFaktur.focus();
+                inputFaktur.select();
+            }
+        }
+
         document.querySelectorAll('.btn-trigger-cancel').forEach(button => {
             button.addEventListener('click', function() {
                 let form = this.closest('.form-cancel-payment');
