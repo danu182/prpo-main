@@ -291,27 +291,34 @@ class BillPaymentController extends Controller
         return $pdf->stream('Receipt-' . str_replace('/', '-', $payment->payment_number) . '.pdf');
     }
 
-    // Cetak Rekapitulasi Pembayaran (Keseluruhan)
+    
+    // Cetak Rekapitulasi Pembayaran (Keseluruhan / Per Periode)
     public function printStatement(Request $request, $slug)
     {
-        // 🔥 PERBAIKAN: Cari Tagihan berdasarkan bill_number
-        $bill = \App\Models\BillRequest::with(['company', 'items', 'payments.paymentMethod'])
+        $bill = \App\Models\BillRequest::with(['company', 'items', 'payments.paymentMethod', 'status'])
                     ->where('bill_number', $slug)->firstOrFail();
 
-        $paymentsQuery = $bill->payments();
-        if ($request->filled('start_date') && $request->filled('end_date')) {
-            $paymentsQuery->whereBetween('payment_date', [$request->start_date, $request->end_date]);
+        $paymentsQuery = $bill->payments()->with('paymentMethod');
+
+        if ($request->filled('start_date')) {
+            $paymentsQuery->whereDate('payment_date', '>=', $request->start_date);
         }
-        $payments = $paymentsQuery->orderBy('payment_date', 'asc')->get();
+        if ($request->filled('end_date')) {
+            $paymentsQuery->whereDate('payment_date', '<=', $request->end_date);
+        }
 
-        $pdf = \PDF::loadView('payments.print_statement', [
-            'bill' => $bill,
-            'payments' => $payments,
+        $payments = $paymentsQuery->orderBy('payment_date', 'asc')
+                                  ->orderBy('id', 'asc')
+                                  ->get();
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.print_statement', [
+            'bill'       => $bill,
+            'payments'   => $payments,
             'start_date' => $request->start_date,
-            'end_date' => $request->end_date
-        ]);
+            'end_date'   => $request->end_date,
+        ])->setPaper('a4', 'portrait');
 
-        $fileName = 'Rekap-Pembayaran-' . str_replace('/', '-', $bill->bill_number) . '.pdf';
+        $fileName = 'Rekap-Pembayaran-' . str_replace(['/', '\\'], '-', $bill->bill_number) . '.pdf';
 
         return $pdf->stream($fileName);
     }
