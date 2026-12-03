@@ -14,14 +14,9 @@ use PDF;
 class VendorInvoiceController extends Controller
 {
     // ==========================================
-    // 1. GENERATE NOMOR INVOICE (PAKAI STRIP)
+    // 1. TAMPILKAN INDEX & MODAL GR (DENGAN FILTER LENGKAP)
     // ==========================================
-
-
-    // ==========================================
-    // 2. TAMPILKAN INDEX & MODAL GR (DENGAN FILTER LENGKAP)
-    // ==========================================
-    public function index(\Illuminate\Http\Request $request)
+    public function index(Request $request)
     {
         $search      = trim((string) $request->input('search', ''));
         $vendorId    = $request->input('vendor_id');
@@ -48,7 +43,6 @@ class VendorInvoiceController extends Controller
             })
             ->when(!empty($statusSlug), function ($query) use ($statusSlug) {
                 if ($statusSlug === 'overdue') {
-                    // Filter khusus tagihan yang belum lunas dan sudah lewat jatuh tempo
                     $query->whereDate('due_date', '<', now()->toDateString())
                           ->whereHas('status', function ($qStatus) {
                               $qStatus->whereNotIn('slug', ['paid', 'canceled', 'cancelled']);
@@ -69,14 +63,11 @@ class VendorInvoiceController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-
-        // Data Master untuk Dropdown Filter
         $vendors = \App\Models\Vendor::orderBy('name', 'asc')->get();
         $statuses = \App\Models\Status::where('type', 'INV')
             ->orderBy('id', 'asc')
             ->get();
 
-        // Data GR yang siap ditagihkan (untuk Modal Buat Tagihan Baru)
         $readyGrs = GoodsReceipt::with(['po.vendor', 'po.company', 'receiver'])
             ->whereDoesntHave('vendorInvoice')
             ->latest()
@@ -96,7 +87,7 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 3. CREATE INVOICE BERDASARKAN GR (SINGLE)
+    // 2. CREATE INVOICE BERDASARKAN GR (SINGLE)
     // ==========================================
     public function createFromGr($grSlug)
     {
@@ -119,7 +110,7 @@ class VendorInvoiceController extends Controller
             $statusDraft = \App\Models\Status::where('type', 'INV')->where('slug', 'draft')->first();
 
             $invoice = VendorInvoice::create([
-                'invoice_number' => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
+                'invoice_number'    => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
                 'purchase_order_id' => $po->id,
                 'goods_receipt_id'  => $gr->id,
                 'vendor_id'         => $po->vendor_id,
@@ -175,15 +166,14 @@ class VendorInvoiceController extends Controller
 
             $headerProportion = $po->subtotal > 0 ? ($subtotalGross / (float) $po->subtotal) : 1;
 
-            $poGlobalDiscount = \DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->sum('amount');
-            $poGlobalCharge   = \DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->sum('amount');
-            $poExtraDiscount  = $po->extra_discount_total ?? 0; // Mengambil Potongan Tambahan
+            $poGlobalDiscount = DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->sum('amount');
+            $poGlobalCharge   = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->sum('amount');
+            $poExtraDiscount  = $po->extra_discount_total ?? 0;
 
             $globalDiscount = (float) $poGlobalDiscount * $headerProportion;
             $globalCharge   = (float) $poGlobalCharge * $headerProportion;
-            $extraDiscount  = (float) $poExtraDiscount * $headerProportion; // Kalkulasi Proporsional
+            $extraDiscount  = (float) $poExtraDiscount * $headerProportion;
 
-            // 🔥 Hitung Grand Total baru dengan Extra Discount
             $grandTotal = $subtotalGross - $itemDiscountTotal + $taxTotal - $globalDiscount - $extraDiscount + $globalCharge;
 
             $invoice->update([
@@ -191,7 +181,7 @@ class VendorInvoiceController extends Controller
                 'item_discount_total'   => $itemDiscountTotal,
                 'tax_amount'            => $taxTotal,
                 'global_discount_total' => $globalDiscount,
-                'extra_discount_total'  => $extraDiscount, // 🔥 Laci Diskon Tambahan
+                'extra_discount_total'  => $extraDiscount,
                 'charge_total'          => $globalCharge,
                 'grand_total'           => $grandTotal,
             ]);
@@ -206,7 +196,7 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 4. CREATE INVOICE GABUNGAN (BULK GR)
+    // 3. CREATE INVOICE GABUNGAN (BULK GR)
     // ==========================================
     public function createBulkFromGr(Request $request)
     {
@@ -219,10 +209,10 @@ class VendorInvoiceController extends Controller
         if ($poIds->count() > 1) return back()->with('error', 'Penerimaan yang digabung harus berasal dari Purchase Order (PO) yang sama!');
         $po = $grs->first()->po;
 
-        foreach($grs as $gr) {
+        foreach ($grs as $gr) {
             $grItemIds = $gr->items->pluck('id');
             $exists = VendorInvoiceItem::whereIn('goods_receipt_item_id', $grItemIds)->exists();
-            if($exists) return back()->with('error', 'Penerimaan No. ' . $gr->gr_number . ' sudah pernah ditagihkan.');
+            if ($exists) return back()->with('error', 'Penerimaan No. ' . $gr->gr_number . ' sudah pernah ditagihkan.');
         }
 
         DB::beginTransaction();
@@ -233,7 +223,7 @@ class VendorInvoiceController extends Controller
             $statusDraft = \App\Models\Status::where('type', 'INV')->where('slug', 'draft')->first();
 
             $invoice = VendorInvoice::create([
-                'invoice_number' => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
+                'invoice_number'    => DocumentNumberService::vendorInvoice($po->bill_to_company_id, now()),
                 'purchase_order_id' => $po->id,
                 'goods_receipt_id'  => null,
                 'vendor_id'         => $po->vendor_id,
@@ -290,15 +280,14 @@ class VendorInvoiceController extends Controller
 
             $headerProportion = $po->subtotal > 0 ? ($subtotalGross / (float) $po->subtotal) : 1;
 
-            $poGlobalDiscount = \DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->sum('amount');
-            $poGlobalCharge   = \DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->sum('amount');
-            $poExtraDiscount  = $po->extra_discount_total ?? 0; // Mengambil Potongan Tambahan
+            $poGlobalDiscount = DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->sum('amount');
+            $poGlobalCharge   = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->sum('amount');
+            $poExtraDiscount  = $po->extra_discount_total ?? 0;
 
             $globalDiscount = (float) $poGlobalDiscount * $headerProportion;
             $globalCharge   = (float) $poGlobalCharge * $headerProportion;
             $extraDiscount  = (float) $poExtraDiscount * $headerProportion;
 
-            // 🔥 Hitung Grand Total baru dengan Extra Discount
             $grandTotal = $subtotalGross - $itemDiscountTotal + $taxTotal - $globalDiscount - $extraDiscount + $globalCharge;
 
             $invoice->update([
@@ -306,7 +295,7 @@ class VendorInvoiceController extends Controller
                 'item_discount_total'   => $itemDiscountTotal,
                 'tax_amount'            => $taxTotal,
                 'global_discount_total' => $globalDiscount,
-                'extra_discount_total'  => $extraDiscount, // 🔥 Laci Diskon Tambahan
+                'extra_discount_total'  => $extraDiscount,
                 'charge_total'          => $globalCharge,
                 'grand_total'           => $grandTotal,
             ]);
@@ -321,7 +310,7 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 5. TAMPILKAN INVOICE LENGKAP (SHOW)
+    // 4. TAMPILKAN INVOICE LENGKAP (SHOW)
     // ==========================================
     public function show($slug)
     {
@@ -345,13 +334,10 @@ class VendorInvoiceController extends Controller
         return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks'));
     }
 
-
-
-
     // ==========================================
-    // 6. UPDATE DATA INVOICE FISIK (BISA REVISI METADATA + AUDIT TRAIL)
+    // 5. UPDATE DATA INVOICE FISIK (BISA REVISI METADATA + AUDIT TRAIL)
     // ==========================================
-    public function update(\Illuminate\Http\Request $request, $slug)
+    public function update(Request $request, $slug)
     {
         $invoice = VendorInvoice::with('status')->where('invoice_number', $slug)->firstOrFail();
 
@@ -371,7 +357,6 @@ class VendorInvoiceController extends Controller
         $newInvNum  = trim($request->input('vendor_invoice_number'));
         $newDueDate = \Carbon\Carbon::parse($request->input('due_date'))->format('Y-m-d');
 
-        // Catat jejak audit jika sudah bukan DRAFT dan ada perubahan data
         $changes = [];
         if ($statusSlug !== 'draft') {
             if ($oldInvNum !== $newInvNum) {
@@ -406,30 +391,26 @@ class VendorInvoiceController extends Controller
         return redirect()->back()->with('success', $pesan);
     }
 
-
-
     // ==========================================
-    // 7. BAYAR INVOICE (DENGAN MULTI ATTACHMENT DINAMIS)
+    // 6. BAYAR INVOICE (DENGAN MULTI ATTACHMENT DINAMIS)
     // ==========================================
     public function storePayment(Request $request, $slug)
     {
         $request->validate([
-            'payment_date'     => 'required|date',
-            'payment_method'   => 'required|string',
-            'bank_id'          => 'nullable|exists:banks,id',
-            'amount'           => 'required|numeric|min:1',
-            'attachments'      => 'nullable|array',
-            'attachments.*'    => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
+            'payment_date'   => 'required|date',
+            'payment_method' => 'required|string',
+            'bank_id'        => 'nullable|exists:banks,id',
+            'amount'         => 'required|numeric|min:1',
+            'attachments'    => 'nullable|array',
+            'attachments.*'  => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
         ]);
 
         DB::beginTransaction();
         try {
             $invoice = VendorInvoice::where('invoice_number', $slug)->firstOrFail();
 
-            // Generate nomor pembayaran terpusat & concurrency-safe via DocumentNumberService
             $paymentNumber = DocumentNumberService::vendorPayment($invoice->company_id, $request->payment_date);
 
-            // Ambil data bank dari master jika dipilih (simpan bank_id sekaligus snapshot bank_name)
             $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
             $bankDisplayName = $selectedBank
                 ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
@@ -449,7 +430,7 @@ class VendorInvoiceController extends Controller
             ]);
 
             if ($request->hasFile('attachments')) {
-                $setting = \DB::table('system_settings')->where('setting_key', 'path_payment_attachment')->first();
+                $setting = DB::table('system_settings')->where('setting_key', 'path_payment_attachment')->first();
                 $rootFolder = $setting ? $setting->setting_value : 'attachments/payments';
                 $targetFolder = trim($rootFolder, '/') . '/' . str_replace('/', '-', $payment->payment_number);
 
@@ -487,8 +468,7 @@ class VendorInvoiceController extends Controller
                         return round((float) ($poItem->qty_received ?? 0), 4) >= round((float) $poItem->qty_ordered, 4);
                     });
 
-                    // Juga pastikan tidak ada invoice lain pada PO ini yang belum lunas
-                    $hasUnpaidInvoices = \App\Models\VendorInvoice::where('purchase_order_id', $po->id)
+                    $hasUnpaidInvoices = VendorInvoice::where('purchase_order_id', $po->id)
                         ->whereHas('status', function ($q) {
                             $q->where('slug', '!=', 'paid');
                         })
@@ -511,41 +491,80 @@ class VendorInvoiceController extends Controller
         }
     }
 
+    // ==========================================
+    // 7. UPDATE DETAIL PEMBAYARAN (METODE, BANK, REF, TANGGAL, CATATAN)
+    // ==========================================
+    public function updatePayment(Request $request, $id)
+    {
+        $request->validate([
+            'payment_date'     => 'required|date',
+            'payment_method'   => 'required|string',
+            'bank_id'          => 'nullable|exists:banks,id',
+            'reference_number' => 'nullable|string|max:150',
+            'notes'            => 'nullable|string',
+        ]);
+
+        $payment = \App\Models\VendorPayment::with('invoice')->findOrFail($id);
+        $invoice = $payment->invoice;
+
+        $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
+        $bankDisplayName = $selectedBank
+            ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
+            : null;
+
+        $oldDate = $payment->payment_date ? \Carbon\Carbon::parse($payment->payment_date)->format('Y-m-d') : '-';
+        $newDate = \Carbon\Carbon::parse($request->payment_date)->format('Y-m-d');
+
+        $oldInfo = "Tgl: {$oldDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
+
+        $payment->update([
+            'payment_date'     => $newDate,
+            'payment_method'   => $request->payment_method,
+            'bank_id'          => $selectedBank?->id,
+            'bank_name'        => $bankDisplayName,
+            'reference_number' => $request->reference_number,
+            'notes'            => $request->notes,
+        ]);
+
+        $newInfo = "Tgl: {$newDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
+
+        if ($invoice && $oldInfo !== $newInfo) {
+            $user = auth()->user()->name ?? 'Sistem';
+            $invoice->notes .= "\n\n[REVISI PEMBAYARAN {$payment->payment_number} - " . now()->format('d/m/Y H:i') . " oleh {$user}]\nDari: {$oldInfo}\nMenjadi: {$newInfo}";
+            $invoice->save();
+        }
+
+        return back()->with('success', "Detail pembayaran {$payment->payment_number} berhasil diperbarui!");
+    }
 
     // ==========================================
-    // 8. FUNGSI BARU: UPLOAD DOKUMEN INVOICE (MULTI BANYAK FILE)
+    // 8. UPLOAD DOKUMEN INVOICE (MULTI BANYAK FILE)
     // ==========================================
     public function uploadAttachment(Request $request, $slug)
     {
-        // Validasi Array
         $request->validate([
             'document_types'     => 'required|array',
             'document_types.*'   => 'required|string',
             'attachment_files'   => 'required|array',
-            'attachment_files.*' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120', // Maks 5MB
+            'attachment_files.*' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
         ]);
 
         try {
             $invoice = VendorInvoice::where('invoice_number', $slug)->firstOrFail();
 
-            // Membaca lokasi folder dari tabel
-            $setting = \DB::table('system_settings')->where('setting_key', 'path_invoice_attachment')->first();
+            $setting = DB::table('system_settings')->where('setting_key', 'path_invoice_attachment')->first();
             $rootFolder = $setting ? $setting->setting_value : 'attachments/invoices';
             $targetFolder = trim($rootFolder, '/') . '/' . str_replace('/', '-', $invoice->invoice_number);
 
-            // Looping (Berputar) sebanyak file yang di-upload
             foreach ($request->file('attachment_files') as $index => $file) {
                 if ($file->isValid()) {
-                    // Ambil jenis dokumen sesuai urutan baris
                     $docType = $request->document_types[$index] ?? 'Dokumen Lainnya';
 
                     $originalName = $file->getClientOriginalName();
                     $filename = time() . '_' . uniqid() . '_' . str_replace(' ', '_', $originalName);
 
-                    // Simpan fisik file
                     $path = $file->storeAs($targetFolder, $filename, 'public');
 
-                    // Simpan jejak di database
                     \App\Models\VendorInvoiceAttachment::create([
                         'vendor_invoice_id' => $invoice->id,
                         'document_type'     => $docType,
@@ -563,7 +582,7 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 9. FUNGSI BARU: HAPUS DOKUMEN INVOICE
+    // 9. HAPUS DOKUMEN INVOICE
     // ==========================================
     public function deleteAttachment($id)
     {
@@ -579,10 +598,8 @@ class VendorInvoiceController extends Controller
         }
     }
 
-
-
     // ==========================================
-    // 10. FUNGSI BARU: BATALKAN PEMBAYARAN (VOID PAYMENT) + ALASAN
+    // 10. BATALKAN PEMBAYARAN (VOID PAYMENT) + ALASAN
     // ==========================================
     public function cancelPayment(Request $request, $id)
     {
@@ -591,10 +608,8 @@ class VendorInvoiceController extends Controller
             $payment = \App\Models\VendorPayment::with(['invoice.purchaseOrder.items', 'attachments'])->findOrFail($id);
             $invoice = $payment->invoice;
 
-            // Tangkap alasan dari Pop-up SweetAlert
             $reason = $request->input('cancel_reason', 'Tanpa Keterangan');
 
-            // 1. Hapus fisik file bukti bayar jika ada
             foreach ($payment->attachments as $att) {
                 if (\Storage::disk('public')->exists($att->file_path)) {
                     \Storage::disk('public')->delete($att->file_path);
@@ -602,15 +617,12 @@ class VendorInvoiceController extends Controller
             }
             \App\Models\VendorPaymentAttachment::where('vendor_payment_id', $payment->id)->delete();
 
-            // JEJAK AUDIT: Catat alasan batal di kolom notes invoice
             $auditTrail = "\n\n[VOID] Pembayaran " . $payment->payment_number . " senilai " . number_format($payment->amount, 0, ',', '.') . " dibatalkan pada " . date('d/m/Y H:i') . ".\nAlasan: " . $reason;
             $invoice->notes = $invoice->notes . $auditTrail;
             $invoice->save();
 
-            // Hapus data pembayaran
             $payment->delete();
 
-            // 2. Hitung ulang sisa tagihan & Status Invoice
             $totalPaidSoFar = round($invoice->payments()->sum('amount'), 2);
             $statusTarget   = ($totalPaidSoFar <= 0) ? 'posted' : 'partial';
 
@@ -619,7 +631,6 @@ class VendorInvoiceController extends Controller
                 $invoice->update(['status_id' => $newInvStatus->id]);
             }
 
-            // 3. Kembalikan Status PO secara akurat berdasarkan kondisi penerimaan barang (GR)
             $po = $invoice->purchaseOrder;
             if ($po && strtolower(optional($po->status)->slug) === 'completed') {
                 $allItemsFullyReceived = $po->items->every(function ($poItem) {
@@ -661,31 +672,25 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 11. UPDATE: BATALKAN TAGIHAN (VOID INVOICE) + ALASAN
+    // 11. BATALKAN TAGIHAN (VOID INVOICE) + ALASAN
     // ==========================================
     public function cancelInvoice(Request $request, $slug)
     {
         try {
             $invoice = VendorInvoice::with(['payments', 'attachments'])->where('invoice_number', $slug)->firstOrFail();
 
-            // Kunci Pengaman: Tidak boleh hapus jika sudah ada uang yang dibayar!
             if ($invoice->payments->count() > 0) {
                 return back()->with('error', 'Akses Ditolak: Tagihan ini sudah memiliki riwayat pembayaran.');
             }
 
             $reason = $request->input('cancel_reason', 'Tanpa Alasan');
 
-            // --- LOGIKA AUDIT (Opsional) ---
-            // \Log::info("Invoice $slug dibatalkan oleh " . auth()->user()->name . ". Alasan: $reason");
-
-            // Hapus fisik file di laci dokumen
             foreach ($invoice->attachments as $att) {
                 if (\Storage::disk('public')->exists($att->file_path)) {
                     \Storage::disk('public')->delete($att->file_path);
                 }
             }
 
-            // Hapus tagihan
             $invoice->delete();
 
             return redirect()->route('vendor-invoices.index')->with('success', "Tagihan $slug berhasil dibatalkan. Alasan: $reason");
@@ -694,33 +699,26 @@ class VendorInvoiceController extends Controller
         }
     }
 
-
-    // Jangan lupa pastikan Facade PDF sudah di-import di bagian paling atas file Controller Anda:
-    // use Barryvdh\DomPDF\Facade\Pdf;
-
+    // ==========================================
+    // 12. CETAK TAGIHAN RESMI (PDF)
+    // ==========================================
     public function print($invoice_number)
     {
-        $invoice = \App\Models\VendorInvoice::with(['vendor', 'purchaseOrder', 'goodsReceipt', 'items.item', 'payments', 'company', 'creator'])
+        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'goodsReceipt', 'items.item', 'payments', 'company', 'creator'])
             ->where('invoice_number', $invoice_number)
             ->firstOrFail();
 
-        // ====================================================
-        // MENGGUNAKAN RENDER PDF (Sama seperti modul lain)
-        // ====================================================
         $pdf = Pdf::loadView('vendor_invoices.print', compact('invoice'))
                   ->setPaper('a4', 'portrait');
 
-        // Gunakan stream() untuk melihat di tab baru, atau download() untuk langsung unduh file
         return $pdf->stream('Tagihan_Vendor_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
     }
 
-
-    // =========================================================================
-    // HALAMAN DAFTAR SEMUA PEMBAYARAN (KAS KELUAR)
-    // =========================================================================
+    // ==========================================
+    // 13. HALAMAN DAFTAR SEMUA PEMBAYARAN (KAS KELUAR)
+    // ==========================================
     public function paymentList()
     {
-        // Tambahkan with(['vendorInvoice.vendor']) agar query ringan dan tidak error
         $payments = \App\Models\VendorPayment::with(['vendorInvoice.vendor'])
             ->orderBy('payment_date', 'desc')
             ->orderBy('created_at', 'desc')
@@ -729,40 +727,31 @@ class VendorInvoiceController extends Controller
         return view('vendor_invoices.payment_list', compact('payments'));
     }
 
-
     // ==========================================
-    // 8. CETAK BUKTI PEMBAYARAN (PAYMENT VOUCHER)
+    // 14. CETAK BUKTI PEMBAYARAN (HTML PRINT)
     // ==========================================
     public function printPayment($id)
     {
-        // 🔥 PERBAIKAN: Hanya panggil relasi yang benar-benar ada dan dibutuhkan (invoice dan vendor)
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
         $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
-        // Hitung total yang sudah dibayar hingga titik pembayaran ini (untuk mengetahui sisa)
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
         $sisaTagihan = $invoice->grand_total - $totalPaid;
 
-        // Return ke tampilan cetak khusus
         return view('vendor_invoices.print_payment', compact('payment', 'invoice', 'sisaTagihan'));
     }
 
-
     // ==========================================
-    // VERSI 1: HANYA VOUCHER BUKTI BAYAR (PDF)
+    // 15. VERSI 1: HANYA VOUCHER BUKTI BAYAR (PDF)
     // ==========================================
     public function pdfVoucher($id)
     {
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor'])->findOrFail($id);
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
         $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
         $sisaTagihan = max(0, $invoice->grand_total - $totalPaid);
-        $withAttachments = false; // Tanpa lampiran
+        $withAttachments = false;
 
         $pdf = Pdf::loadView('vendor_invoices.pdf_payment', compact('payment', 'invoice', 'sisaTagihan', 'withAttachments'))
                   ->setPaper('a4', 'portrait');
@@ -770,44 +759,34 @@ class VendorInvoiceController extends Controller
         return $pdf->stream('Voucher_Payment_' . $payment->payment_number . '.pdf');
     }
 
-    // ========================================================
-    // VERSI 2: VOUCHER + GABUNGAN LAMPIRAN PDF & GAMBAR (MURNI MERGER)
-    // ========================================================
+    // ==========================================
+    // 16. VERSI 2: VOUCHER + GABUNGAN LAMPIRAN PDF & GAMBAR
+    // ==========================================
     public function pdfComplete($id)
     {
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'attachments'])->findOrFail($id);
-        // $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'bank', 'attachments'])->findOrFail($id);
         $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
         $sisaTagihan = max(0, $invoice->grand_total - $totalPaid);
 
-        // 🔥 1. RENDER DOMPDF: Khusus untuk halaman utama Voucher & Lampiran berformat Gambar (JPG/PNG)
         $withAttachments = true;
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_payment', compact('payment', 'invoice', 'sisaTagihan', 'withAttachments'))
                   ->setPaper('a4', 'portrait');
 
-        // 🔥 2. SIMPAN HASIL DOMPDF SEMENTARA DI STORAGE
         $tempMainPdfPath = storage_path('app/temp_payment_' . uniqid() . '.pdf');
         $pdf->save($tempMainPdfPath);
 
-        // 🔥 3. INISIASI MESIN PENGGABUNG PDF (MERGER)
         $merger = new \iio\libmergepdf\Merger();
-
-        // Masukkan file utama (Voucher + Lampiran Gambar) ke halaman paling depan
         $merger->addFile($tempMainPdfPath);
 
-        // 🔥 4. CARI LAMPIRAN BERFORMAT PDF ASLI & MASUKKAN KE MERGER
         if ($payment->attachments) {
             foreach ($payment->attachments as $attachment) {
                 $ext = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
 
                 if ($ext === 'pdf') {
-                    // Gunakan public_path karena file disimpan di folder public storage
                     $pdfAttachmentPath = public_path('storage/' . $attachment->file_path);
 
-                    // Pastikan berkas fisiknya benar-benar ada di server sebelum dijahit
                     if (file_exists($pdfAttachmentPath)) {
                         $merger->addFile($pdfAttachmentPath);
                     }
@@ -815,15 +794,12 @@ class VendorInvoiceController extends Controller
             }
         }
 
-        // 🔥 5. JAHIT/GABUNGKAN SEMUA PDF MENJADI SATU FILE UTUH
         $mergedPdfData = $merger->merge();
 
-        // 🔥 6. BERSIHKAN FILE SEMENTARA (Agar RAM & Disk Server Lega)
         if (file_exists($tempMainPdfPath)) {
             unlink($tempMainPdfPath);
         }
 
-        // 🔥 7. TAMPILKAN HASIL GABUNGAN KE BROWSER USER
         $filename = 'Complete_Payment_' . str_replace('/', '_', $payment->payment_number) . '.pdf';
 
         return response($mergedPdfData)
@@ -831,37 +807,12 @@ class VendorInvoiceController extends Controller
                 ->header('Content-Disposition', 'inline; filename="' . $filename . '"');
     }
 
-
-
-    // ========================================================
-    // 9. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
-    // ========================================================
-    // public function finalReceipt($slug)
-    // {
-
-    //     // Panggil invoice beserta seluruh riwayat pembayarannya
-    //     // $invoice = \App\Models\VendorInvoice::with(['vendor', 'payments'])->where('invoice_number', $slug)->firstOrFail();
-    //     $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
-
-    //     // Proteksi keamanan: Jika belum lunas, tidak boleh cetak kwitansi final
-    //     if (optional($invoice->status)->slug !== 'paid') {
-    //         return back()->with('error', 'Kwitansi Final belum bisa dicetak karena tagihan belum lunas!');
-    //     }
-
-    //     // Render menggunakan DomPDF
-    //     $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_final_receipt', compact('invoice'))
-    //               ->setPaper('a4', 'portrait');
-
-    //     return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
-    // }
-
-
-    // ========================================================
-    // 9. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
-    // ========================================================
+    // ==========================================
+    // 17. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
+    // ==========================================
     public function finalReceipt($slug)
     {
-        $invoice = \App\Models\VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'status'])
+        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'status'])
             ->where('invoice_number', $slug)
             ->firstOrFail();
 
@@ -874,7 +825,4 @@ class VendorInvoiceController extends Controller
 
         return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
     }
-
-
-
 }

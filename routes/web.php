@@ -436,18 +436,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/vendor-payments', [VendorInvoiceController::class, 'paymentList'])->name('vendor-payments.list');
         Route::post('/bulk-from-gr', [VendorInvoiceController::class, 'createBulkFromGr'])->name('createBulkFromGr');
         Route::delete('/attachment/{id}', [VendorInvoiceController::class, 'deleteAttachment'])->name('deleteAttachment');
+        Route::put('/payments/{id}', [VendorInvoiceController::class, 'updatePayment'])->name('updatePayment');
         Route::delete('/payment/{id}/cancel', [VendorInvoiceController::class, 'cancelPayment'])->name('cancelPayment');
 
         Route::get('/{slug}/print', [VendorInvoiceController::class, 'print'])->name('print')->where('slug', '.*');
         Route::get('/{id}/Paymentsprint', [\App\Http\Controllers\VendorInvoiceController::class, 'printPayment'])->name('payment.print');
 
         Route::get('/vendor-payments/{id}/pdf-voucher', [\App\Http\Controllers\VendorInvoiceController::class, 'pdfVoucher'])
-            ->name('vendor-payments.pdf-voucher')
-            ->middleware(['can:view_invoices']);
+            ->name('vendor-payments.pdf-voucher');
 
         Route::get('/vendor-payments/{id}/pdf-complete', [\App\Http\Controllers\VendorInvoiceController::class, 'pdfComplete'])
-            ->name('vendor-payments.pdf-complete')
-            ->middleware(['can:view_invoices']);
+            ->name('vendor-payments.pdf-complete');
 
         Route::post('/from-gr/{slug}', [VendorInvoiceController::class, 'createFromGr'])->name('createFromGr')->where('slug', '.*');
         Route::put('/{slug}', [VendorInvoiceController::class, 'update'])->name('update')->where('slug', '.*');
@@ -455,7 +454,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{slug}/upload-attachment', [VendorInvoiceController::class, 'uploadAttachment'])->name('uploadAttachment')->where('slug', '.*');
         Route::delete('/{slug}/cancel-invoice', [VendorInvoiceController::class, 'cancelInvoice'])->name('cancelInvoice')->where('slug', '.*');
 
-        Route::get('/final-receipt/{slug}', [\App\Http\Controllers\VendorInvoiceController::class, 'finalReceipt'])->name('final-receipt')->where('slug', '.*'); // <--- PASTIKAN ADA DI DALAM GROUP INI
+        Route::get('/final-receipt/{slug}', [\App\Http\Controllers\VendorInvoiceController::class, 'finalReceipt'])->name('final-receipt')->where('slug', '.*');
         Route::get('/{slug}', [VendorInvoiceController::class, 'show'])->name('show')->where('slug', '.*');
     });
 
