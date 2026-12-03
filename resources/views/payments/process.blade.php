@@ -2,8 +2,20 @@
 
 @section('content')
 
+@php
+    $statusSlug = strtolower(optional($bill->status)->slug ?? (string) $bill->status);
+    $totalPaid  = (float) $bill->payments->sum('amount_paid');
+    $remaining  = max(0, round((float) $bill->amount - $totalPaid, 2));
+    $percent    = $bill->amount > 0 ? min(100, ($totalPaid / $bill->amount) * 100) : 0;
+
+    $initialAmount    = old('amount_paid', $remaining);
+    $formattedInitial = floor($initialAmount) == $initialAmount
+        ? number_format($initialAmount, 0, ',', '.')
+        : rtrim(rtrim(number_format($initialAmount, 2, ',', '.'), '0'), ',');
+@endphp
+
 {{-- HEADER & TOMBOL KEMBALI --}}
-<div class="mb-4 d-flex align-items-center justify-content-between flex-wrap gap-3">
+<div class="flex-wrap gap-3 mb-4 d-flex align-items-center justify-content-between">
     <div class="d-flex align-items-center">
         <a href="{{ route('payments.index') }}" class="border shadow-sm btn btn-light rounded-circle me-3">
             <i class="bi bi-arrow-left"></i>
@@ -13,36 +25,31 @@
             <div class="text-muted small">Input pembayaran untuk: <span class="badge bg-secondary">{{ $bill->bill_number }}</span></div>
         </div>
     </div>
-    
-    {{-- 🔥 KELOMPOK KANAN: STATUS BADGE & MEGA DROPDOWN CETAK BPR 🔥 --}}
-    <div class="d-flex align-items-center gap-3">
+
+    {{-- KELOMPOK KANAN: STATUS BADGE & MEGA DROPDOWN CETAK BPR --}}
+    <div class="gap-3 d-flex align-items-center">
         <div>
-            @if($bill->status == 'PAID')
-                <span class="px-3 py-2 badge bg-success rounded-pill shadow-sm"><i class="bi bi-check-circle me-1"></i> LUNAS</span>
-            @elseif($bill->status == 'PARTIAL')
-                <span class="px-3 py-2 badge bg-warning text-dark rounded-pill shadow-sm"><i class="bi bi-clock-history me-1"></i> CICILAN</span>
+            @if($statusSlug === 'paid')
+                <span class="px-3 py-2 shadow-sm badge bg-success rounded-pill"><i class="bi bi-check-circle me-1"></i> LUNAS</span>
+            @elseif($statusSlug === 'partial')
+                <span class="px-3 py-2 shadow-sm badge bg-warning text-dark rounded-pill"><i class="bi bi-clock-history me-1"></i> CICILAN</span>
             @else
-                <span class="px-3 py-2 badge bg-info text-primary rounded-pill shadow-sm"><i class="bi bi-plus-circle me-1"></i> BARU</span>
+                <span class="px-3 py-2 shadow-sm badge bg-info text-primary rounded-pill"><i class="bi bi-plus-circle me-1"></i> BARU</span>
             @endif
         </div>
-
-        @php
-            $statusSlug = strtolower(optional($bill->status)->slug ?? $bill->status);
-        @endphp
 
         @if(!in_array($statusSlug, ['rejected', 'canceled', 'cancelled']))
             <div class="shadow-sm btn-group">
                 <button class="btn btn-dark fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
                     <i class="bi bi-printer me-1"></i> Cetak BPR (Opex)
                 </button>
-                <button type="button" class="btn btn-dark dropdown-toggle dropdown-toggle-split rounded-end-pill px-3" data-bs-toggle="dropdown" aria-expanded="false">
+                <button type="button" class="px-3 btn btn-dark dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
                     <span class="visually-hidden">Toggle Dropdown</span>
                 </button>
-                
+
                 <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 450px; max-height: 80vh; overflow-y: auto;">
-                    
-                    {{-- ================= OPSI 1: DIGITAL ================= --}}
-                    <li><h6 class="dropdown-header text-primary fw-bold fs-6 bg-primary-subtle py-2"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
+                    {{-- OPSI 1: DIGITAL --}}
+                    <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-grid-1x2 text-primary me-2"></i> Cetak BPR Standar (Global)</a></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'digital', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-primary me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                     <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'digital']) }}" target="_blank">
@@ -51,11 +58,11 @@
                     <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'digital', 'format' => 'detail']) }}" target="_blank">
                         <i class="bi bi-collection text-warning-emphasis me-2"></i> Cetak BPR Detail + Lampiran
                     </a></li>
-                    
-                    <li><hr class="dropdown-divider border-3 border-dark opacity-10 my-2"></li>
-                    
-                    {{-- ================= OPSI 2: MANUAL ================= --}}
-                    <li><h6 class="dropdown-header text-danger fw-bold fs-6 bg-danger-subtle py-2 mt-2"><i class="bi bi-pen me-1"></i> VERSI MANUAL (TTD Basah Penuh)</h6></li>
+
+                    <li><hr class="my-2 border-3 opacity-10 dropdown-divider border-dark"></li>
+
+                    {{-- OPSI 2: MANUAL --}}
+                    <li><h6 class="py-2 mt-2 dropdown-header text-danger fw-bold fs-6 bg-danger-subtle"><i class="bi bi-pen me-1"></i> VERSI MANUAL (TTD Basah Penuh)</h6></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-grid-1x2 text-danger me-2"></i> Cetak BPR Standar (Global)</a></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'manual', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-danger me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                     <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'manual']) }}" target="_blank">
@@ -65,10 +72,10 @@
                         <i class="bi bi-collection text-danger me-2"></i> Cetak BPR Detail + Lampiran
                     </a></li>
 
-                    <li><hr class="dropdown-divider border-3 border-dark opacity-10 my-2"></li>
+                    <li><hr class="my-2 border-3 opacity-10 dropdown-divider border-dark"></li>
 
-                    {{-- ================= OPSI 3: HYBRID ================= --}}
-                    <li><h6 class="dropdown-header text-success fw-bold fs-6 bg-success-subtle py-2 mt-2"><i class="bi bi-magic me-1"></i> VERSI HYBRID (Gambar Jika Ada)</h6></li>
+                    {{-- OPSI 3: HYBRID --}}
+                    <li><h6 class="py-2 mt-2 dropdown-header text-success fw-bold fs-6 bg-success-subtle"><i class="bi bi-magic me-1"></i> VERSI HYBRID (Gambar Jika Ada)</h6></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-grid-1x2 text-success me-2"></i> Cetak BPR Standar (Global)</a></li>
                     <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'hybrid', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-success me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                     <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'hybrid']) }}" target="_blank">
@@ -128,12 +135,6 @@
                     </table>
                 </div>
 
-                @php
-                    $totalPaid = $bill->payments->sum('amount_paid');
-                    $remaining = $bill->amount - $totalPaid;
-                    $percent = $bill->amount > 0 ? ($totalPaid / $bill->amount) * 100 : 0;
-                @endphp
-
                 <div class="p-3 bg-white border shadow-sm rounded-4">
                     <div class="mb-2 d-flex justify-content-between align-items-center">
                         <span class="small fw-bold text-muted">Sudah Dibayar</span>
@@ -172,7 +173,7 @@
                     </div>
                 </div>
 
-                {{-- audit trail star --}}
+                {{-- AUDIT TRAIL --}}
                 <div class="mt-4 border-0 shadow-sm card rounded-4">
                     <div class="py-3 bg-white card-header">
                         <h6 class="mb-0 fw-bold text-secondary"><i class="bi bi-journal-text me-2"></i>Audit Trail (Log Aktivitas)</h6>
@@ -201,7 +202,7 @@
                                         <div class="text-muted" style="font-size: 0.75rem;">
                                             {{ $log->note }} <br>
                                             <span class="text-primary fw-bold">{{ $log->user->name ?? 'System' }}</span>
-                                            • {{ $log->created_at->format('d M Y H:i') }} WIB
+                                            - {{ $log->created_at->format('d M Y H:i') }} WIB
                                         </div>
                                     </div>
                                 </div>
@@ -211,7 +212,6 @@
                         </div>
                     </div>
                 </div>
-                {{-- audit trail end --}}
 
             </div>
         </div>
@@ -251,43 +251,80 @@
                                 <label class="form-label fw-bold small text-uppercase">Dibayarkan Oleh PT <span class="text-danger">*</span></label>
                                 <select name="paid_by_company_id" class="form-select border-primary bg-light" required>
                                     @foreach($companies as $company)
-                                        <option value="{{ $company->id }}" {{ $company->id == $bill->company_id ? 'selected' : '' }}>
+                                        <option value="{{ $company->id }}" {{ old('paid_by_company_id', $bill->company_id) == $company->id ? 'selected' : '' }}>
                                             {{ $company->name }} {{ $company->code ? '('.$company->code.')' : '' }}
                                         </option>
                                     @endforeach
                                 </select>
                             </div>
 
+                            {{-- NOMINAL BAYAR DENGAN PEMISAH RIBUAN OTOMATIS --}}
                             <div class="col-md-6">
-                                <label class="form-label fw-bold small text-uppercase">Nominal Bayar <span class="text-danger">*</span></label>
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <label class="mb-1 form-label fw-bold small text-uppercase">Nominal Bayar <span class="text-danger">*</span></label>
+                                    <button type="button" class="p-0 btn btn-link btn-sm text-decoration-none small fw-bold" id="btnPayFull">
+                                        Bayar Penuh
+                                    </button>
+                                </div>
                                 <div class="input-group">
                                     <span class="text-white input-group-text bg-primary fw-bold">{{ $bill->currency }}</span>
-                                    <input type="number" name="amount_paid" class="form-control fw-bold" value="{{ $remaining }}" max="{{ $remaining }}" step="any" required>
+                                    <input type="text"
+                                           id="amountDisplayInput"
+                                           class="form-control fw-bold text-primary fs-6"
+                                           value="{{ $formattedInitial }}"
+                                           data-max="{{ $remaining }}"
+                                           inputmode="decimal"
+                                           autocomplete="off"
+                                           required>
+                                    <input type="hidden" name="amount_paid" id="amountRealInput" value="{{ $initialAmount }}">
+                                </div>
+                                <div class="mt-1 text-muted" style="font-size: 0.72rem;">
+                                    Maksimal: <strong>{{ $bill->currency }} {{ number_format($remaining, 0, ',', '.') }}</strong>
                                 </div>
                             </div>
 
                             <div class="col-md-6">
-                                <label class="form-label fw-bold small text-uppercase">Tanggal Transaksi <span class="text-danger">*</span></label>
-                                <input type="date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
+                                <label class="mb-1 form-label fw-bold small text-uppercase">Tanggal Transaksi <span class="text-danger">*</span></label>
+                                <input type="date" name="payment_date" class="form-control" value="{{ old('payment_date', date('Y-m-d')) }}" required>
                             </div>
 
+                            {{-- METODE PEMBAYARAN DARI TABEL payment_methods --}}
                             <div class="col-md-12">
                                 <label class="form-label fw-bold small text-uppercase">Metode Pembayaran <span class="text-danger">*</span></label>
                                 <select name="payment_method_id" id="paymentMethodSelect" class="form-select" required>
-                                    <option value="">-- Pilih Metode --</option>
+                                    <option value="" data-req="0" data-name="">-- Pilih Metode Pembayaran --</option>
                                     @foreach($paymentMethods as $method)
-                                        <option value="{{ $method->id }}" data-req="{{ $method->require_reference }}">
+                                        <option value="{{ $method->id }}"
+                                                data-req="{{ $method->require_reference }}"
+                                                data-name="{{ strtolower($method->name) }}"
+                                                {{ old('payment_method_id') == $method->id ? 'selected' : '' }}>
                                             {{ $method->name }}
                                         </option>
                                     @endforeach
                                 </select>
                             </div>
 
-                            <div class="col-md-12">
+                            {{-- BANK ASAL DARI TABEL banks (MUNCUL SAAT TRANSFER / BUTUH REFERENSI) & NO. REF --}}
+                            <div class="col-md-6 d-none" id="bankFieldWrapper">
+                                <label class="form-label fw-bold small text-uppercase">Bank Asal / Pengirim</label>
+                                <select name="bank_id" id="bankSelect" class="form-select">
+                                    <option value="">-- Pilih Bank --</option>
+                                    @if(isset($banks))
+                                        @foreach($banks as $bank)
+                                            <option value="{{ $bank->id }}" {{ old('bank_id') == $bank->id ? 'selected' : '' }}>
+                                                {{ $bank->name }}{{ !empty($bank->account_number) ? ' - ' . $bank->account_number : '' }}
+                                            </option>
+                                        @endforeach
+                                    @endif
+                                </select>
+                            </div>
+
+                            <div class="col-md-12" id="refFieldWrapper">
                                 <label class="form-label fw-bold small text-uppercase">
                                     No. Ref / Kode Transaksi <span id="refRequiredStar" class="text-danger d-none">*</span>
                                 </label>
-                                <input type="text" name="transaction_reference" id="transactionRefInput" class="form-control" placeholder="No. bukti transfer/cek">
+                                <input type="text" name="transaction_reference" id="transactionRefInput" class="form-control"
+                                       value="{{ old('transaction_reference') }}" placeholder="No. bukti transfer / cek">
                             </div>
 
                             <div class="col-md-12">
@@ -309,7 +346,7 @@
 
                             <div class="col-md-12">
                                 <label class="form-label fw-bold small text-uppercase">Keterangan / Note</label>
-                                <textarea name="note" class="form-control" rows="2" placeholder="Catatan..."></textarea>
+                                <textarea name="note" class="form-control" rows="2" placeholder="Catatan...">{{ old('note') }}</textarea>
                             </div>
                         </div>
 
@@ -330,7 +367,6 @@
         <div class="mt-4">
             <h6 class="mb-3 fw-bold text-dark"><i class="bi bi-clock-history me-2"></i>Riwayat Pembayaran Termin</h6>
             @foreach($bill->payments as $history)
-                {{-- 🔥 HAPUS CLASS overflow-hidden AGAR MEGA DROPDOWN BISA MUNCUL SEMPURNA 🔥 --}}
                 <div class="mb-3 border-0 shadow-sm card rounded-4">
                     <div class="py-3 card-body">
                         <div class="row align-items-center">
@@ -348,9 +384,9 @@
                                 <div class="fw-bold text-success fs-5">{{ $bill->currency }} {{ number_format($history->amount_paid, 0, ',', '.') }}</div>
                                 <div class="small text-muted text-truncate">Ref: {{ $history->transaction_reference ?? '-' }}</div>
                             </div>
-                            
-                            {{-- 🔥 KELOMPOK TOMBOL HISTORY (CETAK BPR, KUITANSI & DELETE) 🔥 --}}
-                            <div class="col-md-4 d-flex justify-content-end align-items-center gap-2">
+
+                            {{-- KELOMPOK TOMBOL HISTORY (CETAK BPR, KUITANSI & DELETE) --}}
+                            <div class="gap-2 col-md-4 d-flex justify-content-end align-items-center">
                                 <div class="shadow-sm btn-group">
                                     <a href="{{ route('payments.receipt.print', $history->payment_number) }}" target="_blank" class="btn btn-outline-secondary btn-sm rounded-start-pill" title="Cetak Kuitansi & BPR">
                                         <i class="bi bi-printer"></i>
@@ -358,34 +394,33 @@
                                     <button type="button" class="btn btn-outline-secondary btn-sm dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
                                         <span class="visually-hidden">Toggle Dropdown</span>
                                     </button>
-                                    
-                                    {{-- MEGA DROPDOWN 12 OPSI BPR + KUITANSI --}}
+
                                     <ul class="mt-1 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 420px; max-height: 75vh; overflow-y: auto;">
-                                        <li><h6 class="dropdown-header text-dark fw-bold fs-6 bg-light py-2"><i class="bi bi-receipt me-1"></i> BUKTI KUITANSI PEMBAYARAN</h6></li>
+                                        <li><h6 class="py-2 dropdown-header text-dark fw-bold fs-6 bg-light"><i class="bi bi-receipt me-1"></i> BUKTI KUITANSI PEMBAYARAN</h6></li>
                                         <li>
                                             <a class="py-2 dropdown-item fw-medium" href="{{ route('payments.receipt.print_with_attachments', $history->payment_number) }}" target="_blank">
                                                 <i class="bi bi-file-earmark-plus text-dark me-2"></i> Cetak Kuitansi + Lampiran
                                             </a>
                                         </li>
 
-                                        <li><hr class="dropdown-divider border-3 border-dark opacity-10 my-2"></li>
-                                        
-                                        {{-- ================= OPSI BPR DIGITAL ================= --}}
-                                        <li><h6 class="dropdown-header text-primary fw-bold fs-6 bg-primary-subtle py-2"><i class="bi bi-laptop me-1"></i> BPR - DIGITAL (TTD Otomatis)</h6></li>
+                                        <li><hr class="my-2 border-3 opacity-10 dropdown-divider border-dark"></li>
+
+                                        {{-- OPSI BPR DIGITAL --}}
+                                        <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-laptop me-1"></i> BPR - DIGITAL (TTD Otomatis)</h6></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-grid-1x2 text-primary me-2"></i> Cetak BPR Standar (Global)</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'digital', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-primary me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-primary me-2"></i> Cetak BPR Detail</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'digital', 'format' => 'detail']) }}" target="_blank"><i class="bi bi-collection text-primary me-2"></i> Cetak BPR Detail + Lampiran</a></li>
-                                        
-                                        {{-- ================= OPSI BPR MANUAL ================= --}}
-                                        <li><h6 class="dropdown-header text-danger fw-bold fs-6 bg-danger-subtle py-2 mt-2"><i class="bi bi-pen me-1"></i> BPR - MANUAL (TTD Basah Penuh)</h6></li>
+
+                                        {{-- OPSI BPR MANUAL --}}
+                                        <li><h6 class="py-2 mt-2 dropdown-header text-danger fw-bold fs-6 bg-danger-subtle"><i class="bi bi-pen me-1"></i> BPR - MANUAL (TTD Basah Penuh)</h6></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-grid-1x2 text-danger me-2"></i> Cetak BPR Standar (Global)</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'manual', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-danger me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-danger me-2"></i> Cetak BPR Detail</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'manual', 'format' => 'detail']) }}" target="_blank"><i class="bi bi-collection text-danger me-2"></i> Cetak BPR Detail + Lampiran</a></li>
 
-                                        {{-- ================= OPSI BPR HYBRID ================= --}}
-                                        <li><h6 class="dropdown-header text-success fw-bold fs-6 bg-success-subtle py-2 mt-2"><i class="bi bi-magic me-1"></i> BPR - HYBRID (Gambar Jika Ada)</h6></li>
+                                        {{-- OPSI BPR HYBRID --}}
+                                        <li><h6 class="py-2 mt-2 dropdown-header text-success fw-bold fs-6 bg-success-subtle"><i class="bi bi-magic me-1"></i> BPR - HYBRID (Gambar Jika Ada)</h6></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr', ['slug' => $bill->bill_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-grid-1x2 text-success me-2"></i> Cetak BPR Standar (Global)</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('payments.print_bpr_attachments', ['slug' => $bill->bill_number, 'type' => 'hybrid', 'format' => 'standar']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-success me-2"></i> Cetak BPR Standar + Lampiran</a></li>
                                         <li><a class="py-2 dropdown-item fw-medium text-wrap lh-sm" href="{{ route('payments.print_bpr_detail', ['slug' => $bill->bill_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-success me-2"></i> Cetak BPR Detail</a></li>
@@ -424,27 +459,102 @@
     document.addEventListener('DOMContentLoaded', function() {
 
         // ============================================================
-        // 1. LOGIKA PILIHAN METODE BAYAR (VALIDASI INPUT)
+        // 0. FORMAT PEMISAH RIBUAN PADA NOMINAL BAYAR
         // ============================================================
-        const methodSelect = document.getElementById('paymentMethodSelect');
-        const refInput = document.getElementById('transactionRefInput');
-        const starRef = document.getElementById('refRequiredStar');
+        const displayInput = document.getElementById('amountDisplayInput');
+        const realInput    = document.getElementById('amountRealInput');
+        const btnPayFull   = document.getElementById('btnPayFull');
+
+        function formatThousandID(rawStr) {
+            let cleaned = String(rawStr).replace(/[^0-9,]/g, '');
+            let parts   = cleaned.split(',');
+            let intPart = parts[0].replace(/^0+(?=\d)/, '');
+            let formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+            if (parts.length > 1) {
+                let decPart = parts[1].substring(0, 2);
+                return (formattedInt || '0') + ',' + decPart;
+            }
+            return formattedInt;
+        }
+
+        function parseNumericID(formattedStr) {
+            if (!formattedStr) return 0;
+            let normalized = String(formattedStr).replace(/\./g, '').replace(',', '.');
+            return parseFloat(normalized) || 0;
+        }
+
+        if (displayInput && realInput) {
+            const maxVal = parseFloat(displayInput.getAttribute('data-max')) || 0;
+
+            displayInput.addEventListener('input', function() {
+                let formatted = formatThousandID(this.value);
+                let numVal    = parseNumericID(formatted);
+
+                if (numVal > maxVal) {
+                    numVal    = maxVal;
+                    formatted = formatThousandID(String(maxVal).replace('.', ','));
+                }
+
+                this.value      = formatted;
+                realInput.value = numVal;
+            });
+
+            if (btnPayFull) {
+                btnPayFull.addEventListener('click', function() {
+                    let formatted   = formatThousandID(String(maxVal).replace('.', ','));
+                    displayInput.value = formatted;
+                    realInput.value    = maxVal;
+                });
+            }
+        }
+
+        // ============================================================
+        // 1. LOGIKA PILIHAN METODE BAYAR & BANK ASAL
+        // ============================================================
+        const methodSelect  = document.getElementById('paymentMethodSelect');
+        const bankWrapper   = document.getElementById('bankFieldWrapper');
+        const bankSelect    = document.getElementById('bankSelect');
+        const refWrapper    = document.getElementById('refFieldWrapper');
+        const refInput      = document.getElementById('transactionRefInput');
+        const starRef       = document.getElementById('refRequiredStar');
+
+        function togglePaymentMethodFields() {
+            if (!methodSelect) return;
+            const selectedOption = methodSelect.options[methodSelect.selectedIndex];
+            const isRequired     = (selectedOption.getAttribute('data-req') || '0') === '1';
+            const methodName     = (selectedOption.getAttribute('data-name') || '').toLowerCase();
+            const isTransfer     = isRequired || methodName.includes('transfer') || methodName.includes('bank') || methodName.includes('giro') || methodName.includes('cek');
+
+            if (isTransfer && methodSelect.value !== '') {
+                if (bankWrapper) bankWrapper.classList.remove('d-none');
+                if (refWrapper) {
+                    refWrapper.classList.remove('col-md-12');
+                    refWrapper.classList.add('col-md-6');
+                }
+            } else {
+                if (bankWrapper) bankWrapper.classList.add('d-none');
+                if (bankSelect) bankSelect.value = '';
+                if (refWrapper) {
+                    refWrapper.classList.remove('col-md-6');
+                    refWrapper.classList.add('col-md-12');
+                }
+            }
+
+            if (isRequired) {
+                refInput.setAttribute('required', 'required');
+                if (starRef) starRef.classList.remove('d-none');
+                refInput.placeholder = "Nomor referensi wajib diisi";
+            } else {
+                refInput.removeAttribute('required');
+                if (starRef) starRef.classList.add('d-none');
+                refInput.placeholder = "Opsional untuk metode ini";
+            }
+        }
 
         if (methodSelect) {
-            methodSelect.addEventListener('change', function() {
-                const selectedOption = this.options[this.selectedIndex];
-                const isRequired = (selectedOption.getAttribute('data-req') || '0') === '1';
-
-                if (isRequired) {
-                    refInput.setAttribute('required', 'required');
-                    if(starRef) starRef.classList.remove('d-none');
-                    refInput.placeholder = "Nomor referensi wajib diisi";
-                } else {
-                    refInput.removeAttribute('required');
-                    if(starRef) starRef.classList.add('d-none');
-                    refInput.placeholder = "Opsional untuk metode ini";
-                }
-            });
+            methodSelect.addEventListener('change', togglePaymentMethodFields);
+            togglePaymentMethodFields();
         }
 
         // ============================================================
@@ -452,18 +562,24 @@
         // ============================================================
         const btnSubmit = document.getElementById('btnSubmitProses');
 
-        if(btnSubmit) {
+        if (btnSubmit) {
             btnSubmit.addEventListener('click', function() {
                 const form = document.getElementById('formPembayaran');
 
+                if (realInput && parseFloat(realInput.value) <= 0) {
+                    Swal.fire('Nominal Tidak Valid', 'Masukkan nominal pembayaran lebih dari 0.', 'warning');
+                    displayInput.focus();
+                    return;
+                }
+
                 if (!form.checkValidity()) {
                     form.reportValidity();
-                    return; 
+                    return;
                 }
 
                 Swal.fire({
                     title: 'Konfirmasi Pembayaran',
-                    text: "Pastikan nominal dan tanggal sudah sesuai.",
+                    text: `Proses pembayaran sebesar {{ $bill->currency }} ${displayInput ? displayInput.value : ''}?`,
                     icon: 'question',
                     showCancelButton: true,
                     confirmButtonColor: '#0d6efd',
@@ -548,7 +664,7 @@
 
                         const reasonInput = document.createElement('input');
                         reasonInput.type = 'hidden';
-                        reasonInput.name = 'void_reason'; 
+                        reasonInput.name = 'void_reason';
                         reasonInput.value = result.value;
                         form.appendChild(reasonInput);
 

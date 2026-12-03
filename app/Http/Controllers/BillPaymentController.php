@@ -54,18 +54,27 @@ class BillPaymentController extends Controller
 
     public function index(Request $request)
     {
-        // Default tab adalah 'unpaid' (Hutang Berjalan)
         $tab = $request->get('tab', 'unpaid');
 
-        $query = \App\Models\BillRequest::with(['company', 'user', 'payments', 'status'])
-            ->latest();
+        // Hitung jumlah antrean untuk badge di Tab
+        $unpaidCount = \App\Models\BillRequest::whereHas('status', function ($q) {
+            $q->whereIn('slug', ['approved', 'partial']);
+        })->count();
 
-        if ($tab == 'paid') {
-            $query->whereHas('status', function($q) {
+        $paidCount = \App\Models\BillRequest::whereHas('status', function ($q) {
+            $q->where('slug', 'paid');
+        })->count();
+
+        $query = \App\Models\BillRequest::with(['company', 'user', 'payments', 'status'])
+            ->orderBy('due_date', 'asc')
+            ->latest('id');
+
+        if ($tab === 'paid') {
+            $query->whereHas('status', function ($q) {
                 $q->where('slug', 'paid');
             });
         } else {
-            $query->whereHas('status', function($q) {
+            $query->whereHas('status', function ($q) {
                 $q->whereIn('slug', ['approved', 'partial']);
             });
         }
@@ -74,68 +83,73 @@ class BillPaymentController extends Controller
 
         // Data filter dropdown
         $companies = \App\Models\Company::orderBy('name')->get();
-        $vendors = $debts->pluck('vendor_name')->unique()->sort()->values();
+        $vendors   = $debts->pluck('vendor_name')->filter()->unique()->sort()->values();
 
-        return view('payments.index', compact('debts', 'companies', 'vendors', 'tab'));
+        return view('payments.index', compact(
+            'debts',
+            'companies',
+            'vendors',
+            'tab',
+            'unpaidCount',
+            'paidCount'
+        ));
     }
 
     // --- Menampilkan Halaman Form Pembayaran ---
     public function process($slug)
     {
-        // 🔥 PERBAIKAN: Cari berdasarkan bill_number
         $bill = \App\Models\BillRequest::with(['items', 'payments.paymentMethod', 'media', 'status'])
                     ->where('bill_number', $slug)->firstOrFail();
 
-        $companies = \App\Models\Company::orderBy('name')->get();
-        $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)->get();
+        $companies      = \App\Models\Company::orderBy('name')->get();
+        $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)->orderBy('name')->get();$banks          = \App\Models\Bank::orderBy('name', 'asc')->get();
 
-        return view('payments.process', compact('bill', 'companies', 'paymentMethods'));
+        return view('payments.process', compact('bill', 'companies', 'paymentMethods', 'banks'));
     }
 
     // --- Menyimpan Data Pembayaran (Logika Utama) ---
-    public function store(Request $request, $slug)
+    public function store(Request $request,$slug)
     {
-        // 🔥 PERBAIKAN: Cari berdasarkan bill_number
-        $bill = \App\Models\BillRequest::where('bill_number', $slug)->firstOrFail();
+        $bill = \App\Models\BillRequest::where('bill_number',$slug)->firstOrFail();
 
-        // Hitung sisa hutang
-        $totalPaidBefore = $bill->payments->sum('amount_paid');
-        $remaining = $bill->amount - $totalPaidBefore;
+        $totalPaidBefore = (float) $bill->payments->sum('amount_paid');$remaining       = round((float) $bill->amount -$totalPaidBefore, 2);
 
-        // 1. VALIDASI INPUT
         $request->validate([
             'amount_paid' => [
-            'required',
-            'numeric',
-            'min:1',
-                function ($attribute, $value, $fail) use ($remaining) {
-                    if ($value > $remaining) {
-                        $fail("Nominal pembayaran tidak boleh melebihi sisa hutang (" . number_format($remaining) . ").");
+                'required',
+                'numeric',
+                'min:0.01',
+                function ($attribute,$value, $fail) use ($remaining) {
+                    if (round((float) $value, 2) > $remaining) {$fail("Nominal pembayaran tidak boleh melebihi sisa hutang (" . number_format($remaining, 2, ',', '.') . ").");
                     }
                 },
             ],
             'paid_by_company_id' => 'required|exists:companies,id',
             'payment_method_id'  => 'required|exists:payment_methods,id',
+            'bank_id'            => 'nullable|exists:banks,id',
             'payment_date'       => 'required|date',
             'payment_proofs'     => 'nullable|array|min:1',
             'payment_proofs.*'   => 'nullable|file|max:5120',
         ]);
 
         $method = \App\Models\PaymentMethod::find($request->payment_method_id);
-        if ($method->require_reference && empty($request->transaction_reference)) {
-             return back()->withInput()->withErrors(['transaction_reference' => 'Nomor Referensi wajib diisi untuk metode ini.']);
+        if ($method && $method->require_reference && empty($request->transaction_reference)) {
+            return back()->withInput()->withErrors(['transaction_reference' => 'Nomor Referensi wajib diisi untuk metode ini.']);
         }
 
         \DB::beginTransaction();
         try {
-            // Generate Nomor Pembayaran
             $autoNumber = \App\Services\DocumentNumberService::billPayment(
-                $request->paid_by_company_id,
-                $request->payment_date
+                $request->paid_by_company_id,$request->payment_date
             );
 
-            // 2. SIMPAN DATA
-            $payment = $bill->payments()->create([
+            $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
+            $bankLabel =$selectedBank
+                ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' .$selectedBank->account_number : ''))
+                : null;
+
+            // Susun data penyimpanan (otomatis mengisi bank_id / bank_name jika kolom tersedia di tabel bill_payments)
+            $paymentCols = \Illuminate\Support\Facades\Schema::getColumnListing('bill_payments');$paymentData = [
                 'paid_by_company_id'    => $request->paid_by_company_id,
                 'payment_number'        => $autoNumber,
                 'payment_method_id'     => $request->payment_method_id,
@@ -143,65 +157,67 @@ class BillPaymentController extends Controller
                 'amount_paid'           => $request->amount_paid,
                 'payment_date'          => $request->payment_date,
                 'note'                  => $request->note,
-            ]);
+            ];
 
-            // 3. Upload File Bukti Bayar (KONSEP CUSTOM STORAGE)
+            if (in_array('bank_id', $paymentCols)) {
+                $paymentData['bank_id'] =$selectedBank?->id;
+            }
+            if (in_array('bank_name', $paymentCols)) {
+                $paymentData['bank_name'] =$bankLabel;
+            }
+            if (!in_array('bank_id', $paymentCols) && !in_array('bank_name', $paymentCols) &&$bankLabel) {
+                $paymentData['note'] = trim(($request->note ? $request->note . ' \vert{} ' : '') . 'Bank: ' .$bankLabel);
+            }
+
+            $payment = $bill->payments()->create($paymentData);
+
+            // Upload File Bukti Bayar
             if ($request->hasFile('payment_proofs')) {
-                // Ambil path dari system_settings sesuai gambar Anda
-                $basePath = \DB::table('system_settings')->where('setting_key', 'path_payment_opex')->value('setting_value') ?: 'attachments/payment_opex';
-                $safePaymentNumber = str_replace(['/', '\\'], '-', $autoNumber);
-                $storagePath = $basePath . '/' . $safePaymentNumber;
+                $basePath = \DB::table('system_settings')->where('setting_key', 'path_payment_opex')->value('setting_value') ?: 'attachments/payment_opex';$safePaymentNumber = str_replace(['/', '\\'], '-', $autoNumber);$storagePath = $basePath . '/' .$safePaymentNumber;
 
-                foreach ($request->file('payment_proofs') as $index => $file) {
-                    $description = $request->payment_proof_descriptions[$index] ?? 'Dokumen Pendukung';
-                    $originalName = $file->getClientOriginalName();
+                foreach ($request->file('payment_proofs') as $index =>$file) {
+                    if ($file && $file->isValid()) {$description  = $request->payment_proof_descriptions[$index] ?? 'Dokumen Pendukung';
+                        $originalName =$file->getClientOriginalName();
 
-                    // Simpan ke storage public
-                    $path = $file->storeAs($storagePath, time() . '_' . uniqid() . '_' . str_replace(' ', '_', $originalName), 'public');
+                        $path =$file->storeAs($storagePath, time() . '_' . uniqid() . '_' . str_replace(' ', '_', $originalName), 'public');
 
-                    // Simpan ke tabel payment_attachments
-                    \DB::table('payment_attachments')->insert([
-                        'bill_payment_id' => $payment->id,
-                        'file_name'       => $originalName,
-                        'file_path'       => str_replace('\\', '/', $path),
-                        'description'     => $description,
-                        'created_at'      => now(),
-                        'updated_at'      => now()
-                    ]);
+                        \DB::table('payment_attachments')->insert([
+                            'bill_payment_id' => $payment->id,
+                            'file_name'       => $originalName,
+                            'file_path'       => str_replace('\\', '/', $path),
+                            'description'     => $description,
+                            'created_at'      => now(),
+                            'updated_at'      => now()
+                        ]);
+                    }
                 }
             }
 
-            // 4. Update Status Tagihan
-            $totalPaidNow = $totalPaidBefore + $request->amount_paid;
-            $isLunas = false; // Penanda apakah ini pelunasan
+            // Update Status Tagihan
+            $totalPaidNow = round($totalPaidBefore + (float) $request->amount_paid, 2);$isLunas      = false;
 
-            if ($totalPaidNow >= $bill->amount) {
-                $bill->status_id = $this->getStatusId('paid');
-                $isLunas = true; // Set penanda menjadi True
+            if ($totalPaidNow >= round((float) $bill->amount, 2)) {$bill->status_id = $this->getStatusId('paid');$isLunas = true;
 
-                // Logika Recurring
                 if ($bill->is_recurring) {
-                    $interval = $bill->recurring_interval ?? 1;
-                    $period   = $bill->recurring_period ?? 'months';
-                    $bill->next_generation_date = now()->add($interval, $period);
+                    $interval =$bill->recurring_interval ?? 1;
+                    $period   =$bill->recurring_period ?? 'months';
+                    $bill->next_generation_date = now()->add($interval,$period);
                 }
             } else {
-                $bill->status_id = $this->getStatusId('partial');
+                $bill->status_id =$this->getStatusId('partial');
             }
             $bill->save();
 
-            // 5. Simpan History secara Dinamis
-            $curr = $bill->currency;
-
-            // 🔥 PERBAIKAN: Teks log mengikuti status lunas / belum
-            $actionTitle = $isLunas ? 'Pembayaran Lunas' : 'Pembayaran Termin (Cicilan)';
+            $curr        =$bill->currency;
+            $actionTitle =$isLunas ? 'Pembayaran Lunas' : 'Pembayaran Termin (Cicilan)';
+            $bankNote    = $bankLabel ? " \vert{} Bank: {$bankLabel}" : '';
 
             \App\Models\History::create([
                 'user_id'     => auth()->id(),
                 'record_type' => \App\Models\BillRequest::class,
                 'record_id'   => $bill->id,
                 'action'      => $actionTitle,
-                'note'        => "Via: {$method->name} | Ref: {$autoNumber} | {$curr} " . number_format($request->amount_paid)
+                'note'        => "Via: {$method->name}{$bankNote} \vert{} Ref: {$autoNumber} | {$curr} " . number_format((float) $request->amount_paid, 0, ',', '.')
             ]);
 
             \DB::commit();
