@@ -21,7 +21,7 @@
     @endphp
 
     {{-- HEADER & TOMBOL AKSI --}}
-    <div class="mb-4 d-flex justify-content-between align-items-center">
+    <div class="flex-wrap gap-3 mb-4 d-flex justify-content-between align-items-center">
         <div>
             <h4 class="mb-1 fw-bold text-dark">
                 Detail Tagihan Opex: <span class="text-primary">{{ $bill->bill_number }}</span>
@@ -37,7 +37,7 @@
                 <br>pada {{ $bill->created_at->format('d M Y H:i') }}
             </div>
         </div>
-        <div class="gap-2 d-flex">
+        <div class="flex-wrap gap-2 d-flex align-items-center">
             <a href="{{ route('bills.index') }}" class="btn btn-outline-secondary rounded-pill fw-bold">
                 <i class="bi bi-arrow-left me-1"></i> Kembali
             </a>
@@ -48,37 +48,9 @@
                 </a>
             @endif
 
-            <div class="dropdown d-inline-block">
-                <button class="shadow-sm btn btn-primary dropdown-toggle rounded-pill fw-bold" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                    <i class="bi bi-printer me-1"></i> Cetak BPR
-                </button>
-                <ul class="py-2 shadow dropdown-menu dropdown-menu-end rounded-4" style="min-width: 280px;">
-                    <li><h6 class="dropdown-header fw-bold text-primary">Versi Ringkas (Hanya Grand Total)</h6></li>
-                    {{-- 🔥 Perbaikan: Ubah 'id' menjadi 'slug' 🔥 --}}
-                    <li><a class="py-2 dropdown-item" target="_blank" href="{{ route('bills.print', ['slug' => $bill->bill_number, 'format' => 'summary', 'signature' => 'manual']) }}"><i class="bi bi-pen me-2 text-muted"></i>TTD Manual (Kosong)</a></li>
-                    <li><a class="py-2 dropdown-item" target="_blank" href="{{ route('bills.print', ['slug' => $bill->bill_number, 'format' => 'summary', 'signature' => 'hybrid']) }}"><i class="bi bi-vector-pen me-2 text-info"></i>TTD Hybrid (Jika Approved)</a></li>
-
-                    <li><hr class="dropdown-divider"></li>
-
-                    <li><h6 class="dropdown-header fw-bold text-primary">Versi Detail (Rincian PO Lengkap)</h6></li>
-                    <li><a class="py-2 dropdown-item" target="_blank" href="{{ route('bills.print', ['slug' => $bill->bill_number, 'format' => 'detail', 'signature' => 'manual']) }}"><i class="bi bi-pen me-2 text-muted"></i>TTD Manual (Kosong)</a></li>
-                    <li><a class="py-2 dropdown-item" target="_blank" href="{{ route('bills.print', ['slug' => $bill->bill_number, 'format' => 'detail', 'signature' => 'hybrid']) }}"><i class="bi bi-vector-pen me-2 text-info"></i>TTD Hybrid (Jika Approved)</a></li>
-
-                    <li><hr class="dropdown-divider"></li>
-
-
-                    <li><h6 class="dropdown-header fw-bold text-success">Paket Bundling Dokumen</h6></li>
-                    <li>
-                        {{-- 🔥 ARAHKAN ROUTE KE printBprWithAttachments SESUAI CONTROLLER ANDA 🔥 --}}
-                        <a class="py-2 dropdown-item fw-bold text-success bg-success bg-opacity-10" target="_blank"
-                        href="{{ route('bills.printBprWithAttachments', ['slug' => $bill->bill_number, 'type' => 'digital']) }}">
-                            <i class="bi bi-file-earmark-zip me-2"></i>Cetak Detail + Lampiran (TTD Digital)
-                        </a>
-                    </li>
-
-                </ul>
-            </div>
-
+            @if(!in_array(strtolower($statusSlug), ['rejected', 'canceled', 'cancelled']))
+                <x-bpr-print-dropdown module="opex" :slug="$bill->bill_number" label="Cetak BPR (Opex)" />
+            @endif
         </div>
     </div>
 
@@ -164,9 +136,8 @@
                                 <td class="py-3 ps-4">
                                     <div class="fw-bold text-dark fs-6">{{ $item->name }}</div>
 
-                                    {{-- 🔥 MENAMPILKAN KODE DAN NAMA MASTER ITEM (JIKA ADA) 🔥 --}}
+                                    {{-- MENAMPILKAN KODE DAN NAMA MASTER ITEM (JIKA ADA) --}}
                                     @php
-                                        // Cari data item dari database berdasarkan item_id
                                         $masterItemData = $item->item_id ? \App\Models\Item::find($item->item_id) : null;
                                     @endphp
 
@@ -310,9 +281,7 @@
             </div>
             @endif
 
-            {{-- ========================================================================= --}}
-            {{-- 🔥 AREA TRACKING STATUS PERSETUJUAN (BARU) 🔥 --}}
-            {{-- ========================================================================= --}}
+            {{-- AREA TRACKING STATUS PERSETUJUAN --}}
             @php
                 $approvals = \App\Models\DocumentApproval::with(['role'])
                     ->where('document_id', $bill->id)
@@ -332,7 +301,6 @@
                             @php
                                 $approverUser = $approval->approved_by ? \App\Models\User::find($approval->approved_by) : null;
 
-                                // Cari Departemen
                                 $deptName = '';
                                 if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
                                     $dept = \App\Models\Department::find($approval->target_department_id);
@@ -342,8 +310,6 @@
                                 $roleDisplay = optional($approval->role)->name ?? 'Atasan';
                                 if($deptName) $roleDisplay .= ' - ' . $deptName;
 
-                                // Kondisi Tampilan (Warna, Icon, Teks)
-                                $bgClass = 'bg-white';
                                 $borderClass = 'border-warning-subtle';
                                 $icon = 'bi-hourglass-split text-warning';
                                 $statusBadge = '<span class="px-3 py-2 shadow-sm badge bg-warning text-dark rounded-pill"><i class="bi bi-clock me-1"></i>PENDING</span>';
@@ -454,38 +420,7 @@
         {{-- KOLOM KANAN: SUMMARY & ACTIONS --}}
         <div class="col-lg-4">
 
-            {{-- @php
-                // 1. Cari Antrean PENDING untuk dokumen ini
-                $currentApproval = \App\Models\DocumentApproval::with('role')
-                    ->where('document_id', $bill->id)
-                    ->whereIn('document_type', ['App\Models\BillRequest', 'OPEX', 'BillRequest', get_class($bill)])
-                    ->where('status', 'PENDING')
-                    ->orderBy('step_order', 'asc')
-                    ->first();
-
-                // 2. Cek Siapa yang sedang Login
-                $userRoleNames = auth()->user()->getRoleNames()->toArray();
-                $userRoleIds = auth()->user()->roles->pluck('id')->toArray();
-
-                // 3. Apakah dia Super Admin?
-                $isSuperAdmin = in_array('Super Administrator', $userRoleNames) || in_array('Super Admin', $userRoleNames) || auth()->id() === 1;
-
-                // 4. Logika Penentu Muncul/Tidaknya Tombol Approval
-                $canApprove = false;
-                {{-- $canApprove = false; --}}
-                if ($currentApproval) {
-                    if (in_array($currentApproval->role_id, $userRoleIds) || $isSuperAdmin) {
-                        $canApprove = true;
-                    }
-                } else {
-                    if ($isSuperAdmin) {
-                        $canApprove = true;
-                    }
-                }
-            @endphp --}}
-
             {{-- PANEL APPROVAL --}}
-            {{-- 🔥 Cek langsung dengan variabel $isApprover yang dikirim dari Controller 🔥 --}}
             @if(in_array($statusSlug, ['pending', 'partial_approved', 'draft']) && $isApprover)
             <div class="mb-4 border border-0 shadow-sm card rounded-4 border-warning">
                 <div class="p-4 card-body bg-warning-subtle rounded-4">
@@ -579,7 +514,6 @@
                 </div>
             </div>
             @endif
-
 
             {{-- KARTU TOTAL HARGA --}}
             <div class="mb-4 overflow-hidden text-white border-0 shadow card rounded-4 bg-primary position-relative">
@@ -719,36 +653,6 @@
     </div>
 </div>
 
-{{-- MODAL PEMBATALAN KESELURUHAN TAGIHAN (VOID BILL) --}}
-<div class="modal fade" id="voidBillModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="border-0 shadow-lg modal-content rounded-4">
-            <form action="{{ route('bills.void', $bill->bill_number) }}" method="POST">
-                @csrf
-                <div class="pb-0 border-0 modal-header">
-                    <h5 class="modal-title fw-bold text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Void / Batal Tagihan</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="p-4 modal-body">
-                    <div class="mb-4 border-0 alert alert-danger small rounded-3">
-                        Tindakan ini akan membatalkan tagihan secara <strong>PERMANEN</strong> menjadi status VOID. Tagihan ini tidak akan dapat diproses lagi.
-                    </div>
-                    <div class="mb-2">
-                        <label class="form-label small fw-bold text-muted">ALASAN PEMBATALAN <span class="text-danger">* (minimal 5 karakter)</span></label>
-                        <textarea name="void_reason" class="form-control rounded-3" rows="3" placeholder="Contoh: Salah input vendor, dobel tagihan..." required></textarea>
-                    </div>
-                </div>
-                <div class="px-4 pt-0 pb-4 border-0 modal-footer">
-                    <button type="button" class="px-4 btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Tutup</button>
-                    <button type="submit" class="px-4 shadow-sm btn btn-danger rounded-pill fw-bold">
-                        <i class="bi bi-trash me-1"></i> Konfirmasi Void
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
 {{-- MODAL GANTI PIC --}}
 @if($isSuperAdmin)
 <div class="modal fade" id="changePicModal" tabindex="-1" aria-hidden="true">
@@ -788,12 +692,87 @@
 </div>
 @endif
 
+
+{{-- MODAL UPLOAD BUKTI SUSULAN (LATE ATTACHMENT) --}}
+<div class="modal fade" id="uploadSusulanModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="border-0 shadow-lg modal-content rounded-4">
+            <form action="{{ route('bills.add_attachment', $bill->bill_number) }}" method="POST" enctype="multipart/form-data">
+                @csrf
+                <div class="pb-0 border-0 modal-header">
+                    <h5 class="modal-title fw-bold text-success">
+                        <i class="bi bi-cloud-upload-fill me-2"></i>Upload Bukti Susulan
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="p-4 modal-body">
+                    <div class="mb-3 border-0 alert alert-info small rounded-3">
+                        <i class="bi bi-info-circle me-1"></i> Dokumen yang diunggah akan langsung dilampirkan ke tagihan <strong>{{ $bill->bill_number }}</strong> dan ikut tergabung saat mencetak BPR + Lampiran.
+                    </div>
+
+                    <div id="susulanFileContainer">
+                        <div class="mb-2 input-group">
+                            <input type="file" name="attachments[]" class="form-control" accept=".pdf,.jpg,.jpeg,.png" required>
+                            <button type="button" class="btn btn-outline-danger" onclick="if(document.querySelectorAll('#susulanFileContainer .input-group').length > 1) this.parentElement.remove()">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <button type="button" class="mt-1 btn btn-sm btn-outline-success rounded-pill fw-bold"
+                            onclick="document.getElementById('susulanFileContainer').insertAdjacentHTML('beforeend', `<div class='mb-2 input-group'><input type='file' name='attachments[]' class='form-control' accept='.pdf,.jpg,.jpeg,.png' required><button type='button' class='btn btn-outline-danger' onclick='this.parentElement.remove()'><i class='bi bi-trash'></i></button></div>`)">
+                        <i class="bi bi-plus-circle me-1"></i> Tambah Baris File
+                    </button>
+                    <div class="mt-2 text-muted" style="font-size: 0.72rem;">Format: PDF, JPG, PNG (Maks. 5MB per file).</div>
+                </div>
+                <div class="px-4 pt-0 pb-4 border-0 modal-footer">
+                    <button type="button" class="px-4 btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 shadow-sm btn btn-success rounded-pill fw-bold">
+                        <i class="bi bi-upload me-1"></i> Unggah Sekarang
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{{-- MODAL BATALKAN PEMBAYARAN (VOID PAYMENT) --}}
+<div class="modal fade" id="voidPaymentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="border-0 shadow-lg modal-content rounded-4">
+            <form action="{{ route('bills.void_payment', $bill->bill_number) }}" method="POST">
+                @csrf
+                <div class="pb-0 border-0 modal-header">
+                    <h5 class="modal-title fw-bold text-danger">
+                        <i class="bi bi-x-octagon-fill me-2"></i>Batalkan Status Lunas (Void Payment)
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="p-4 modal-body">
+                    <div class="mb-3 border-0 alert alert-warning small rounded-3">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i> Status tagihan akan dikembalikan menjadi <strong>APPROVED</strong> agar dapat diproses ulang.
+                    </div>
+                    <div>
+                        <label class="form-label small fw-bold text-muted">ALASAN PEMBATALAN <span class="text-danger">* (minimal 10 karakter)</span></label>
+                        <textarea name="void_reason" class="form-control rounded-3" rows="3" minlength="10" placeholder="Tuliskan alasan pembatalan status lunas untuk jejak audit..." required></textarea>
+                    </div>
+                </div>
+                <div class="px-4 pt-0 pb-4 border-0 modal-footer">
+                    <button type="button" class="px-4 btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 shadow-sm btn btn-danger rounded-pill fw-bold">
+                        <i class="bi bi-check-lg me-1"></i> Konfirmasi Batalkan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @push('scripts')
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script>
-        // FUNGSI VOID BILL DENGAN SWEETALERT INPUT
         window.prosesVoidBill = function() {
             Swal.fire({
                 title: 'Void / Batal Tagihan?',
@@ -824,7 +803,6 @@
                         allowOutsideClick: false
                     });
 
-                    // Sisipkan teks alasan ke dalam Form lalu Submit ke Laravel
                     const form = document.getElementById('formVoidBill');
                     const reasonInput = document.createElement('input');
                     reasonInput.type = 'hidden';

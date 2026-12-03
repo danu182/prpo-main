@@ -83,7 +83,7 @@ class ItemSeeder2 extends Seeder
                 'name' => 'Microsoft 365',
                 'code' => 'SKU-JSA-00002',
                 'uom_id' => 22,
-                'category_id' => 17,
+                'category_id' => 7,
                 'item_type_code' => 'JSA',
                 'is_trackable' => 0,
                 'current_stock' => 0,

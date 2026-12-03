@@ -68,94 +68,7 @@ class BillRequestController extends Controller
     }
 
 
-    // // // --- 1. MENAMPILKAN LIST & TAB LANGGANAN (DENGAN STRICT PRIVACY & SEQUENTIAL APPROVAL) ---
-    // public function index(Request $request)
-    // {
-    //     $companies = \App\Models\Company::orderBy('name')->get();
-
-    //     $user = auth()->user();
-    //     $userRoleIds = $user->roles->pluck('id')->toArray();
-    //     $isSuperAdmin = $user->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']) || $user->id === 1;
-
-    //     $query = \App\Models\BillRequest::with(['company', 'user', 'status'])->latest();
-
-    //     // ========================================================
-    //     // 🔥 KUNCI VISIBILITAS (STRICT PRIVACY - MANUAL JOIN) 🔥
-    //     // ========================================================
-    //     if (!$isSuperAdmin) {
-    //         $query->where(function ($q) use ($user, $userRoleIds) {
-    //             // 1. Lolos jika dia Pembuat Tagihan
-    //             $q->where('bill_requests.user_id', $user->id);
-
-    //             // 2. Lolos jika dia adalah Approver AKTIF atau sudah pernah Approve
-    //             $q->orWhereExists(function ($subQuery) use ($user, $userRoleIds) {
-    //                 $subQuery->select(\DB::raw(1))
-    //                          ->from('document_approvals')
-    //                          ->leftJoin('users as pembuat', 'pembuat.id', '=', 'bill_requests.user_id')
-    //                          ->whereColumn('document_approvals.document_id', 'bill_requests.id')
-    //                          ->whereIn('document_approvals.document_type', [\App\Models\BillRequest::class, 'OPEX', 'BillRequest'])
-    //                          ->whereIn('document_approvals.status', ['PENDING', 'APPROVED', 'REJECTED']) // TOLAK WAITING!
-    //                          ->where(function ($apprQ) use ($user, $userRoleIds) {
-
-    //                              // A. Cek Nama Spesifik (termasuk yang sudah menyetujui di masa lalu)
-    //                              $apprQ->where('document_approvals.user_id', $user->id)
-    //                                    ->orWhere('document_approvals.approved_by', $user->id);
-
-    //                              // B. JIKA TIDAK ADA NAMA SPESIFIK, BARU CEK JABATAN
-    //                              if (!empty($userRoleIds)) {
-    //                                  $apprQ->orWhere(function($roleQ) use ($user, $userRoleIds) {
-    //                                      // KUNCI UTAMA 2: Abaikan baris ini jika punya target nama spesifik orang lain
-    //                                      $roleQ->whereNull('document_approvals.user_id')
-    //                                            ->whereIn('document_approvals.role_id', $userRoleIds)
-    //                                            ->where(function($qDept) use ($user) {
-    //                                                $qDept->where('document_approvals.target_department_id', $user->department_id)
-    //                                                      ->orWhere('document_approvals.target_department_id', 'all')
-    //                                                      ->orWhereNull('document_approvals.target_department_id')
-    //                                                      ->orWhere('document_approvals.target_department_id', '');
-    //                                            });
-    //                                  });
-    //                              }
-    //                          });
-    //             });
-    //         });
-    //     }
-
-    //     // ========================================================
-    //     // FILTER PARAMETER
-    //     // ========================================================
-    //     if ($request->get('tab') == 'recurring') {
-    //         $query->where('is_recurring', true);
-    //     }
-
-    //     if ($request->filled('company_id')) {
-    //         $query->where('company_id', $request->company_id);
-    //     }
-
-    //     if ($request->filled('vendor')) {
-    //         $query->where('vendor_name', 'like', '%' . $request->vendor . '%');
-    //     }
-
-    //     if ($request->filled('status')) {
-    //         $slug = strtolower($request->status);
-    //         $statusId = $this->getStatusId($slug);
-    //         if($statusId) {
-    //             $query->where('status_id', $statusId);
-    //         }
-    //     }
-
-    //     if ($request->filled('search')) {
-    //         $search = $request->search;
-    //         $query->where(function($q) use ($search) {
-    //             $q->where('bill_number', 'like', "%$search%")
-    //               ->orWhere('description', 'like', "%$search%")
-    //               ->orWhere('title', 'like', "%$search%");
-    //         });
-    //     }
-
-    //     $bills = $query->paginate(10)->withQueryString();
-
-    //     return view('bills.index', compact('bills', 'companies'));
-    // }
+   
 
 
     // --- 1. MENAMPILKAN LIST & TAB LANGGANAN (DENGAN STRICT PRIVACY & FILTER LENGKAP) ---
@@ -626,345 +539,6 @@ class BillRequestController extends Controller
             return back()->with('error', 'Gagal memproses pembayaran: ' . $e->getMessage());
         }
     }
-
-
-
-    // =========================================================================
-    // 3. STORE (SIMPAN DATA BARU + PARENT-CHILD GOOGLE SHEET & SEQUENTIAL APPROVAL)
-    // =========================================================================
-    // public function store(Request $request)
-    // {
-    //     $request->validate([
-    //         'paid_by_company_id'    => 'required|exists:companies,id',
-    //         'currency_id'           => 'required|exists:currencies,id',
-    //         'bill_date'             => 'required|date',
-    //         'due_date'              => 'required|date|after_or_equal:bill_date',
-    //         'vendor_name'           => 'required|string|max:255',
-    //         'vendor_invoice_number' => 'nullable|string|max:255',
-    //         'account_number'        => 'nullable|string|max:255',
-    //         'items'                 => 'required|array|min:1',
-    //         'items.*.qty'           => 'required|numeric|min:1',
-    //         'items.*.price'         => 'required|numeric|min:0',
-    //     ]);
-
-    //     \DB::beginTransaction();
-    //     try {
-    //         $company = \App\Models\Company::find($request->paid_by_company_id);
-    //         $companyCode = $company ? ($company->code ?? 'GEN') : 'GEN';
-    //         $companyName = $company ? $company->name : '-';
-    //         $monthYear = \Carbon\Carbon::parse($request->bill_date)->format('Y/m');
-
-    //         // 🔥 TANGKAP PERIOD OFFSET 🔥
-    //         $periodOffset = (int) $request->input('period_offset', 0);
-
-    //         // Tambahkan offset ke bulan tagihan untuk keperluan label Periode (di PDF dan Sheet)
-    //         $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
-
-    //         $prefix = "BILL/OPX/{$companyCode}/{$monthYear}/";
-    //         $lastBill = \App\Models\BillRequest::where('bill_number', 'like', $prefix . '%')->lockForUpdate()->orderBy('id', 'desc')->first();
-
-    //         $newNumber = $lastBill ? ((int) substr($lastBill->bill_number, -4) + 1) : 1;
-    //         $billNumber = $prefix . sprintf('%04d', $newNumber);
-    //         $currency = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
-
-    //         $totalSubtotal = 0; $totalItemDisc = 0; $totalTax = 0; $totalCharge = 0; $totalExtDisc = 0;
-
-    //         $bill = \App\Models\BillRequest::create([
-    //             'bill_number'           => $billNumber,
-    //             'title'                 => 'Tagihan Opex - ' . $request->vendor_name,
-    //             'user_id'               => auth()->id(),
-    //             'company_id'            => $request->paid_by_company_id,
-    //             'type'                  => 'OPEX',
-    //             'vendor_name'           => $request->vendor_name,
-    //             'vendor_invoice_number' => $request->vendor_invoice_number,
-    //             'account_number'        => $request->account_number,
-    //             'description'           => $request->note,
-    //             'invoice_date'          => $request->bill_date,
-    //             'period_offset'         => $periodOffset, // 🔥 Simpan pilihan user ke Database
-    //             'due_date'              => $request->due_date,
-    //             'currency'              => $currency,
-    //             'status_id'             => $this->getStatusId('pending') ?? 1,
-    //             'subtotal'              => 0, 'total_discount' => 0, 'total_tax' => 0, 'total_charge' => 0, 'amount' => 0,
-    //             'is_recurring'          => $request->is_recurring == '1',
-    //             'recurring_interval'    => $request->is_recurring == '1' ? (int)$request->recurring_interval : null,
-    //             'recurring_period'      => $request->is_recurring == '1' ? $request->recurring_period : null,
-    //             'next_generation_date'  => $request->is_recurring == '1' ? \Carbon\Carbon::parse($request->bill_date)->add((int)$request->recurring_interval, $request->recurring_period) : null,
-    //         ]);
-
-    //         // 🔥 KERANJANG UNTUK BARIS ANAK (CHILD ROWS) GOOGLE SHEET 🔥
-    //         $childRows = [];
-
-    //         // 1. PROSES ITEM UTAMA (CHILD)
-    //         foreach ($request->items as $item) {
-    //             $qty = (float)$item['qty']; $price = (float)$item['price']; $gross = $qty * $price;
-    //             $discVal = (float)($item['discount_value'] ?? 0); $discType = $item['discount_type'] ?? 'fixed';
-    //             $discAmount = (strtoupper($discType) === 'PERCENT') ? ($gross * $discVal / 100) : $discVal;
-    //             $dpp = $gross - $discAmount;
-
-    //             $taxVal = (float)($item['tax_value'] ?? 0); $taxType = $item['tax_type'] ?? 'percent';
-    //             $taxId = $item['tax_id'] ?? null;
-
-    //             if ($taxId && is_numeric($taxId)) {
-    //                 $taxMaster = \App\Models\Tax::find($taxId);
-    //                 if ($taxMaster) { $taxVal = $taxMaster->percent; $taxType = 'percent'; }
-    //             } elseif ($taxId === 'MANUAL_PERCENT') {
-    //                 $taxType = 'percent';
-    //             }
-
-    //             $taxAmount = (strtoupper($taxType) === 'PERCENT') ? ($dpp * $taxVal / 100) : $taxVal;
-    //             $namaLayananCustom = $item['name_override'] ?? $item['item_name'] ?? $item['name'] ?? 'Layanan Tanpa Nama';
-
-    //             $masterItemId = null;
-    //             $categoryName = 'Lainnya';
-
-    //             if (!empty($item['item_id'])) {
-    //                 $masterItemId = $item['item_id'];
-    //             } elseif (!empty($item['code'])) {
-    //                 $masterItem = \App\Models\Item::where('code', $item['code'])->first();
-    //                 if ($masterItem) $masterItemId = $masterItem->id;
-    //             }
-
-    //             if ($masterItemId) {
-    //                 $masterItemData = \App\Models\Item::find($masterItemId);
-    //                 if ($masterItemData && $masterItemData->category_id) {
-    //                     $kategori = \DB::table('categories')->where('id', $masterItemData->category_id)->first();
-    //                     if ($kategori) $categoryName = $kategori->name;
-    //                 }
-    //             }
-
-    //             $savedItem = $bill->items()->create([
-    //                 'item_id'         => $masterItemId,
-    //                 'name'            => $namaLayananCustom,
-    //                 'description'     => $item['description'] ?? null,
-    //                 'qty'             => $qty,
-    //                 'price'           => $price,
-    //                 'amount'          => $dpp + $taxAmount,
-    //                 'discount_type'   => $discType,
-    //                 'discount_value'  => $discVal,
-    //                 'discount_amount' => $discAmount,
-    //                 'tax_id'          => is_numeric($taxId) ? $taxId : null,
-    //                 'tax_type'        => $taxType,
-    //                 'tax_value'       => $taxVal,
-    //                 'tax_amount'      => $taxAmount,
-    //                 'subtotal'        => $gross,
-    //             ]);
-
-    //             $totalSubtotal += $savedItem->subtotal;
-    //             $totalItemDisc += $savedItem->discount_amount;
-    //             $totalTax += $savedItem->tax_amount;
-
-    //             $infoTambahan = "";
-    //             if ($savedItem->discount_amount > 0) $infoTambahan .= (strtoupper($savedItem->discount_type) === 'PERCENT') ? " (-Disc {$savedItem->discount_value}%)" : " (-Diskon Rp" . number_format($savedItem->discount_amount, 0, ',', '.') . ")";
-    //             if ($savedItem->tax_amount > 0) $infoTambahan .= (strtoupper($savedItem->tax_type) === 'PERCENT') ? " (+PPN {$savedItem->tax_value}%)" : " (+Pajak Rp" . number_format($savedItem->tax_amount, 0, ',', '.') . ")";
-
-    //             $dppSheet = $savedItem->subtotal - $savedItem->discount_amount;
-
-    //             $childRows[] = [
-    //                 \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'), // A
-    //                 $companyName, // B
-    //                 $request->vendor_name, // C
-    //                 // 🔥 GABUNGKAN NAMA ITEM DENGAN LABEL PERIODE BARU 🔥
-    //                 "  ↳ [Item] " . $namaLayananCustom . " (Periode: " . $periodeTagihan . ")" . $infoTambahan, // D
-    //                 $categoryName, // E
-    //                 $dppSheet, // F
-    //                 $savedItem->tax_amount, // G
-    //                 $savedItem->amount, // H
-    //                 $request->vendor_invoice_number ?? '-', // I
-    //                 $request->account_number ?? '-', // J
-    //                 $billNumber, // K
-    //                 auth()->user()->name ?? 'System', // L
-    //                 '-', // M
-    //                 $item['description'] ?? '-' // N
-    //             ];
-    //         }
-
-    //         // 2. PROSES BIAYA TAMBAHAN (CHARGES)
-    //         if ($request->has('charges')) {
-    //             foreach ($request->charges as $charge) {
-    //                 if (!empty($charge['charge_type_id']) && $charge['amount'] > 0) {
-    //                     $savedCharge = $bill->charges()->create(['charge_type_id' => $charge['charge_type_id'], 'amount' => $charge['amount'], 'note' => $charge['note'] ?? null]);
-    //                     $totalCharge += $savedCharge->amount;
-    //                     $chargeType = \DB::table('charge_types')->where('id', $savedCharge->charge_type_id)->first();
-    //                     $chargeName = $chargeType ? $chargeType->name : 'Biaya Tambahan';
-    //                     $note = !empty($savedCharge->note) ? ' (' . $savedCharge->note . ')' : '';
-
-    //                     $childRows[] = [
-    //                         \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'), $companyName, $request->vendor_name,
-    //                         "  ↳ [+] " . $chargeName . $note, 'Biaya Tambahan', $savedCharge->amount, 0, $savedCharge->amount,
-    //                         $request->vendor_invoice_number ?? '-', $request->account_number ?? '-', $billNumber, auth()->user()->name ?? 'System', '-', $savedCharge->note ?? '-'
-    //                     ];
-    //                 }
-    //             }
-    //         }
-
-    //         // 3. PROSES POTONGAN EKSTRA (DISCOUNTS)
-    //         if ($request->has('discounts')) {
-    //             foreach ($request->discounts as $discount) {
-    //                 if (!empty($discount['discount_type_id']) && $discount['amount'] > 0) {
-    //                     $savedDisc = $bill->discounts()->create(['discount_type_id' => $discount['discount_type_id'], 'amount' => $discount['amount'], 'note' => $discount['note'] ?? null]);
-    //                     $totalExtDisc += $savedDisc->amount;
-    //                     $discType = \DB::table('discount_types')->where('id', $savedDisc->discount_type_id)->first();
-    //                     $discName = $discType ? $discType->name : 'Potongan';
-    //                     $note = !empty($savedDisc->note) ? ' (' . $savedDisc->note . ')' : '';
-
-    //                     $childRows[] = [
-    //                         \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'), $companyName, $request->vendor_name,
-    //                         "  ↳ [-] " . $discName . $note, 'Potongan / Diskon', -abs($savedDisc->amount), 0, -abs($savedDisc->amount),
-    //                         $request->vendor_invoice_number ?? '-', $request->account_number ?? '-', $billNumber, auth()->user()->name ?? 'System', '-', $savedDisc->note ?? '-'
-    //                     ];
-    //                 }
-    //             }
-    //         }
-
-    //         // 4. KALKULASI GRAND TOTAL
-    //         $grandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
-
-    //         // 5. PAJAK GLOBAL
-    //         $globalTaxValue = (float)$request->input('global_tax_value', 0);
-    //         $globalTaxType = $request->input('global_tax_type', 'PERCENT');
-    //         $globalTaxLabel = ""; $globalTaxAmount = 0;
-
-    //         if ($globalTaxValue > 0) {
-    //             if (strtoupper($globalTaxType) === 'PERCENT') {
-    //                 $dppAwal = $totalSubtotal - $totalItemDisc;
-    //                 $globalTaxAmount = ($dppAwal * $globalTaxValue) / 100;
-    //                 $globalTaxLabel = " (+PPN Global {$globalTaxValue}%)";
-    //             } else {
-    //                 $globalTaxAmount = $globalTaxValue;
-    //                 $globalTaxLabel = " (+Pajak Global Rp" . number_format($globalTaxAmount, 0, ',', '.') . ")";
-    //             }
-    //             $grandTotal += $globalTaxAmount; $totalTax += $globalTaxAmount;
-    //         }
-
-    //         // 6. DISKON GLOBAL
-    //         $globalDiscValue = (float)$request->input('global_discount_value', 0);
-    //         $globalDiscType = $request->input('global_discount_type', 'PERCENT');
-    //         $globalDiscLabel = ""; $globalDiscAmount = 0;
-
-    //         if ($globalDiscValue > 0) {
-    //             if (strtoupper($globalDiscType) === 'PERCENT') {
-    //                 $dppAwal = $totalSubtotal - $totalItemDisc;
-    //                 $globalDiscAmount = ($dppAwal * $globalDiscValue) / 100;
-    //                 $globalDiscLabel = " (-Disc Global {$globalDiscValue}%)";
-    //             } else {
-    //                 $globalDiscAmount = $globalDiscValue;
-    //                 $globalDiscLabel = " (-Disc Global Rp" . number_format($globalDiscAmount, 0, ',', '.') . ")";
-    //             }
-    //             $grandTotal -= $globalDiscAmount; $totalItemDisc += $globalDiscAmount;
-    //         }
-
-    //         $bill->update([
-    //             'subtotal'       => $totalSubtotal,
-    //             'total_discount' => $totalItemDisc + $totalExtDisc,
-    //             'total_tax'      => $totalTax,
-    //             'total_charge'   => $totalCharge,
-    //             'amount'         => $grandTotal
-    //         ]);
-
-    //         // 🔥 MEMBUAT BARIS INDUK (PARENT ROW) GOOGLE SHEET 🔥
-    //         $judulParent = "⭐ GRAND TOTAL" . $globalTaxLabel . $globalDiscLabel;
-    //         $catatanParent = trim(($request->note ?? '') . " (Periode: " . $periodeTagihan . ")");
-
-    //         $parentRow = [
-    //             \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'),
-    //             $companyName,
-    //             $request->vendor_name,
-    //             $judulParent,
-    //             "SUMMARY",
-    //             ($totalSubtotal - $totalItemDisc + $totalCharge - $totalExtDisc),
-    //             $totalTax,
-    //             $grandTotal,
-    //             $request->vendor_invoice_number ?? '-',
-    //             $request->account_number ?? '-',
-    //             $billNumber,
-    //             auth()->user()->name ?? 'System',
-    //             $catatanParent,
-    //             '-'
-    //         ];
-
-    //         $googleSheetRows = array_merge([$parentRow], $childRows);
-
-    //         // 7. LAMPIRAN
-    //         if ($request->hasFile('attachments')) {
-    //             $basePath = \DB::table('system_settings')->where('setting_key', 'path_bills_opex')->value('setting_value') ?: 'attachments/opex';
-    //             $safeBillNumber = str_replace(['/', '\\'], '-', $bill->bill_number);
-    //             $storagePath = $basePath . '/' . $safeBillNumber;
-
-    //             foreach ($request->file('attachments') as $file) {
-    //                 $originalName = $file->getClientOriginalName();
-    //                 $path = $file->storeAs($storagePath, time() . '_' . uniqid() . '_' . str_replace(' ', '_', $originalName), 'public');
-    //                 \DB::table('bill_attachments')->insert([
-    //                     'bill_request_id' => $bill->id, 'file_name' => $originalName, 'file_path' => str_replace('\\', '/', $path),
-    //                     'created_at' => now(), 'updated_at' => now()
-    //                 ]);
-    //             }
-    //         }
-
-    //         $this->logHistory($bill, 'CREATED', "Membuat tagihan baru No: {$billNumber}");
-
-    //         // ==========================================
-    //         // 🔥 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI) 🔥
-    //         // ==========================================
-    //         $customWorkflowId = $request->input('custom_workflow_id');
-    //         $needsApproval = false;
-
-    //         if ($customWorkflowId) {
-    //             $workflow = \App\Models\ApprovalWorkflow::with('steps')->find($customWorkflowId);
-    //             if ($workflow && $workflow->steps->count() > 0) {
-    //                 $isFirstStep = true; // KUNCI SEQUENTIAL APPROVAL
-
-    //                 foreach ($workflow->steps->sortBy('step_order') as $step) {
-    //                     \App\Models\DocumentApproval::create([
-    //                         'document_id'          => $bill->id,
-    //                         'document_type'        => get_class($bill),
-    //                         'role_id'              => $step->role_id,
-    //                         'target_department_id' => $step->target_department_id ?? $step->department_id ?? null,
-    //                         // TANGKAP USER SPESIFIK JIKA ADA
-    //                         'user_id'              => $step->user_id ?? $step->specific_user_id ?? $step->approver_id ?? null,
-    //                         'step_order'           => $step->step_order,
-    //                         // LAPIS 1 = PENDING, LAPIS 2 DST = WAITING
-    //                         'status'               => $isFirstStep ? 'PENDING' : 'WAITING'
-    //                     ]);
-    //                     $isFirstStep = false;
-    //                 }
-    //                 $needsApproval = true;
-    //                 $this->logHistory($bill, 'SYSTEM', "Menggunakan Rute Persetujuan Khusus: " . $workflow->name);
-    //             }
-    //         } else {
-    //             $needsApproval = \App\Services\ApprovalService::generateWorkflow($bill);
-    //             if ($needsApproval) {
-    //                 // Kunci Berurutan Untuk Workflow Standar
-    //                 $allAppr = \App\Models\DocumentApproval::where('document_id', $bill->id)
-    //                     ->whereIn('document_type', [get_class($bill), 'OPEX', 'BillRequest'])
-    //                     ->orderBy('step_order', 'asc')->get();
-
-    //                 $isFirstStep = true;
-    //                 foreach($allAppr as $ap) {
-    //                     $ap->update(['status' => $isFirstStep ? 'PENDING' : 'WAITING']);
-    //                     $isFirstStep = false;
-    //                 }
-    //             }
-    //         }
-
-    //         if ($needsApproval) {
-    //             $bill->update(['status_id' => $this->getStatusId('pending') ?? 1]);
-    //         } else {
-    //             $bill->update(['status_id' => $this->getStatusId('approved') ?? 3]);
-    //         }
-
-    //         \DB::commit();
-
-    //         // 9. SINKRONISASI GOOGLE SHEET
-    //         \App\Jobs\SyncBillToGoogleSheet::dispatch($bill->refresh());
-
-    //         return redirect()->route('bills.index')->with('success', "Tagihan Opex berhasil disimpan! Nomor: {$billNumber}");
-
-    //     } catch (\Exception $e) {
-    //         \DB::rollback();
-    //         return back()->withInput()->with('error', 'Gagal menyimpan tagihan: ' . $e->getMessage());
-    //     }
-    // }
-
 
     // =========================================================================
     // 3. STORE (SIMPAN DATA BARU + PARENT-CHILD GOOGLE SHEET & SEQUENTIAL APPROVAL)
@@ -2195,6 +1769,17 @@ class BillRequestController extends Controller
         $userRoles = auth()->user()->getRoleNames()->toArray();
         $canVoid = in_array('Super Administrator', $userRoles) || in_array('Super Admin', $userRoles) || in_array('manager', array_map('strtolower', $userRoles)) || auth()->id() === 1;
 
+        $bill = \App\Models\BillRequest::with('status')->where('bill_number', $slug)->firstOrFail();
+
+        $currentStatusSlug = strtolower(optional($bill->status)->slug ?? (string) $bill->status);
+        if (!in_array($currentStatusSlug, ['paid', 'lunas'])) {
+            return back()->with('error', 'Hanya tagihan berstatus LUNAS (PAID) yang bisa dibatalkan.');
+        }
+
+        $bill->update([
+            'status_id' => $this->getStatusId('approved')
+        ]);
+
         if (!$canVoid) {
             abort(403, 'Anda tidak memiliki wewenang untuk membatalkan pembayaran ini.');
         }
@@ -2483,154 +2068,38 @@ class BillRequestController extends Controller
 
 
 
-    // =========================================================================
-    // CETAK BPR BIASA (TANPA MERGE PDF)
-    // =========================================================================
-    public function prinBpr(\Illuminate\Http\Request $request, $slug)
+    public function printBpr(Request $request, $slug)
     {
-        $type = $request->query('type', 'digital');
-        $viewTemplate = $type === 'manual' ? 'bills.pdf_bpr_manual' : 'bills.pdf_bpr_digital';
-
-        $bill = \App\Models\BillRequest::with(['items', 'user', 'company'])->where('bill_number', $slug)->firstOrFail();
-
-        $attachments = \DB::table('bill_attachments')->where('bill_request_id', $bill->id)->get();
-
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($viewTemplate, compact('bill', 'attachments'))
-                ->setPaper('a4', 'portrait');
-
-        $safeFilename = 'BPR_' . ucfirst($type) . '_' . str_replace(['/', '\\'], '_', $bill->bill_number) . '.pdf';
-
-        return $pdf->stream($safeFilename);
+        return \App\Services\BprPrintService::stream(
+            'opex',
+            $slug,
+            $request->query('type', 'digital'),
+            $request->query('format', 'standar'),
+            false
+        );
     }
 
-    // =========================================================================
-    // CETAK BPR LENGKAP DENGAN LAMPIRAN (SMART MERGE / ANTI-BADAI)
-    // =========================================================================
-    public function printBprWithAttachments(\Illuminate\Http\Request $request, $slug)
+    public function printBprDetail(Request $request, $slug)
     {
-        $type = $request->query('type', 'digital');
-        $viewTemplate = $type === 'manual' ? 'bills.pdf_bpr_manual' : 'bills.pdf_bpr_digital';
-
-        $bill = \App\Models\BillRequest::with([
-            'items', 'company', 'user', 'charges.chargeType', 'discounts.discountType'
-        ])->where('bill_number', $slug)->firstOrFail();
-
-        $attachments = \DB::table('bill_attachments')->where('bill_request_id', $bill->id)->get();
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($viewTemplate, compact('bill', 'attachments'))
-                ->setPaper('A4', 'portrait');
-
-        $tempDir = storage_path('app/public/temp_pdf');
-        if (!file_exists($tempDir)) {
-            mkdir($tempDir, 0777, true);
-        }
-
-        $tempMainPdfName = 'main_bpr_' . $bill->id . '_' . time() . '.pdf';
-        $tempMainPdfPath = $tempDir . '/' . $tempMainPdfName;
-        file_put_contents($tempMainPdfPath, $pdf->output());
-
-        $oMerger = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
-        $oMerger->addPDF($tempMainPdfPath, 'all');
-
-        $tempFilesToDelete = [$tempMainPdfPath];
-        $totalLampiranDiDatabase = 0;
-
-        if ($attachments && $attachments->count() > 0) {
-            $totalLampiranDiDatabase = $attachments->count();
-
-            foreach ($attachments as $file) {
-                $cleanFilePath = ltrim($file->file_path, '/');
-                $finalFilePath = storage_path('app/public/' . $cleanFilePath);
-
-                if (file_exists($finalFilePath)) {
-                    $extension = strtolower(pathinfo($finalFilePath, PATHINFO_EXTENSION));
-
-                    if ($extension === 'pdf') {
-                        try {
-                            $fpdi = new \setasign\Fpdi\Fpdi();
-                            $fpdi->setSourceFile($finalFilePath);
-                            $oMerger->addPDF($finalFilePath, 'all');
-                        } catch (\Exception $e) {
-                            $html = "<div style='border:2px solid #0d6efd; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'>
-                                        <h2 style='color:#0d6efd;'>📄 LAMPIRAN PDF (TERENKRIPSI/TERKOMPRESI)</h2>
-                                        <p>File pendukung bernama: <b>{$file->file_name}</b></p>
-                                        <p>File ini menggunakan format PDF modern yang tidak bisa digabungkan ke dalam dokumen ini secara otomatis.</p>
-                                        <p><i>Silakan lihat atau unduh file ini langsung melalui sistem ProcureApp.</i></p>
-                                     </div>";
-                            $infoPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4', 'portrait');
-                            $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
-                            file_put_contents($infoPath, $infoPdf->output());
-                            $oMerger->addPDF($infoPath, 'all');
-                            $tempFilesToDelete[] = $infoPath;
-                        }
-                    } elseif (in_array($extension, ['jpg', 'jpeg', 'png'])) {
-                        $imageData = base64_encode(file_get_contents($finalFilePath));
-                        $mime = mime_content_type($finalFilePath);
-                        $base64Src = 'data:' . $mime . ';base64,' . $imageData;
-
-                        $imgPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML("
-                            <html><head><style>@page{margin:0px;} body{margin:0;padding:20px;text-align:center;} img{max-width:100%;max-height:1050px;}</style></head>
-                            <body><img src='" . $base64Src . "'></body></html>
-                        ")->setPaper('a4', 'portrait');
-
-                        $imgTempName = 'img_convert_' . uniqid() . '.pdf';
-                        $imgTempPath = $tempDir . '/' . $imgTempName;
-                        file_put_contents($imgTempPath, $imgPdf->output());
-                        $oMerger->addPDF($imgTempPath, 'all');
-                        $tempFilesToDelete[] = $imgTempPath;
-                    } else {
-                        $html = "<div style='border:2px solid #198754; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'>
-                                    <h2 style='color:#198754;'>📎 LAMPIRAN BERKAS (".strtoupper($extension).")</h2>
-                                    <p>File pendukung bernama: <b>{$file->file_name}</b></p>
-                                    <p>File ini berformat Excel / Word / Lainnya sehingga tidak dapat ditampilkan sebagai halaman PDF.</p>
-                                    <p><i>Silakan unduh lampiran ini melalui menu detail tagihan di sistem.</i></p>
-                                 </div>";
-                        $infoPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4', 'portrait');
-                        $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
-                        file_put_contents($infoPath, $infoPdf->output());
-                        $oMerger->addPDF($infoPath, 'all');
-                        $tempFilesToDelete[] = $infoPath;
-                    }
-                } else {
-                    $errorHtml = "<div style='border:2px solid red; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'>
-                                    <h2 style='color:red;'>⚠️ FILE FISIK HILANG ⚠️</h2>
-                                    <p>Data lampiran <b>{$file->file_name}</b> tercatat di sistem, tapi file aslinya tidak ditemukan di server.</p>
-                                  </div>";
-                    $errorPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($errorHtml)->setPaper('a4', 'portrait');
-                    $errorTempPath = $tempDir . '/err_notfound_' . uniqid() . '.pdf';
-                    file_put_contents($errorTempPath, $errorPdf->output());
-                    $oMerger->addPDF($errorTempPath, 'all');
-                    $tempFilesToDelete[] = $errorTempPath;
-                }
-            }
-        }
-
-        if ($totalLampiranDiDatabase === 0) {
-            $noDataHtml = "<div style='border: 2px solid orange; padding: 20px; font-family: sans-serif; text-align:center; margin-top:50px;'>
-                            <h2 style='color: orange;'>⚠️ INFO SISTEM ⚠️</h2><p>TIDAK ADA DATA LAMPIRAN untuk Tagihan ini.</p></div>";
-            $noDataPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($noDataHtml)->setPaper('a4', 'portrait');
-            $noDataTempPath = $tempDir . '/err_nodata_' . uniqid() . '.pdf';
-            file_put_contents($noDataTempPath, $noDataPdf->output());
-            $oMerger->addPDF($noDataTempPath, 'all');
-            $tempFilesToDelete[] = $noDataTempPath;
-        }
-
-        $oMerger->merge();
-        $finalPdfOutput = $oMerger->output();
-
-        foreach ($tempFilesToDelete as $trashPath) {
-            if (file_exists($trashPath)) {
-                unlink($trashPath);
-            }
-        }
-
-        $filename = 'BPR_' . ucfirst($type) . '_Lampiran_' . str_replace(['/', '\\'], '_', $bill->bill_number) . '.pdf';
-
-        return response($finalPdfOutput)
-                ->header('Content-Type', 'application/pdf')
-                ->header('Content-Disposition', 'inline; filename="' . $filename . '"');
+        return \App\Services\BprPrintService::stream(
+            'opex',
+            $slug,
+            $request->query('type', 'digital'),
+            'detail',
+            false
+        );
     }
 
-
+    public function printBprWithAttachments(Request $request, $slug)
+    {
+        return \App\Services\BprPrintService::stream(
+            'opex',
+            $slug,
+            $request->query('type', 'digital'),
+            $request->query('format', 'standar'),
+            true
+        );
+    }
 
 
     public function printBprManual($slug) {
@@ -2640,6 +2109,7 @@ class BillRequestController extends Controller
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('bills.pdf_bpr_manual', compact('bill'))->setPaper('a4', 'portrait');
         return $pdf->stream('BPR_Manual_' . str_replace('/', '_', $bill->bill_number) . '.pdf');
     }
+    
 
     public function printBprDigital($slug) {
         $bill = \App\Models\BillRequest::with(['items.item', 'user.department', 'company', 'documentApprovals.role', 'documentApprovals.user'])

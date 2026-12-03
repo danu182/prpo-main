@@ -54,26 +54,22 @@
         @endphp
 
         <div class="flex-wrap gap-2 d-flex">
-            {{-- MEGA DROPDOWN: PILIHAN MENU CETAK (DIGITAL, MANUAL, HYBRID) --}}
+            {{-- MEGA DROPDOWN: CETAK PO & BUNDLE --}}
             @if(!in_array($statusSlug, ['rejected', 'canceled', 'cancelled']))
                 <div class="shadow-sm btn-group">
                     <button class="btn btn-dark fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
-                        <i class="bi bi-printer me-1"></i> Opsi Cetak Dokumen
+                        <i class="bi bi-printer me-1"></i> Cetak PO &amp; Bundle
                     </button>
-                    <button type="button" class="btn btn-dark dropdown-toggle dropdown-toggle-split rounded-end-pill px-3" data-bs-toggle="dropdown" aria-expanded="false">
+                    <button type="button" class="px-3 btn btn-dark dropdown-toggle dropdown-toggle-split rounded-end-pill" data-bs-toggle="dropdown" aria-expanded="false">
                         <span class="visually-hidden">Toggle Dropdown</span>
                     </button>
 
                     <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 450px; max-height: 80vh; overflow-y: auto;">
 
-                        {{-- ================= OPSI 1: DIGITAL (FULL STEMPEL & TTD) ================= --}}
-                        <li><h6 class="dropdown-header text-primary fw-bold fs-6 bg-primary-subtle py-2"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
+                        {{-- ================= OPSI 1: DIGITAL ================= --}}
+                        <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark text-primary me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-primary me-2"></i> Cetak PO + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-grid-1x2 text-success me-2"></i> Cetak BPR Standar (Global)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_standar_attachments', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-success me-2"></i> Cetak BPR Standar (Global) + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_detail', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-warning-emphasis me-2"></i> Cetak BPR Detail (Pajak/Diskon)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_attachments', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-collection text-warning-emphasis me-2"></i> Cetak BPR Detail + Lampiran</a></li>
                         <li>
                             <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
@@ -85,14 +81,10 @@
                             </a>
                         </li>
 
-                        {{-- ================= OPSI 2: MANUAL (KOSONG TOTAL) ================= --}}
-                        <li><h6 class="dropdown-header text-danger fw-bold fs-6 bg-danger-subtle py-2 mt-2"><i class="bi bi-pen me-1"></i> VERSI MANUAL (TTD Basah Penuh)</h6></li>
+                        {{-- ================= OPSI 2: MANUAL ================= --}}
+                        <li><h6 class="py-2 mt-2 dropdown-header text-danger fw-bold fs-6 bg-danger-subtle"><i class="bi bi-pen me-1"></i> VERSI MANUAL (TTD Basah Penuh)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark text-danger me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-danger me-2"></i> Cetak PO + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-grid-1x2 text-danger me-2"></i> Cetak BPR Standar (Global)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_standar_attachments', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-danger me-2"></i> Cetak BPR Standar (Global) + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_detail', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-danger me-2"></i> Cetak BPR Detail (Pajak/Diskon)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_attachments', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-collection text-danger me-2"></i> Cetak BPR Detail + Lampiran</a></li>
                         <li>
                             <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
@@ -104,14 +96,10 @@
                             </a>
                         </li>
 
-                        {{-- ================= OPSI 3: HYBRID (CERDAS) ================= --}}
-                        <li><h6 class="dropdown-header text-success fw-bold fs-6 bg-success-subtle py-2 mt-2"><i class="bi bi-magic me-1"></i> VERSI HYBRID (Gambar Jika Ada)</h6></li>
+                        {{-- ================= OPSI 3: HYBRID ================= --}}
+                        <li><h6 class="py-2 mt-2 dropdown-header text-success fw-bold fs-6 bg-success-subtle"><i class="bi bi-magic me-1"></i> VERSI HYBRID (Gambar Jika Ada)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark text-success me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-success me-2"></i> Cetak PO + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-grid-1x2 text-success me-2"></i> Cetak BPR Standar (Global)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_standar_attachments', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-grid-1x2-fill text-success me-2"></i> Cetak BPR Standar (Global) + Lampiran</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_detail', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-list-columns-reverse text-success me-2"></i> Cetak BPR Detail (Pajak/Diskon)</a></li>
-                        <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_bpr_attachments', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-collection text-success me-2"></i> Cetak BPR Detail + Lampiran</a></li>
                         <li>
                             <a class="dropdown-item fw-bold text-primary bg-light" href="{{ route('po.print_bundle_standar', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank">
                                 <i class="bi bi-layers-fill me-2 text-primary"></i> Cetak BUNDLE (PO + BPR Standar + Lampiran)
@@ -124,6 +112,9 @@
                         </li>
                     </ul>
                 </div>
+
+                {{-- KOMPONEN DROPDOWN BPR TERPUSAT (12 OPSI SERAGAM DENGAN OPEX) --}}
+                <x-bpr-print-dropdown module="po" :slug="$po->po_number" label="Cetak BPR (PO)" />
             @endif
 
             {{-- 2. TOMBOL EDIT PO (Hanya untuk Pembuat PO / Super Admin & Belum Ada Persetujuan Masuk) --}}
@@ -330,7 +321,7 @@
                         </h6>
                         @if(!empty($po->vendor_sub_name))
                             <div class="mb-1">
-                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                                <span class="border badge bg-primary-subtle text-primary border-primary-subtle">
                                     <i class="bi bi-shop me-1"></i> Toko: {{ $po->vendor_sub_name }}
                                 </span>
                             </div>
@@ -704,7 +695,7 @@
                     <p class="mb-0"><u><strong>{{ $creator->name ?? '....................................' }}</strong></u></p>
                     <p class="mb-0 text-muted" style="font-size: 0.75rem;">{{ $creatorRole ? $creatorRole->name : 'Staff / Pembuat' }}</p>
                     <p class="mb-0 text-muted fw-bold" style="font-size: 0.65rem;">{{ $creatorDept ?: '-' }}</p>
-                    <p class="mb-0 text-muted mt-1" style="font-size: 0.7rem;">Tgl: {{ \Carbon\Carbon::parse($po->created_at)->format('d/m/Y') }}</p>
+                    <p class="mt-1 mb-0 text-muted" style="font-size: 0.7rem;">Tgl: {{ \Carbon\Carbon::parse($po->created_at)->format('d/m/Y') }}</p>
                 </div>
 
                 @foreach($approvals as $approval)
@@ -750,12 +741,12 @@
                             <p class="mb-0"><u><strong>{{ $approverName }}</strong></u></p>
                             <p class="mb-0 text-muted" style="font-size: 0.75rem;">{{ $roleName }}</p>
                             <p class="mb-0 text-muted fw-bold" style="font-size: 0.65rem;">{{ $deptName ?: '-' }}</p>
-                            <p class="mb-0 text-muted mt-1" style="font-size: 0.7rem;">Tgl: {{ \Carbon\Carbon::parse($approval->approved_at)->format('d/m/Y') }}</p>
+                            <p class="mt-1 mb-0 text-muted" style="font-size: 0.7rem;">Tgl: {{ \Carbon\Carbon::parse($approval->approved_at)->format('d/m/Y') }}</p>
                         @else
                             <p class="mb-0"><u><strong>....................................</strong></u></p>
                             <p class="mb-0 text-muted" style="font-size: 0.75rem;">{{ $roleName }}</p>
                             <p class="mb-0 text-muted fw-bold" style="font-size: 0.65rem;">{{ $deptName ?: '-' }}</p>
-                            <p class="mb-0 text-muted mt-1" style="font-size: 0.7rem;">Tgl: ........................</p>
+                            <p class="mt-1 mb-0 text-muted" style="font-size: 0.7rem;">Tgl: ........................</p>
                         @endif
                     </div>
                 @endforeach
@@ -766,7 +757,7 @@
                     <p class="mb-0"><u><strong>....................................</strong></u></p>
                     <p class="mb-0 text-muted" style="font-size: 0.75rem;">Cap & Tanda Tangan</p>
                     <p class="mb-0 text-white" style="font-size: 0.65rem;">-</p>
-                    <p class="mb-0 text-muted mt-1" style="font-size: 0.7rem;">Tgl: ........................</p>
+                    <p class="mt-1 mb-0 text-muted" style="font-size: 0.7rem;">Tgl: ........................</p>
                 </div>
             </div>
 
