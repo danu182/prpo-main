@@ -52,7 +52,7 @@ class BprPrintService
     }
 
     /**
-     * Menghasilkan objek DomPDF BPR mentah (untuk digabung ke dalam Bundle PO + BPR).
+     * Menghasilkan objek DomPDF BPR mentah (untuk digabung ke dalam Bundle PO / Invoice).
      */
     public static function renderBprPdf(
         string $module,
@@ -474,7 +474,7 @@ class BprPrintService
     }
 
     /**
-     * Penggabung PDF & Gambar Lampiran (Universal Smart Merger)
+     * Penggabung PDF & Gambar Lampiran (Universal Smart Merger + Auto Cleanup)
      */
     private static function mergeWithAttachments($pdf, array $files, string $downloadFilename)
     {
@@ -483,69 +483,81 @@ class BprPrintService
             mkdir($tempDir, 0777, true);
         }
 
-        $tempMainPath = $tempDir . '/bpr_main_' . uniqid() . '.pdf';
-        file_put_contents($tempMainPath, $pdf->output());
+        // Bersihkan otomatis sisa file temp yang lebih dari 1 jam (jika ada)
+        foreach (glob($tempDir . '/*.pdf') as $oldFile) {
+            if (is_file($oldFile) && (time() - filemtime($oldFile)) > 3600) {
+                @unlink($oldFile);
+            }
+        }
 
-        $merger = PDFMergerFacade::init();
-        $merger->addPDF($tempMainPath, 'all');
-        $tempFiles = [$tempMainPath];
+        $tempFiles = [];
 
-        if (count($files) > 0) {
-            foreach ($files as $file) {
-                $path = $file['path'];
-                $name = $file['name'];
+        try {
+            $tempMainPath = $tempDir . '/bpr_main_' . uniqid() . '.pdf';
+            file_put_contents($tempMainPath, $pdf->output());
+            $tempFiles[] = $tempMainPath;
 
-                if (!file_exists($path)) {
-                    $errPdf  = Pdf::loadHTML("<div style='border:2px solid #dc3545;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#dc3545;'>File Fisik Tidak Ditemukan</h3><p>Lampiran <b>{$name}</b> tidak ditemukan di server.</p></div>")->setPaper('a4', 'portrait');
-                    $errPath = $tempDir . '/err_' . uniqid() . '.pdf';
-                    file_put_contents($errPath, $errPdf->output());
-                    $merger->addPDF($errPath, 'all');
-                    $tempFiles[] = $errPath;
-                    continue;
-                }
+            $merger = PDFMergerFacade::init();
+            $merger->addPDF($tempMainPath, 'all');
 
-                $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            if (count($files) > 0) {
+                foreach ($files as $file) {
+                    $path = $file['path'];
+                    $name = $file['name'];
 
-                if ($ext === 'pdf') {
-                    try {
-                        $fpdi = new \setasign\Fpdi\Fpdi();
-                        $fpdi->setSourceFile($path);
-                        $merger->addPDF($path, 'all');
-                    } catch (\Exception $e) {
-                        $infoPdf  = Pdf::loadHTML("<div style='border:2px solid #0d6efd;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#0d6efd;'>Lampiran PDF Terenkripsi</h3><p>Berkas: <b>{$name}</b></p><p>Silakan unduh file asli langsung melalui sistem.</p></div>")->setPaper('a4', 'portrait');
-                        $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
-                        file_put_contents($infoPath, $infoPdf->output());
-                        $merger->addPDF($infoPath, 'all');
-                        $tempFiles[] = $infoPath;
+                    if (!file_exists($path)) {
+                        $errPdf  = Pdf::loadHTML("<div style='border:2px solid #dc3545;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#dc3545;'>File Fisik Tidak Ditemukan</h3><p>Lampiran <b>{$name}</b> tidak ditemukan di server.</p></div>")->setPaper('a4', 'portrait');
+                        $errPath = $tempDir . '/err_' . uniqid() . '.pdf';
+                        file_put_contents($errPath, $errPdf->output());
+                        $merger->addPDF($errPath, 'all');
+                        $tempFiles[] = $errPath;
+                        continue;
                     }
-                } elseif (in_array($ext, ['jpg', 'jpeg', 'png'])) {
-                    $base64 = 'data:' . mime_content_type($path) . ';base64,' . base64_encode(file_get_contents($path));
-                    $imgPdf = Pdf::loadHTML("<html><body style='margin:0;padding:20px;text-align:center;'><div style='font-family:sans-serif;font-size:10pt;color:#64748b;margin-bottom:10px;'>Lampiran: {$name}</div><img src='{$base64}' style='max-width:100%;max-height:980px;object-fit:contain;'></body></html>")->setPaper('a4', 'portrait');
-                    $imgPath = $tempDir . '/img_' . uniqid() . '.pdf';
-                    file_put_contents($imgPath, $imgPdf->output());
-                    $merger->addPDF($imgPath, 'all');
-                    $tempFiles[] = $imgPath;
+
+                    $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+                    if ($ext === 'pdf') {
+                        try {
+                            $fpdi = new \setasign\Fpdi\Fpdi();
+                            $fpdi->setSourceFile($path);
+                            $merger->addPDF($path, 'all');
+                        } catch (\Exception $e) {
+                            $infoPdf  = Pdf::loadHTML("<div style='border:2px solid #0d6efd;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#0d6efd;'>Lampiran PDF Terenkripsi</h3><p>Berkas: <b>{$name}</b></p><p>Silakan unduh file asli langsung melalui sistem.</p></div>")->setPaper('a4', 'portrait');
+                            $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
+                            file_put_contents($infoPath, $infoPdf->output());
+                            $merger->addPDF($infoPath, 'all');
+                            $tempFiles[] = $infoPath;
+                        }
+                    } elseif (in_array($ext, ['jpg', 'jpeg', 'png'])) {
+                        $base64  = 'data:' . mime_content_type($path) . ';base64,' . base64_encode(file_get_contents($path));
+                        $imgPdf  = Pdf::loadHTML("<html><body style='margin:0;padding:20px;text-align:center;'><div style='font-family:sans-serif;font-size:10pt;color:#64748b;margin-bottom:10px;'>Lampiran: {$name}</div><img src='{$base64}' style='max-width:100%;max-height:980px;object-fit:contain;'></body></html>")->setPaper('a4', 'portrait');
+                        $imgPath = $tempDir . '/img_' . uniqid() . '.pdf';
+                        file_put_contents($imgPath, $imgPdf->output());
+                        $merger->addPDF($imgPath, 'all');
+                        $tempFiles[] = $imgPath;
+                    }
+                }
+            } else {
+                $emptyPdf  = Pdf::loadHTML("<div style='border:2px solid #f59e0b;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#d97706;'>Tidak Ada Lampiran</h3><p>Dokumen ini belum memiliki file lampiran di server.</p></div>")->setPaper('a4', 'portrait');
+                $emptyPath = $tempDir . '/empty_' . uniqid() . '.pdf';
+                file_put_contents($emptyPath, $emptyPdf->output());
+                $merger->addPDF($emptyPath, 'all');
+                $tempFiles[] = $emptyPath;
+            }
+
+            $merger->merge();
+            $finalOutput = $merger->output();
+
+            return response($finalOutput)
+                ->header('Content-Type', 'application/pdf')
+                ->header('Content-Disposition', "inline; filename=\"{$downloadFilename}\"");
+        } finally {
+            // Dijamin tetap dieksekusi meskipun terjadi error di tengah proses!
+            foreach ($tempFiles as $tmp) {
+                if (file_exists($tmp)) {
+                    @unlink($tmp);
                 }
             }
-        } else {
-            $emptyPdf  = Pdf::loadHTML("<div style='border:2px solid #f59e0b;padding:24px;text-align:center;font-family:sans-serif;margin-top:40px;'><h3 style='color:#d97706;'>Tidak Ada Lampiran</h3><p>Dokumen ini belum memiliki file lampiran di server.</p></div>")->setPaper('a4', 'portrait');
-            $emptyPath = $tempDir . '/empty_' . uniqid() . '.pdf';
-            file_put_contents($emptyPath, $emptyPdf->output());
-            $merger->addPDF($emptyPath, 'all');
-            $tempFiles[] = $emptyPath;
         }
-
-        $merger->merge();
-        $output = $merger->output();
-
-        foreach ($tempFiles as $tmp) {
-            if (file_exists($tmp)) {
-                @unlink($tmp);
-            }
-        }
-
-        return response($output)
-            ->header('Content-Type', 'application/pdf')
-            ->header('Content-Disposition', "inline; filename=\"{$downloadFilename}\"");
     }
 }

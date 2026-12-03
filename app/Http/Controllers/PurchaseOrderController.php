@@ -2115,87 +2115,101 @@ class PurchaseOrderController extends Controller
         $extraDiscounts  = DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->get();
         $hasBeenApproved = $po->approvals->where('status', 'APPROVED')->isNotEmpty();
 
-        // 1. Render PDF PO
-        $poPdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('po.print_pdf', compact('po', 'charges', 'extraDiscounts', 'hasBeenApproved', 'type'))
-            ->setPaper('A4', 'portrait');
-
-        // 2. Render PDF BPR dari Template Master Terpusat (prints/bpr.blade.php)
-        $bprPdf = \App\Services\BprPrintService::renderBprPdf('po', $slug, $type, $bprFormat);
-
         $tempDir = storage_path('app/public/temp_pdf');
         if (!file_exists($tempDir)) {
             mkdir($tempDir, 0777, true);
         }
 
-        $poPath  = $tempDir . '/bundle_po_' . $po->id . '_' . uniqid() . '.pdf';
-        $bprPath = $tempDir . '/bundle_bpr_' . $po->id . '_' . uniqid() . '.pdf';
-        file_put_contents($poPath, $poPdf->output());
-        file_put_contents($bprPath, $bprPdf->output());
+        // Bersihkan otomatis sisa file temp yang lebih dari 1 jam (jika ada)
+        foreach (glob($tempDir . '/*.pdf') as $oldFile) {
+            if (is_file($oldFile) && (time() - filemtime($oldFile)) > 3600) {
+                @unlink($oldFile);
+            }
+        }
 
-        $oMerger = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
-        $oMerger->addPDF($poPath, 'all');
-        $oMerger->addPDF($bprPath, 'all');
-        $tempFilesToDelete = [$poPath, $bprPath];
+        $tempFilesToDelete = [];
 
-        // 3. Gabungkan Lampiran Header & Item PO
-        $allAttachments = [];
-        if ($po->attachments) {
-            foreach ($po->attachments as $att) {
+        try {
+            // 1. Render PDF PO
+            $poPdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('po.print_pdf', compact('po', 'charges', 'extraDiscounts', 'hasBeenApproved', 'type'))
+                ->setPaper('A4', 'portrait');
+
+            // 2. Render PDF BPR dari Template Master Terpusat (prints/bpr.blade.php)
+            $bprPdf = \App\Services\BprPrintService::renderBprPdf('po', $slug, $type, $bprFormat);
+
+            $poPath  = $tempDir . '/bundle_po_' . $po->id . '_' . uniqid() . '.pdf';
+            $bprPath = $tempDir . '/bundle_bpr_' . $po->id . '_' . uniqid() . '.pdf';
+            file_put_contents($poPath, $poPdf->output());
+            file_put_contents($bprPath, $bprPdf->output());
+
+            $tempFilesToDelete[] = $poPath;
+            $tempFilesToDelete[] = $bprPath;
+
+            $oMerger = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
+            $oMerger->addPDF($poPath, 'all');
+            $oMerger->addPDF($bprPath, 'all');
+
+            // 3. Gabungkan Lampiran Header & Item PO
+            $allAttachments = [];
+            if ($po->attachments) {
+                foreach ($po->attachments as $att) {
+                    $allAttachments[] = $att;
+                }
+            }
+            $poItemIds       = $po->items->pluck('id')->toArray();
+            $itemAttachments = DB::table('purchase_order_item_attachments')->whereIn('purchase_order_item_id', $poItemIds)->get();
+            foreach ($itemAttachments as $att) {
                 $allAttachments[] = $att;
             }
-        }
-        $poItemIds       = $po->items->pluck('id')->toArray();
-        $itemAttachments = DB::table('purchase_order_item_attachments')->whereIn('purchase_order_item_id', $poItemIds)->get();
-        foreach ($itemAttachments as $att) {
-            $allAttachments[] = $att;
-        }
 
-        foreach ($allAttachments as $file) {
-            $finalFilePath = storage_path('app/public/' . ltrim($file->file_path, '/'));
-            if (!file_exists($finalFilePath)) {
-                continue;
-            }
-
-            $extension = strtolower(pathinfo($finalFilePath, PATHINFO_EXTENSION));
-            if ($extension === 'pdf') {
-                try {
-                    $fpdi = new \setasign\Fpdi\Fpdi();
-                    $fpdi->setSourceFile($finalFilePath);
-                    $oMerger->addPDF($finalFilePath, 'all');
-                } catch (\Exception $e) {
-                    $html     = "<div style='border:2px solid #0d6efd; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'><h2 style='color:#0d6efd;'>LAMPIRAN PDF TERENKRIPSI</h2><p>File: <b>{$file->file_name}</b> tidak bisa digabung otomatis. Silakan unduh manual.</p></div>";
-                    $infoPdf  = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4', 'portrait');
-                    $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
-                    file_put_contents($infoPath, $infoPdf->output());
-                    $oMerger->addPDF($infoPath, 'all');
-                    $tempFilesToDelete[] = $infoPath;
+            foreach ($allAttachments as $file) {
+                $finalFilePath = storage_path('app/public/' . ltrim($file->file_path, '/'));
+                if (!file_exists($finalFilePath)) {
+                    continue;
                 }
-            } elseif (in_array($extension, ['jpg', 'jpeg', 'png'])) {
-                $base64Src   = 'data:' . mime_content_type($finalFilePath) . ';base64,' . base64_encode(file_get_contents($finalFilePath));
-                $imgPdf      = \Barryvdh\DomPDF\Facade\Pdf::loadHTML("<html><head><style>@page{margin:0px;} body{margin:0;padding:20px;text-align:center;} img{max-width:100%;max-height:1050px;}</style></head><body><img src='{$base64Src}'></body></html>")->setPaper('a4', 'portrait');
-                $imgTempPath = $tempDir . '/img_' . uniqid() . '.pdf';
-                file_put_contents($imgTempPath, $imgPdf->output());
-                $oMerger->addPDF($imgTempPath, 'all');
-                $tempFilesToDelete[] = $imgTempPath;
+
+                $extension = strtolower(pathinfo($finalFilePath, PATHINFO_EXTENSION));
+                if ($extension === 'pdf') {
+                    try {
+                        $fpdi = new \setasign\Fpdi\Fpdi();
+                        $fpdi->setSourceFile($finalFilePath);
+                        $oMerger->addPDF($finalFilePath, 'all');
+                    } catch (\Exception $e) {
+                        $html     = "<div style='border:2px solid #0d6efd; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'><h2 style='color:#0d6efd;'>LAMPIRAN PDF TERENKRIPSI</h2><p>File: <b>{$file->file_name}</b> tidak bisa digabung otomatis. Silakan unduh manual.</p></div>";
+                        $infoPdf  = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4', 'portrait');
+                        $infoPath = $tempDir . '/info_' . uniqid() . '.pdf';
+                        file_put_contents($infoPath, $infoPdf->output());
+                        $oMerger->addPDF($infoPath, 'all');
+                        $tempFilesToDelete[] = $infoPath;
+                    }
+                } elseif (in_array($extension, ['jpg', 'jpeg', 'png'])) {
+                    $base64Src   = 'data:' . mime_content_type($finalFilePath) . ';base64,' . base64_encode(file_get_contents($finalFilePath));
+                    $imgPdf      = \Barryvdh\DomPDF\Facade\Pdf::loadHTML("<html><head><style>@page{margin:0px;} body{margin:0;padding:20px;text-align:center;} img{max-width:100%;max-height:1050px;}</style></head><body><img src='{$base64Src}'></body></html>")->setPaper('a4', 'portrait');
+                    $imgTempPath = $tempDir . '/img_' . uniqid() . '.pdf';
+                    file_put_contents($imgTempPath, $imgPdf->output());
+                    $oMerger->addPDF($imgTempPath, 'all');
+                    $tempFilesToDelete[] = $imgTempPath;
+                }
+            }
+
+            $oMerger->merge();
+            $finalPdfOutput = $oMerger->output();
+
+            $formatTag = $bprFormat === 'detail' ? 'DTL' : 'STD';
+            $typeTag   = ucfirst($type);
+            $safePo    = str_replace(['/', '\\'], '_', $po->po_number);
+
+            return response($finalPdfOutput)
+                ->header('Content-Type', 'application/pdf')
+                ->header('Content-Disposition', "inline; filename=\"BUNDLE_PO_BPR_{$formatTag}_{$typeTag}_{$safePo}.pdf\"");
+        } finally {
+            // Dijamin tetap dieksekusi meskipun terjadi error di tengah proses!
+            foreach ($tempFilesToDelete as $trashPath) {
+                if (file_exists($trashPath)) {
+                    @unlink($trashPath);
+                }
             }
         }
-
-        $oMerger->merge();
-        $finalPdfOutput = $oMerger->output();
-
-        foreach ($tempFilesToDelete as $trashPath) {
-            if (file_exists($trashPath)) {
-                @unlink($trashPath);
-            }
-        }
-
-        $formatTag = $bprFormat === 'detail' ? 'DTL' : 'STD';
-        $typeTag   = ucfirst($type);
-        $safePo    = str_replace(['/', '\\'], '_', $po->po_number);
-
-        return response($finalPdfOutput)
-            ->header('Content-Type', 'application/pdf')
-            ->header('Content-Disposition', "inline; filename=\"BUNDLE_PO_BPR_{$formatTag}_{$typeTag}_{$safePo}.pdf\"");
     }
 
     // =========================================================================
