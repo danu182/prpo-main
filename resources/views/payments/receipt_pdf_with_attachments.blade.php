@@ -6,7 +6,7 @@
     <style>
         body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 10pt; color: #333; margin: 0; padding: 20px; }
 
-        /* 🔥 Watermark Lunas 🔥 */
+        /* Watermark Lunas */
         .watermark { position: fixed; top: 35%; left: 10%; width: 80%; text-align: center; font-size: 80pt; font-weight: bold; text-transform: uppercase; color: rgba(34, 197, 94, 0.08); transform: rotate(-30deg); z-index: -1000; }
 
         /* Header Modern */
@@ -25,7 +25,7 @@
         /* Kotak Nominal Mewah */
         .amount-container { margin-top: 20px; margin-bottom: 50px; text-align: right; }
         .amount-box { display: inline-block; background-color: #f0fdf4; border: 2px solid #22c55e; padding: 15px 40px; font-size: 24pt; font-weight: 900; color: #16a34a; border-radius: 8px; box-shadow: 4px 4px 0px rgba(34, 197, 94, 0.2); }
-        .amount-label { display: block; font-size: 10pt; color: #15803d; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; text-align: right; margin-right: 5px; font-weight: bold;}
+        .amount-label { display: block; font-size: 10pt; color: #15803d; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; text-align: right; margin-right: 5px; font-weight: bold; }
 
         /* Area Tanda Tangan Ganda */
         .signature-table { width: 100%; margin-top: 50px; text-align: center; table-layout: fixed; }
@@ -75,6 +75,9 @@
             <td class="separator">:</td>
             <td class="value">
                 {{ $payment->paymentMethod->name ?? '-' }}
+                @if(!empty($payment->bank_name))
+                    <span style="color: #0d6efd; font-weight: bold;"> ({{ $payment->bank_name }})</span>
+                @endif
                 @if($payment->transaction_reference)
                     <span style="background-color: #e2e8f0; padding: 3px 10px; border-radius: 4px; font-size: 8pt; margin-left: 10px; font-weight: bold; color: #475569;">Ref: {{ $payment->transaction_reference }}</span>
                 @endif
@@ -101,7 +104,7 @@
             <td>
                 <p style="margin-bottom: 10px; font-weight: bold; color: #475569;">Penerima (Vendor),</p>
                 <div class="sign-line">{{ $payment->billRequest->vendor_name ?? '-' }}</div>
-                <p class="sign-role">Tanda Tangan & Cap Perusahaan</p>
+                <p class="sign-role">Tanda Tangan &amp; Cap Perusahaan</p>
             </td>
             <td>
                 <p style="margin-bottom: 10px; font-weight: bold; color: #475569;">Pembayar (Finance),</p>
@@ -111,50 +114,59 @@
         </tr>
     </table>
 
-
-
     {{-- ========================================================================= --}}
-    {{-- 🔥 HALAMAN BARU KHUSUS UNTUK LAMPIRAN BUKTI BAYAR 🔥 --}}
+    {{-- HALAMAN LAMPIRAN BUKTI BAYAR (MENYATU DENGAN STATUS KOMPRESI PDF)          --}}
     {{-- ========================================================================= --}}
     @if(isset($payment->attachments) && $payment->attachments->count() > 0)
 
         <div style="page-break-before: always;"></div>
 
         <div style="font-family: sans-serif;">
-            <h3 style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px;">
+            <h3 style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 20px;">
                 LAMPIRAN BUKTI PEMBAYARAN
             </h3>
 
             @foreach($payment->attachments as $attachment)
                 @php
-                    $ext = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
+                    $ext        = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
+                    $statusInfo = $attachmentStatus[$attachment->id] ?? null;
+                    $state      = $statusInfo['status'] ?? 'merged';
+                    $isWarning  = in_array($state, ['compressed', 'missing']);
                 @endphp
 
                 @if(in_array($ext, ['jpg', 'jpeg', 'png']))
-                    <div style="margin-bottom: 30px; text-align: center;">
-                        <p style="font-weight: bold; font-size: 10pt; text-align: left;">
+                    <div style="margin-bottom: 30px; text-align: center; page-break-inside: avoid;">
+                        <p style="font-weight: bold; font-size: 10pt; text-align: left; margin-bottom: 8px;">
                             Nama File: {{ $attachment->file_name ?? 'Bukti Transfer' }}
                         </p>
                         @php
-                            $imagePath = public_path('storage/' . $attachment->file_path);
+                            $imagePath = storage_path('app/public/' . ltrim($attachment->file_path, '/'));
+                            if (!file_exists($imagePath)) {
+                                $imagePath = public_path('storage/' . ltrim($attachment->file_path, '/'));
+                            }
+
                             $imageData = '';
                             if (file_exists($imagePath)) {
-                                $data = file_get_contents($imagePath);
-                                $imageData = 'data:image/' . $ext . ';base64,' . base64_encode($data);
+                                $mime      = mime_content_type($imagePath) ?: ('image/' . $ext);
+                                $imageData = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($imagePath));
                             }
                         @endphp
 
                         @if($imageData)
-                            <img src="{{ $imageData }}" style="max-width: 100%; max-height: 800px; border: 1px solid #ccc; padding: 5px;">
+                            <img src="{{ $imageData }}" style="max-width: 100%; max-height: 760px; border: 1px solid #cbd5e1; padding: 5px; border-radius: 6px;">
                         @else
-                            <p style="color: red;">[Gambar tidak ditemukan]</p>
+                            <div style="padding: 12px; background-color: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 6px; text-align: left;">
+                                <strong>[Gambar tidak ditemukan di server]</strong>
+                            </div>
                         @endif
                     </div>
                 @else
-                    <div style="margin-bottom: 15px; padding: 10px; background-color: #f8f9fa; border: 1px solid #ddd;">
-                        <p><strong>File:</strong> {{ $attachment->file_name ?? $attachment->file_path }}</p>
-                        <p style="font-size: 9pt; color: green; font-weight: bold;">
-                            <em>*Dokumen PDF ini telah digabungkan secara otomatis di halaman akhir kuitansi ini.*</em>
+                    <div style="margin-bottom: 14px; padding: 14px 16px; background-color: {{ $isWarning ? '#fffbeb' : '#f0fdf4' }}; border: 1px solid {{ $isWarning ? '#f59e0b' : '#bbf7d0' }}; border-left: 4px solid {{ $isWarning ? '#d97706' : '#16a34a' }}; border-radius: 6px; page-break-inside: avoid;">
+                        <p style="margin: 0 0 6px 0; font-size: 10pt; color: #0f172a;">
+                            <strong>File:</strong> {{ $attachment->file_name ?? basename($attachment->file_path) }}
+                        </p>
+                        <p style="margin: 0; font-size: 9pt; color: {{ $isWarning ? '#b45309' : '#15803d' }}; font-weight: bold; line-height: 1.5;">
+                            <em>*{{ $statusInfo['message'] ?? 'Dokumen PDF ini telah digabungkan secara otomatis di halaman akhir kuitansi ini.' }}*</em>
                         </p>
                     </div>
                 @endif

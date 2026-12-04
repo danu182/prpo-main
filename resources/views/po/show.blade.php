@@ -17,19 +17,17 @@
     /* Menyembunyikan elemen UI saat dicetak (Ctrl+P) */
     @media print {
         body { background-color: white !important; }
-        .navbar, .btn, .nav, footer { display: none !important; }
+        .navbar, .btn, .nav, footer, #sidebar { display: none !important; }
         #printable-area { box-shadow: none !important; border: none !important; }
-        .container { max-width: 100% !important; padding: 0 !important; }
+        .container-fluid { max-width: 100% !important; padding: 0 !important; }
         .d-print-none { display: none !important; }
+        .col-xl-8 { width: 100% !important; flex: 0 0 100% !important; max-width: 100% !important; }
     }
 
     /* Tambahan CSS untuk Timeline */
     .timeline-item:last-child {
         border-start-color: transparent !important;
         padding-bottom: 0 !important;
-    }
-    .d-print-none {
-        display: block;
     }
 </style>
 @endpush
@@ -38,13 +36,15 @@
 <div class="pb-5 container-fluid text-dark">
 
     {{-- HEADER HALAMAN & TOMBOL AKSI --}}
-    <div class="flex-wrap gap-3 mb-4 d-flex justify-content-between align-items-center">
+    <div class="flex-wrap gap-3 mb-4 d-flex justify-content-between align-items-center d-print-none">
         <div>
             <h4 class="mb-0 fw-bold text-dark">
                 <i class="bi bi-file-earmark-text-fill me-2 text-primary"></i> Detail Purchase Order
             </h4>
             <div class="mt-1 text-muted small">
-                <a href="{{ route('po.index') }}" class="text-decoration-none text-muted"><i class="bi bi-arrow-left"></i> Kembali ke Daftar PO</a>
+                <a href="{{ route('po.index') }}" class="text-decoration-none text-muted">
+                    <i class="bi bi-arrow-left me-1"></i> Kembali ke Daftar PO
+                </a>
             </div>
         </div>
 
@@ -53,10 +53,8 @@
             $statusSlug = strtolower(optional($po->status)->slug ?? 'draft');
         @endphp
 
-        <div class="flex-wrap gap-2 d-flex">
-            {{-- MEGA DROPDOWN: CETAK PO & BUNDLE --}}
-            <div class="flex-wrap gap-2 d-flex">
-            {{-- MEGA DROPDOWN: CETAK PO & BUNDLE --}}
+        <div class="flex-wrap gap-2 d-flex align-items-center">
+            {{-- 1. MEGA DROPDOWN: CETAK PO & BUNDLE --}}
             @if(!in_array($statusSlug, ['rejected', 'canceled', 'cancelled']))
                 <div class="shadow-sm btn-group">
                     <button class="btn btn-primary fw-bold rounded-start-pill" type="button" style="pointer-events: none;">
@@ -67,8 +65,7 @@
                     </button>
 
                     <ul class="mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="width: 440px; max-height: 80vh; overflow-y: auto;">
-
-                        {{-- ================= OPSI 1: DIGITAL ================= --}}
+                        {{-- OPSI 1: DIGITAL --}}
                         <li><h6 class="py-2 dropdown-header text-primary fw-bold fs-6 bg-primary-subtle"><i class="bi bi-laptop me-1"></i> VERSI DIGITAL (TTD/Stempel Otomatis)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark text-primary me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'digital']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-primary me-2"></i> Cetak PO + Lampiran</a></li>
@@ -83,7 +80,7 @@
                             </a>
                         </li>
 
-                        {{-- ================= OPSI 2: MANUAL ================= --}}
+                        {{-- OPSI 2: MANUAL --}}
                         <li><h6 class="py-2 mt-2 dropdown-header text-danger fw-bold fs-6 bg-danger-subtle"><i class="bi bi-pen me-1"></i> VERSI MANUAL (TTD Basah Penuh)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark text-danger me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'manual']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-danger me-2"></i> Cetak PO + Lampiran</a></li>
@@ -98,7 +95,7 @@
                             </a>
                         </li>
 
-                        {{-- ================= OPSI 3: HYBRID ================= --}}
+                        {{-- OPSI 3: HYBRID --}}
                         <li><h6 class="py-2 mt-2 dropdown-header text-success fw-bold fs-6 bg-success-subtle"><i class="bi bi-magic me-1"></i> VERSI HYBRID (Gambar Jika Ada)</h6></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark text-success me-2"></i> Cetak PO Standar</a></li>
                         <li><a class="py-2 dropdown-item fw-medium" href="{{ route('po.print_complete', ['slug' => $po->po_number, 'type' => 'hybrid']) }}" target="_blank"><i class="bi bi-file-earmark-plus text-success me-2"></i> Cetak PO + Lampiran</a></li>
@@ -119,7 +116,7 @@
                 <x-bpr-print-dropdown module="po" :slug="$po->po_number" label="Cetak BPR (PO)" />
             @endif
 
-            {{-- 2. TOMBOL EDIT PO (Hanya untuk Pembuat PO / Super Admin & Belum Ada Persetujuan Masuk) --}}
+            {{-- 2. TOMBOL EDIT PO --}}
             @if(in_array($statusSlug, ['draft', '', 'pending_approval', 'rejected']))
                 @if(auth()->id() == $po->created_by || auth()->user()->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']))
                     @if(!$hasBeenPartiallyApproved)
@@ -136,7 +133,7 @@
                 @endif
             @endif
 
-            {{-- 3. TOMBOL AJUKAN APPROVAL (SIMPLE) --}}
+            {{-- 3. TOMBOL AJUKAN APPROVAL --}}
             @if(in_array($statusSlug, ['draft', '', 'rejected']))
                 <form action="{{ route('po.submit_approval', $po->po_number) }}" method="POST" class="d-inline" id="formSubmitApproval">
                     @csrf
@@ -264,7 +261,6 @@
                 </form>
             @endif
         </div>
-
     </div>
 
     {{-- ========================================================================= --}}
@@ -273,7 +269,7 @@
     <div class="overflow-hidden border-0 shadow card rounded-4" id="printable-area">
         <div class="p-2 bg-primary"></div>
 
-        <div class="p-5 card-body">
+        <div class="p-4 p-md-5 card-body">
             {{-- KOP SURAT PO --}}
             <div class="pb-4 mb-5 row border-bottom">
                 <div class="col-sm-6">
@@ -301,7 +297,7 @@
                     $companyEmail = optional($po->company)->email ?? optional(optional($po->purchaseRequest)->company)->email ?? 'info@perusahaan.com';
                     $companyPhone = optional($po->company)->phone ?? optional(optional($po->purchaseRequest)->company)->phone ?? '-';
                 @endphp
-                <div class="col-sm-6 text-end">
+                <div class="mt-3 col-sm-6 text-sm-end mt-sm-0">
                     <h3 class="mb-1 fw-bold text-dark">{{ $companyName }}</h3>
                     <div class="text-muted small">
                         {!! nl2br(e($companyAddr)) !!}<br>
@@ -311,10 +307,10 @@
             </div>
 
             {{-- INFORMASI VENDOR & PENGIRIMAN --}}
-            <div class="mb-5 row">
-                <div class="col-sm-5">
+            <div class="mb-5 row g-3">
+                <div class="col-md-5">
                     <h6 class="mb-3 fw-bold text-muted text-uppercase"><i class="bi bi-building me-1"></i> Vendor (Kepada):</h6>
-                    <div class="p-3 border bg-light rounded-3">
+                    <div class="p-3 border bg-light rounded-3 h-100">
                         <h6 class="mb-1 fw-bold">
                             {{ optional($po->vendor)->name ?? $po->vendor_name ?? 'N/A' }}
                             @if(!empty($po->vendor_sub_name))
@@ -335,17 +331,17 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-sm-4">
+                <div class="col-md-4">
                     <h6 class="mb-3 fw-bold text-muted text-uppercase"><i class="bi bi-truck me-1"></i> Kirim Ke (Ship To):</h6>
                     <div class="p-3 border small text-muted rounded-3 h-100">
                         {!! nl2br(e($po->shipping_address ?? 'Sesuai alamat perusahaan')) !!}
                     </div>
                 </div>
 
-                <div class="col-sm-3">
+                <div class="col-md-3">
                     <div class="mb-3 d-flex justify-content-between align-items-center">
                         <h6 class="mb-0 fw-bold text-muted text-uppercase"><i class="bi bi-info-circle me-1"></i> Detail Pembayaran:</h6>
-                        @if(auth()->id() == $po->created_by || auth()->user()->hasAnyRole(['Super Admin', 'super-admin']))
+                        @if(auth()->id() == $po->created_by || auth()->user()->hasAnyRole(['Super Admin', 'super-admin', 'Super Administrator']))
                             <button class="p-0 btn btn-link text-primary text-decoration-none small fw-bold" data-bs-toggle="modal" data-bs-target="#modalEditBilling">
                                 <i class="bi bi-pencil-square"></i> Isi / Edit
                             </button>
@@ -359,40 +355,6 @@
                         <hr class="my-2 border-secondary-subtle">
                         <strong class="text-dark">No. Invoice:</strong> <span class="text-primary fw-bold">{{ $po->invoice_number ?? '-' }}</span><br>
                         <strong class="text-dark">No. Rekening:</strong> <span class="text-success fw-bold">{{ $po->account_number ?? '-' }}</span>
-                    </div>
-
-                    {{-- MODAL KHUSUS EDIT INVOICE & REKENING --}}
-                    <div class="modal fade" id="modalEditBilling" tabindex="-1">
-                        <div class="modal-dialog modal-dialog-centered">
-                            <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4 text-start">
-                                <form action="{{ route('po.update_billing', $po->po_number) }}" method="POST">
-                                    @csrf
-                                    <div class="py-3 text-white border-0 modal-header bg-primary">
-                                        <h6 class="mb-0 modal-title fw-bold"><i class="bi bi-receipt me-2"></i>Lengkapi Data Penagihan</h6>
-                                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                                    </div>
-                                    <div class="p-4 modal-body bg-light">
-                                        <div class="mb-3 alert alert-info small border-info-subtle">
-                                            <i class="bi bi-info-circle-fill me-1"></i> Data ini dapat diedit kapan saja dan <strong>tidak akan</strong> mereset persetujuan atasan.
-                                        </div>
-                                        <div class="mb-3">
-                                            <label class="form-label fw-bold text-dark small">Nomor Invoice</label>
-                                            <input type="text" name="invoice_number" class="shadow-sm form-control border-primary-subtle fw-bold text-primary" value="{{ $po->invoice_number }}" placeholder="Contoh: INV/2026/08/001">
-                                        </div>
-                                        <div class="mb-3">
-                                            <label class="form-label fw-bold text-dark small">Nomor Rekening (Account No)</label>
-                                            <input type="text" name="account_number" class="shadow-sm form-control border-success-subtle fw-bold text-success" value="{{ $po->account_number }}" placeholder="Contoh: BCA - 1234567890 a.n Vendor">
-                                        </div>
-                                    </div>
-                                    <div class="p-3 bg-white modal-footer border-top">
-                                        <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
-                                        <button type="submit" class="px-4 text-white shadow-sm btn btn-primary rounded-pill fw-bold">
-                                            <i class="bi bi-save me-1"></i> Simpan Data
-                                        </button>
-                                    </div>
-                                </form>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -422,7 +384,6 @@
                     <tbody>
                         @forelse($po->items as $index => $item)
                             @php
-                                // --- LOGIKA PERHITUNGAN QTY ---
                                 $qtyPesan = (float) ($item->qty ?? $item->qty_ordered ?? 0);
                                 if ($qtyPesan <= 0) $qtyPesan = 1;
 
@@ -430,7 +391,6 @@
                                 $qtySisa = $qtyPesan - $qtyTerima;
                                 if($qtySisa < 0) $qtySisa = 0;
 
-                                // --- LOGIKA HARGA & PAJAK ---
                                 $hargaSatuan = (float) ($item->unit_price ?? $item->price ?? 0);
                                 $subtotalDB = (float) ($item->subtotal ?? $item->total_price ?? 0);
 
@@ -451,7 +411,6 @@
                                 $calcTotalDiscount += $diskon;
                                 $calcTotalTax += $pajak;
 
-                                // --- LOGIKA UOM ---
                                 $masterItem = $item->item;
                                 $baseUomName = optional(optional($masterItem)->uom)->name ?? 'UNIT';
                                 $tampilanSatuanLengkap = strtoupper($baseUomName);
@@ -480,8 +439,7 @@
                                             $tampilanSatuanLengkap = strtoupper(preg_replace('/ \[PR\]/i', '', $uomStr));
                                         }
                                     }
-                                }
-                                else if (!empty($item->uom_id) && optional($masterItem)->itemUoms) {
+                                } elseif (!empty($item->uom_id) && optional($masterItem)->itemUoms) {
                                     $altUom = collect($masterItem->itemUoms)->where('id', $item->uom_id)->first()
                                            ?? collect($masterItem->itemUoms)->where('uom_id', $item->uom_id)->first();
                                     if ($altUom && (float)$altUom->conversion_qty > 1) {
@@ -489,7 +447,6 @@
                                     }
                                 }
 
-                                // --- LOGIKA NAMA ALTERNATIF / CUSTOM vs MASTER ---
                                 $masterName  = optional($masterItem)->name;
                                 $customName  = trim((string) ($item->item_name ?? ''));
                                 $displayName = $customName !== '' ? $customName : ($masterName ?? 'Item Tidak Ditemukan');
@@ -499,7 +456,6 @@
                             <tr>
                                 <td class="text-center fw-bold text-muted">{{ $index + 1 }}</td>
 
-                                {{-- IDENTITAS BARANG --}}
                                 <td>
                                     <span class="px-2 py-1 mb-2 border badge bg-secondary-subtle text-secondary border-secondary-subtle font-monospace d-inline-block">
                                         {{ optional($item->item)->code ?? 'SKU-UNKNOWN' }}
@@ -532,7 +488,6 @@
                                     @endif
                                 </td>
 
-                                {{-- KOLOM QTY PESAN --}}
                                 <td class="text-center bg-white border-start">
                                     <div class="fw-bolder text-dark fs-6">{{ $qtyPesan }}</div>
                                     <div class="mt-1 badge bg-primary-subtle text-primary text-wrap lh-sm" style="font-size: 0.70rem; min-width: 80px;">
@@ -540,7 +495,6 @@
                                     </div>
                                 </td>
 
-                                {{-- KOLOM SUDAH DITERIMA (GR) --}}
                                 <td class="text-center bg-success-subtle text-success">
                                     <div class="fw-bolder fs-5">{{ $qtyTerima }}</div>
                                     <div class="mt-1 small fw-bold text-wrap lh-sm" style="font-size: 0.65rem;">
@@ -548,7 +502,6 @@
                                     </div>
                                 </td>
 
-                                {{-- KOLOM SISA GANTUNG --}}
                                 <td class="text-center bg-danger-subtle text-danger border-end border-danger">
                                     <div class="fw-bolder fs-5">{{ $qtySisa }}</div>
                                     @if($qtySisa > 0)
@@ -562,12 +515,10 @@
                                     @endif
                                 </td>
 
-                                {{-- KOLOM HARGA SATUAN --}}
                                 <td class="text-end fw-bold text-secondary">
                                     {{ number_format($hargaSatuan, 2, '.', ',') }}
                                 </td>
 
-                                {{-- KOLOM DISKON & PAJAK --}}
                                 <td class="text-center" style="font-size: 0.75rem;">
                                     <div class="mb-1 text-danger fw-bold">
                                         Disc: {{ number_format($diskon, 2, '.', ',') }}
@@ -579,7 +530,6 @@
                                     </div>
                                 </td>
 
-                                {{-- KOLOM SUBTOTAL --}}
                                 <td class="text-end fw-bolder text-dark pe-3" style="font-size: 1rem;">
                                     {{ number_format($subtotalItem, 2, '.', ',') }}
                                 </td>
@@ -594,15 +544,15 @@
             </div>
 
             {{-- CATATAN & RINGKASAN FINANSIAL --}}
-            <div class="row">
-                <div class="col-sm-7">
+            <div class="row g-4">
+                <div class="col-md-7">
                     <h6 class="mb-2 fw-bold text-muted text-uppercase">Catatan PO:</h6>
-                    <div class="p-3 border bg-light rounded-3 small text-muted min-vh-25">
+                    <div class="p-3 border bg-light rounded-3 small text-muted">
                         {!! nl2br(e($po->description ?? $po->notes ?? 'Tidak ada catatan khusus.')) !!}
                     </div>
                 </div>
 
-                <div class="col-sm-5">
+                <div class="col-md-5">
                     @php
                         $sumSubtotal = (float)($po->subtotal ?? 0) > 0 ? (float)$po->subtotal : $calcSubtotalGross;
 
@@ -687,7 +637,7 @@
                                 ->get();
             @endphp
 
-            <div class="pt-4 mt-5 text-center signature-container d-flex justify-content-between" style="font-size: 0.85rem; page-break-inside: avoid;">
+            <div class="flex-wrap gap-4 pt-4 mt-5 text-center signature-container d-flex justify-content-around" style="font-size: 0.85rem; page-break-inside: avoid;">
 
                 <div class="px-2 signature-box">
                     <p class="mb-1 text-muted">Dibuat Oleh,</p>
@@ -757,7 +707,7 @@
                     <p class="mb-1 text-muted">Diterima Oleh Vendor,</p>
                     <div class="sign-space" style="height: 80px;"></div>
                     <p class="mb-0"><u><strong>....................................</strong></u></p>
-                    <p class="mb-0 text-muted" style="font-size: 0.75rem;">Cap & Tanda Tangan</p>
+                    <p class="mb-0 text-muted" style="font-size: 0.75rem;">Cap &amp; Tanda Tangan</p>
                     <p class="mb-0 text-white" style="font-size: 0.65rem;">-</p>
                     <p class="mt-1 mb-0 text-muted" style="font-size: 0.7rem;">Tgl: ........................</p>
                 </div>
@@ -776,15 +726,15 @@
     @php
         $receipts = [];
         if(class_exists('\App\Models\GoodsReceipt')) {
-            $receipts = \App\Models\GoodsReceipt::with(['user', 'status'])
+            $receipts = \App\Models\GoodsReceipt::with(['receiver', 'status'])
                         ->where('purchase_order_id', $po->id)
                         ->orderBy('created_at', 'desc')
                         ->get();
         }
     @endphp
 
-    <div class="mt-4 border-0 shadow-sm card rounded-4 d-print-none">
-        <div class="py-3 bg-white card-header border-bottom">
+    <div class="mt-4 overflow-hidden border-0 shadow-sm card rounded-4 d-print-none">
+        <div class="px-4 py-3 bg-white card-header border-bottom">
             <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-boxes me-2 text-success"></i>Riwayat Penerimaan Barang (GR) Gudang</h6>
         </div>
         <div class="p-0 card-body table-responsive">
@@ -792,30 +742,30 @@
                 <table class="table mb-0 align-middle table-hover">
                     <thead class="bg-light text-muted small text-uppercase">
                         <tr>
-                            <th class="ps-4">No. Dokumen GR</th>
-                            <th>Tanggal Terima</th>
-                            <th>Petugas Gudang</th>
-                            <th>Catatan</th>
-                            <th class="text-center pe-4">Status</th>
+                            <th class="py-3 ps-4">No. Dokumen GR</th>
+                            <th class="py-3">Tanggal Terima</th>
+                            <th class="py-3">Petugas Gudang</th>
+                            <th class="py-3">Catatan</th>
+                            <th class="py-3 text-center pe-4">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($receipts as $gr)
                             <tr>
-                                <td class="ps-4 fw-bold text-primary">
+                                <td class="py-3 ps-4 fw-bold text-primary">
                                     <a href="{{ route('gr.show', $gr->gr_number) }}" class="text-decoration-none">
                                         <i class="bi bi-box-arrow-in-down-left me-1"></i> {{ $gr->gr_number }}
                                     </a>
                                 </td>
-                                <td class="text-muted fw-medium">{{ \Carbon\Carbon::parse($gr->receipt_date)->format('d M Y') }}</td>
-                                <td>
+                                <td class="py-3 text-muted fw-medium">{{ \Carbon\Carbon::parse($gr->received_date)->format('d M Y') }}</td>
+                                <td class="py-3">
                                     <div class="d-flex align-items-center">
                                         <i class="bi bi-person-circle text-muted me-2 fs-5"></i>
-                                        <span class="fw-semibold">{{ optional($gr->user)->name ?? 'System' }}</span>
+                                        <span class="fw-semibold">{{ optional($gr->receiver)->name ?? 'System' }}</span>
                                     </div>
                                 </td>
-                                <td class="text-muted small">{{ $gr->notes ?? '-' }}</td>
-                                <td class="text-center pe-4">
+                                <td class="py-3 text-muted small">{{ $gr->notes ?? '-' }}</td>
+                                <td class="py-3 text-center pe-4">
                                     @if($gr->status)
                                         <span class="badge bg-{{ $gr->status->color }}-subtle text-{{ $gr->status->color }} rounded-pill border border-{{ $gr->status->color }}-subtle px-3">
                                             {{ mb_strtoupper($gr->status->name) }}
@@ -868,8 +818,8 @@
         }
     @endphp
 
-    <div class="mt-4 border-0 shadow-sm card rounded-4 d-print-none">
-        <div class="py-3 bg-white card-header border-bottom d-flex align-items-center">
+    <div class="mt-4 overflow-hidden border-0 shadow-sm card rounded-4 d-print-none">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex align-items-center">
             <div class="p-2 me-3 d-flex align-items-center justify-content-center rounded-circle bg-info bg-opacity-10 text-info" style="width: 35px; height: 35px;">
                 <i class="bi bi-paperclip fs-5"></i>
             </div>
@@ -894,11 +844,11 @@
     {{-- ========================================================================= --}}
     {{-- RIWAYAT AKTIVITAS PO (HISTORY TIMELINE) --}}
     {{-- ========================================================================= --}}
-    <div class="mt-4 mb-5 border-0 shadow-sm card rounded-4 d-print-none">
-        <div class="py-3 bg-white card-header border-bottom">
+    <div class="mt-4 mb-5 overflow-hidden border-0 shadow-sm card rounded-4 d-print-none">
+        <div class="px-4 py-3 bg-white card-header border-bottom">
             <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-clock-history me-2 text-primary"></i>Riwayat Aktivitas PO</h6>
         </div>
-        <div class="card-body">
+        <div class="p-4 card-body">
             <div class="mt-2 timeline ps-3">
                 @if(isset($po->histories) && $po->histories->count() > 0)
                     @foreach($po->histories->sortByDesc('created_at') as $log)
@@ -930,6 +880,40 @@
         </div>
     </div>
 
+</div>
+
+{{-- MODAL KHUSUS EDIT INVOICE & REKENING (Diletakkan di luar container kertas agar bersih) --}}
+<div class="modal fade" id="modalEditBilling" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4 text-start">
+            <form action="{{ route('po.update_billing', $po->po_number) }}" method="POST">
+                @csrf
+                <div class="py-3 text-white border-0 modal-header bg-primary">
+                    <h6 class="mb-0 modal-title fw-bold"><i class="bi bi-receipt me-2"></i>Lengkapi Data Penagihan</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="p-4 modal-body bg-light">
+                    <div class="mb-3 alert alert-info small border-info-subtle">
+                        <i class="bi bi-info-circle-fill me-1"></i> Data ini dapat diedit kapan saja dan <strong>tidak akan</strong> mereset persetujuan atasan.
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-dark small">Nomor Invoice</label>
+                        <input type="text" name="invoice_number" class="shadow-sm form-control border-primary-subtle fw-bold text-primary" value="{{ $po->invoice_number }}" placeholder="Contoh: INV/2026/08/001">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-dark small">Nomor Rekening (Account No)</label>
+                        <input type="text" name="account_number" class="shadow-sm form-control border-success-subtle fw-bold text-success" value="{{ $po->account_number }}" placeholder="Contoh: BCA - 1234567890 a.n Vendor">
+                    </div>
+                </div>
+                <div class="p-3 bg-white modal-footer border-top">
+                    <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 text-white shadow-sm btn btn-primary rounded-pill fw-bold">
+                        <i class="bi bi-save me-1"></i> Simpan Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 @endsection
 

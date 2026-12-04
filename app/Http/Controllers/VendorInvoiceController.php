@@ -762,50 +762,99 @@ class VendorInvoiceController extends Controller
 
 
 
+    // ==========================================
+    // 16. VERSI 2: VOUCHER BUKTI BAYAR + GABUNG LAMPIRAN (PDF & GAMBAR)
+    // ==========================================
     public function pdfComplete($id)
     {
         $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
 
-        $invoice = $payment->invoice;
-        $totalPaid = $invoice->payments()->sum('amount');
-        $sisaTagihan = max(0, $invoice->grand_total - $totalPaid);
-
+        $invoice         = $payment->invoice;
+        $totalPaid       = $invoice->payments()->sum('amount');
+        $sisaTagihan     = max(0, $invoice->grand_total - $totalPaid);
         $withAttachments = true;
+
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_payment', compact('payment', 'invoice', 'sisaTagihan', 'withAttachments'))
                   ->setPaper('a4', 'portrait');
 
         $tempMainPdfPath = storage_path('app/temp_payment_' . uniqid() . '.pdf');
         $pdf->save($tempMainPdfPath);
 
-        $merger = new \iio\libmergepdf\Merger();
-        $merger->addFile($tempMainPdfPath);
+        $tempFiles = [$tempMainPdfPath];
 
-        if ($payment->attachments) {
-            foreach ($payment->attachments as $attachment) {
-                $ext = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
+        try {
+            $merger = new \iio\libmergepdf\Merger();
+            $merger->addFile($tempMainPdfPath);
 
-                if ($ext === 'pdf') {
-                    $pdfAttachmentPath = public_path('storage/' . $attachment->file_path);
+            if ($payment->attachments) {
+                foreach ($payment->attachments as $attachment) {
+                    $pdfAttachmentPath = storage_path('app/public/' . ltrim($attachment->file_path, '/'));
+                    if (!file_exists($pdfAttachmentPath)) {
+                        $pdfAttachmentPath = public_path('storage/' . ltrim($attachment->file_path, '/'));
+                    }
 
-                    if (file_exists($pdfAttachmentPath)) {
-                        $merger->addFile($pdfAttachmentPath);
+                    if (!file_exists($pdfAttachmentPath)) {
+                        continue;
+                    }
+
+                    $ext      = strtolower(pathinfo($pdfAttachmentPath, PATHINFO_EXTENSION));
+                    $fileName = e($attachment->file_name ?? basename($pdfAttachmentPath));
+
+                    if ($ext === 'pdf') {
+                        try {
+                            // Uji apakah PDF bisa dibaca parser FPDI gratis sebelum digabung
+                            $fpdi = new \setasign\Fpdi\Fpdi();
+                            $fpdi->setSourceFile($pdfAttachmentPath);
+
+                            $merger->addFile($pdfAttachmentPath);
+                        } catch (\Throwable $e) {
+                            // Fallback: buat halaman info jika PDF menggunakan kompresi baru / terkunci
+                            $infoHtml = "
+                                <div style='border:2px solid #0d6efd; padding:24px; text-align:center; font-family:sans-serif; margin-top:40px; border-radius:8px;'>
+                                    <h3 style='color:#0d6efd; margin-bottom:10px;'>LAMPIRAN PDF (TERKOMPRESI / TERKUNCI)</h3>
+                                    <p style='margin:6px 0;'>Nama Berkas: <b>{$fileName}</b></p>
+                                    <p style='margin:6px 0; color:#555;'>Berkas ini menggunakan format kompresi PDF lanjutan yang tidak dapat digabung otomatis.</p>
+                                    <p style='margin:10px 0 0; font-size:12px; color:#777;'>Silakan unduh atau buka lampiran asli langsung melalui halaman detail tagihan di sistem ProcureApp.</p>
+                                </div>";
+                            $infoPdf  = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($infoHtml)->setPaper('a4', 'portrait');
+                            $infoPath = storage_path('app/temp_info_' . uniqid() . '.pdf');
+                            $infoPdf->save($infoPath);
+
+                            $merger->addFile($infoPath);
+                            $tempFiles[] = $infoPath;
+                        }
+                    } elseif (in_array($ext, ['jpg', 'jpeg', 'png'])) {
+                        $base64  = 'data:' . mime_content_type($pdfAttachmentPath) . ';base64,' . base64_encode(file_get_contents($pdfAttachmentPath));
+                        $imgHtml = "<html><body style='margin:0;padding:20px;text-align:center;font-family:sans-serif;'>
+                                        <div style='font-size:11pt;color:#475569;margin-bottom:12px;'>Lampiran Bukti Bayar: <b>{$fileName}</b></div>
+                                        <img src='{$base64}' style='max-width:100%;max-height:960px;object-fit:contain;'>
+                                    </body></html>";
+                        $imgPdf  = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($imgHtml)->setPaper('a4', 'portrait');
+                        $imgPath = storage_path('app/temp_img_' . uniqid() . '.pdf');
+                        $imgPdf->save($imgPath);
+
+                        $merger->addFile($imgPath);
+                        $tempFiles[] = $imgPath;
                     }
                 }
             }
-        }
 
-        $mergedPdfData = $merger->merge();
+            $mergedPdfData = $merger->merge();
+            $filename      = 'Complete_Payment_' . str_replace('/', '_', $payment->payment_number) . '.pdf';
 
-        if (file_exists($tempMainPdfPath)) {
-            unlink($tempMainPdfPath);
-        }
-
-        $filename = 'Complete_Payment_' . str_replace('/', '_', $payment->payment_number) . '.pdf';
-
-        return response($mergedPdfData)
+            return response($mergedPdfData)
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', 'inline; filename="' . $filename . '"');
+        } finally {
+            foreach ($tempFiles as $tmp) {
+                if (file_exists($tmp)) {
+                    @unlink($tmp);
+                }
+            }
+        }
     }
+
+
 
     // ==========================================
     // 17. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)

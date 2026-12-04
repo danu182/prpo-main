@@ -412,49 +412,83 @@ class BillPaymentController extends Controller
 
     public function printReceiptWithAttachments($payment_slug)
     {
-        // Sesuaikan nama Model dan Relasi lampiran Anda (Misal: BillPayment dan attachments)
-        $payment = \App\Models\BillPayment::with(['billRequest', 'attachments'])->where('payment_number', $payment_slug)->firstOrFail();
+        $payment = \App\Models\BillPayment::with(['billRequest', 'paymentMethod', 'paidByCompany', 'attachments'])
+            ->where('payment_number', $payment_slug)
+            ->firstOrFail();
 
-        // 1. RENDER KUITANSI UTAMA
-        // Pastikan Anda membuat/menyiapkan view ini di langkah selanjutnya
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.receipt_pdf_with_attachments', compact('payment'))
-                ->setPaper('A4', 'portrait');
+        $mergeablePdfs    = [];
+        $attachmentStatus = []; // Menyimpan status tiap file untuk ditampilkan menyatu di Blade
 
-        // 2. SIMPAN HASIL SEMENTARA
-        $tempMainPdfPath = storage_path('app/temp_payment_' . uniqid() . '.pdf');
-        $pdf->save($tempMainPdfPath);
-
-        // 3. INISIASI PENGGABUNG PDF
-        $merger = new \iio\libmergepdf\Merger();
-        $merger->addFile($tempMainPdfPath);
-
-        // 4. JAHIT LAMPIRAN PDF (JIKA ADA)
-        if ($payment->attachments) {
+        if ($payment->attachments && $payment->attachments->count() > 0) {
             foreach ($payment->attachments as $attachment) {
-                $ext = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
+                $attachmentPath = storage_path('app/public/' . ltrim($attachment->file_path, '/'));
+                if (!file_exists($attachmentPath)) {
+                    $attachmentPath = public_path('storage/' . ltrim($attachment->file_path, '/'));
+                }
+
+                $ext      = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
+                $fileName = $attachment->file_name ?? basename($attachment->file_path);
+
+                if (!file_exists($attachmentPath)) {
+                    $attachmentStatus[$attachment->id] = [
+                        'status'  => 'missing',
+                        'message' => 'Berkas fisik tidak ditemukan di server.',
+                    ];
+                    continue;
+                }
+
                 if ($ext === 'pdf') {
-                    $pdfAttachmentPath = public_path('storage/' . $attachment->file_path);
-                    if (file_exists($pdfAttachmentPath)) {
-                        $merger->addFile($pdfAttachmentPath);
+                    try {
+                        $fpdi = new \setasign\Fpdi\Fpdi();
+                        $fpdi->setSourceFile($attachmentPath);
+
+                        $mergeablePdfs[] = $attachmentPath;
+                        $attachmentStatus[$attachment->id] = [
+                            'status'  => 'merged',
+                            'message' => 'Dokumen PDF ini telah digabungkan secara otomatis di halaman akhir kuitansi ini.',
+                        ];
+                    } catch (\Throwable $e) {
+                        $attachmentStatus[$attachment->id] = [
+                            'status'  => 'compressed',
+                            'message' => 'Format kompresi PDF lanjutan / terkunci (tidak dapat digabung otomatis). Silakan unduh berkas asli langsung melalui halaman detail pembayaran di ProcureApp.',
+                        ];
                     }
+                } elseif (in_array($ext, ['jpg', 'jpeg', 'png'])) {
+                    $attachmentStatus[$attachment->id] = [
+                        'status'  => 'image',
+                        'message' => 'Lampiran gambar ditampilkan di atas.',
+                    ];
                 }
             }
         }
 
-        // 5. GABUNGKAN
-        $mergedPdfData = $merger->merge();
+        // 1. RENDER KUITANSI UTAMA + STATUS LAMPIRAN MENYATU (TIDAK BUAT HALAMAN EKSTRA)
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.receipt_pdf_with_attachments', compact('payment', 'attachmentStatus'))
+            ->setPaper('A4', 'portrait');
 
-        // 6. BERSIHKAN FILE SEMENTARA
-        if (file_exists($tempMainPdfPath)) {
-            unlink($tempMainPdfPath);
-        }
+        $tempMainPdfPath = storage_path('app/temp_opex_payment_' . uniqid() . '.pdf');
+        $pdf->save($tempMainPdfPath);
 
-        // 7. TAMPILKAN HASIL
-        $filename = 'Kuitansi_Lengkap_' . str_replace('/', '_', $payment->payment_number) . '.pdf';
+        try {
+            $merger = new \iio\libmergepdf\Merger();
+            $merger->addFile($tempMainPdfPath);
 
-        return response($mergedPdfData)
+            // 2. HANYA GABUNGKAN PDF YANG KOMPATIBEL
+            foreach ($mergeablePdfs as $validPdfPath) {
+                $merger->addFile($validPdfPath);
+            }
+
+            $mergedPdfData = $merger->merge();
+            $filename      = 'Kuitansi_Lengkap_' . str_replace(['/', '\\'], '_', $payment->payment_number) . '.pdf';
+
+            return response($mergedPdfData)
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', 'inline; filename="' . $filename . '"');
+        } finally {
+            if (file_exists($tempMainPdfPath)) {
+                @unlink($tempMainPdfPath);
+            }
+        }
     }
 
 
