@@ -91,6 +91,8 @@
 </div>
 @endsection
 
+
+
 @push('scripts')
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script>
@@ -125,23 +127,27 @@
                     <div class="me-3">
                         <span class="px-3 py-2 badge bg-dark rounded-circle step-number fs-6">X</span>
                     </div>
-                    <div class="flex-grow-1 me-3" style="width: 30%">
+                    <div class="flex-grow-1 me-3" style="width: 25%">
                         <label class="mb-1 small text-muted fw-bold">Pilih Jabatan (Role)</label>
                         <select name="steps[${stepIndex}][role_id]" class="form-select border-primary fw-bold" required>
                             ${roleOptions}
                         </select>
                     </div>
-                    <div class="flex-grow-1 me-3" style="width: 30%">
+                    <div class="flex-grow-1 me-3" style="width: 25%">
                         <label class="mb-1 small text-muted fw-bold">Departemen Penyetuju</label>
                         <select name="steps[${stepIndex}][target_department_id]" class="form-select border-info text-dark fw-bold">
                             ${deptOptions}
                         </select>
                     </div>
-                    <div class="flex-grow-1 me-3" style="width: 30%">
+                    <div class="flex-grow-1 me-3" style="width: 25%">
                         <label class="mb-1 small text-muted fw-bold">Pilih Spesifik User (Opsional)</label>
                         <select name="steps[${stepIndex}][user_id]" class="form-select border-secondary">
                             ${userOptions}
                         </select>
+                    </div>
+                    <div class="flex-grow-1 me-3" style="width: 20%">
+                        <label class="mb-1 small text-muted fw-bold">Min Nominal (Rp)</label>
+                        <input type="number" name="steps[${stepIndex}][min_amount]" class="form-control border-warning fw-bold" value="0" min="0" step="1" placeholder="0">
                     </div>
                     <div class="mt-4">
                         <button type="button" class="btn btn-outline-danger btn-remove-step rounded-circle" title="Hapus Lapis Ini"><i class="bi bi-trash"></i></button>
@@ -156,15 +162,20 @@
         });
 
         $(document).on('click', '.btn-remove-step', function() {
-            $(this).closest('.step-row').fadeOut(300, function() {$(this).remove();
+            $(this).closest('.step-row').fadeOut(300, function() {
+                $(this).remove();
                 updateStepNumbers();
             });
         });
 
         function updateStepNumbers() {
             $('.step-row').each(function(index) {
-                $(this).find('.step-number').text(index + 1);                 // Update indeks array agar selalu berurutan$(this).find('select').eq(0).attr('name', 'steps[' + index + '][role_id]');
-                $(this).find('select').eq(1).attr('name', 'steps[' + index + '][target_department_id]');$(this).find('select').eq(2).attr('name', 'steps[' + index + '][user_id]');
+                $(this).find('.step-number').text(index + 1);
+                // Update indeks array agar selalu berurutan saat ada baris yang dihapus
+                $(this).find('select').eq(0).attr('name', 'steps[' + index + '][role_id]');
+                $(this).find('select').eq(1).attr('name', 'steps[' + index + '][target_department_id]');
+                $(this).find('select').eq(2).attr('name', 'steps[' + index + '][user_id]');
+                $(this).find('input[type="number"]').attr('name', 'steps[' + index + '][min_amount]');
             });
         }
     });

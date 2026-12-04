@@ -51,8 +51,8 @@
                             @if($wf->steps && $wf->steps->isNotEmpty())
                                 <div class="gap-1 mt-2 d-flex flex-column">
                                     @foreach($wf->steps->sortBy('step_order') as $step)
-                                        <div class="small">
-                                            <span class="text-center border badge bg-light text-dark border-secondary rounded-circle me-2" style="display:inline-block; width: 22px; height: 22px; padding-top: 4px;">{{ $step->step_order }}</span>
+                                        <div class="flex-wrap gap-1 small d-flex align-items-center">
+                                            <span class="text-center border badge bg-light text-dark border-secondary rounded-circle me-1" style="display:inline-block; width: 22px; height: 22px; padding-top: 4px;">{{ $step->step_order }}</span>
 
                                             {{-- Cek apakah ada user spesifik yang dipilih --}}
                                             @if($step->user_id && $step->user)
@@ -60,8 +60,15 @@
                                                     <i class="bi bi-person-check-fill me-1"></i> {{ $step->user->name }}
                                                 </span>
                                             @else
-                                                <span class="text-muted" title="Berdasarkan Jabatan">
-                                                    <i class="bi bi-diagram-2-fill me-1"></i> {{ $step->role->name ?? 'Role' }}
+                                                <span class="text-muted fw-semibold" title="Berdasarkan Jabatan">
+                                                    <i class="bi bi-diagram-2-fill me-1"></i> {{ strtoupper($step->role->name ?? 'Role') }}
+                                                </span>
+                                            @endif
+
+                                            {{-- Tampilkan Min Nominal jika lebih dari 0 --}}
+                                            @if($step->min_amount > 0)
+                                                <span class="bg-opacity-25 border badge bg-warning text-dark border-warning ms-1" title="Minimal Nominal Persetujuan">
+                                                    &ge; Rp {{ number_format($step->min_amount, 0, ',', '.') }}
                                                 </span>
                                             @endif
                                         </div>

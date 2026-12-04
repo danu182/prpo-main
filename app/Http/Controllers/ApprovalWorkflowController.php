@@ -46,7 +46,9 @@ class ApprovalWorkflowController extends Controller
             'name'            => 'required|string|max:255',
             'steps'           => 'nullable|array',
             'steps.*.role_id' => 'required|exists:roles,id',
-            'steps.*.user_id' => 'nullable|exists:users,id' // 🔥 TAMBAHAN: Validasi untuk user_id spesifik
+            'steps.*.user_id' => 'nullable|exists:users,id', // 🔥 TAMBAHAN: Validasi untuk user_id spesifik
+            'steps.*.min_amount' => 'nullable|numeric|min:0',
+
         ]);
 
         try {
@@ -71,6 +73,7 @@ class ApprovalWorkflowController extends Controller
                             'target_department_id' => $targetDept,
                             'user_id'              => $step['user_id'] ?? null, // 🔥 TAMBAHAN: Simpan user_id jika ada
                             'min_amount'           => $step['min_amount'] ?? 0
+
                         ]);
                         $order++;
                     }
