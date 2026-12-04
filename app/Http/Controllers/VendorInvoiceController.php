@@ -759,9 +759,9 @@ class VendorInvoiceController extends Controller
         return $pdf->stream('Voucher_Payment_' . $payment->payment_number . '.pdf');
     }
 
-    // ==========================================
-    // 16. VERSI 2: VOUCHER + GABUNGAN LAMPIRAN PDF & GAMBAR
-    // ==========================================
+
+
+
     public function pdfComplete($id)
     {
         $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);

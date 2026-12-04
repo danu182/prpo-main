@@ -2,12 +2,15 @@
 
 namespace App\Providers;
 
-// use Illuminate\Auth\Access\Gate as AccessGate;
-// use Illuminate\Support\Facades\Gate;
-
+use App\Models\BackupLog;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Pagination\Paginator; // 1. TAMBAHKAN BARIS INI
+use Spatie\Backup\Events\BackupHasFailed;
+use Spatie\Backup\Events\BackupWasSuccessful;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -24,21 +27,54 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // 2. TAMBAHKAN BARIS INI UNTUK MEMAKAI BOOTSTRAP 5
         Paginator::useBootstrapFive();
 
         Gate::before(function ($user, $ability) {
-        return $user->hasRole('Super Admin') ? true : null;
+            return $user->hasRole('Super Admin') ? true : null;
+        });
 
         if (env('APP_ENV') !== 'local') {
             URL::forceScheme('https');
         }
-        
-        // Atau jika ingin selalu HTTPS saat pakai ngrok:
+
         if (str_contains(request()->url(), 'ngrok-free.app')) {
             URL::forceScheme('https');
         }
 
-    });
+
+        // 1. Jika Backup Berhasil
+        Event::listen(BackupWasSuccessful::class, function (BackupWasSuccessful $event) {
+            $diskName = $event->diskName ?? 'local';
+            $appName  = config('backup.backup.name', env('APP_NAME', 'Laravel'));
+
+            // Ambil file .zip terbaru di folder tujuan disk tersebut
+            $files = collect(Storage::disk($diskName)->files($appName))
+                ->filter(fn($f) => str_ends_with($f, '.zip'))
+                ->sortByDesc(fn($f) => Storage::disk($diskName)->lastModified($f));
+
+            $latestFile = $files->first();
+
+            BackupLog::create([
+                'disk_name'    => $diskName,
+                'file_name'    => $latestFile ? basename($latestFile) : '-',
+                'file_path'    => $latestFile,
+                'file_size'    => $latestFile ? Storage::disk($diskName)->size($latestFile) : 0,
+                'status'       => 'SUCCESS',
+                'triggered_by' => app()->runningInConsole() ? 'SCHEDULE' : 'MANUAL (' . (auth()->user()->name ?? 'Admin') . ')',
+                'message'      => 'Backup database & lampiran berhasil disimpan.',
+            ]);
+        });
+
+        // 2. Jika Backup Gagal
+        Event::listen(BackupHasFailed::class, function (BackupHasFailed $event) {
+            BackupLog::create([
+                'disk_name'    => $event->diskName ?? 'local',
+                'status'       => 'FAILED',
+                'triggered_by' => app()->runningInConsole() ? 'SCHEDULE' : 'MANUAL (' . (auth()->user()->name ?? 'Admin') . ')',
+                'message'      => $event->exception->getMessage(),
+            ]);
+        });
+
+
     }
 }

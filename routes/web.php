@@ -651,5 +651,13 @@ Route::get('/prints/bpr/{module}/{slug}', function (\Illuminate\Http\Request $re
 })->name('prints.bpr')->where('slug', '.*');
 
 
+Route::prefix('admin/backups')->name('admin.backups.')->middleware(['auth'])->group(function () {
+    Route::get('/', [\App\Http\Controllers\BackupMonitorController::class, 'index'])->name('index');
+    Route::post('/run', [\App\Http\Controllers\BackupMonitorController::class, 'runNow'])->name('run');
+    Route::get('/download/{id}', [\App\Http\Controllers\BackupMonitorController::class, 'download'])->name('download');
+    Route::delete('/{id}', [\App\Http\Controllers\BackupMonitorController::class, 'destroy'])->name('destroy');
+});
+
+
 // Load Route Authentication (Login, Register, Logout)
 require __DIR__.'/auth.php';
