@@ -15,12 +15,12 @@ class FixedAssetController extends Controller
 {
 
 
-    public function index(Request \$request)
+    public function index(Request $request)
     {
         $search      = trim((string)$request->input('search'));
         $warehouseId =$request->input('warehouse_id');
 
-        \$assets = FixedAsset::with([
+        $assets = FixedAsset::with([
                 'item', 'company', 'status', 'assignee.company', 'assignee.department',
                 'warehouse', 'assetCategory', 'currency', 'upgrades',
                 'goodsReceipt.po.items', 'goodsReceipt.purchaseOrder.items',
@@ -32,21 +32,21 @@ class FixedAssetController extends Controller
             })
             ->whereHas('status', function ($q) {$q->whereNotIn('slug', ['void', 'batal', 'canceled', 'cancelled']);
             })
-            ->when(\$warehouseId, function ($query) use ($warehouseId) {
+            ->when($warehouseId, function ($query) use ($warehouseId) {
                 $query->where('warehouse_id',$warehouseId);
             })
             ->when($search !== '', function ($query) use ($search) {$query->where(function ($q1) use ($search) {
                     $q1->where('asset_number', 'like', "\%{$search}%")
-                       ->orWhere('serial_number', 'like', "%{\$search}%")
-                       ->orWhere('accounting_asset_number', 'like', "%{\$search}%")
-                       ->orWhere('name', 'like', "%{\$search}%")
-                       ->orWhere('item_alias_name', 'like', "%{\$search}%")
+                       ->orWhere('serial_number', 'like', "%{$search}%")
+                       ->orWhere('accounting_asset_number', 'like', "%{$search}%")
+                       ->orWhere('name', 'like', "%{$search}%")
+                       ->orWhere('item_alias_name', 'like', "%{$search}%")
                        ->orWhereHas('upgrades', function ($qu) use ($search) {
                            $qu->where('component_name', 'like', "\%{$search}%");
                        })
                        ->orWhereHas('item', function ($qi) use ($search) {
                            $qi->where('code', 'like', "\%{$search}%")
-                              ->orWhere('name', 'like', "%{\$search}%");
+                              ->orWhere('name', 'like', "%{$search}%");
                        })
                        ->orWhereHas('company', function ($qc) use ($search) {
                            $qc->where('name', 'like', "\%{$search}%");
@@ -58,7 +58,7 @@ class FixedAssetController extends Controller
             })
             ->latest()->paginate(10)->withQueryString();
 
-        \$users           = User::with('company')->orderBy('name', 'asc')->get();
+        $users           = User::with('company')->orderBy('name', 'asc')->get();
         $items           = \App\Models\Item::where('item_type_code', 'AST')->orderBy('name', 'asc')->get();$companies       = \App\Models\Company::orderBy('name', 'asc')->get();
         $statuses        = Status::where('type', 'AST')->orderBy('sequence', 'asc')->get();$warehouses      = \App\Models\Warehouse::orderBy('name', 'asc')->get();
         $currencies      = \App\Models\Currency::where('is_active', 1)->get();$assetCategories = \App\Models\AssetCategory::where('is_active', true)->orderBy('useful_life_years', 'asc')->get();
