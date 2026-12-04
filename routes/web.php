@@ -655,6 +655,7 @@ Route::prefix('admin/backups')->name('admin.backups.')->middleware(['auth'])->gr
     Route::get('/', [\App\Http\Controllers\BackupMonitorController::class, 'index'])->name('index');
     Route::post('/run', [\App\Http\Controllers\BackupMonitorController::class, 'runNow'])->name('run');
     Route::get('/download/{id}', [\App\Http\Controllers\BackupMonitorController::class, 'download'])->name('download');
+    Route::post('/restore/{id}', [\App\Http\Controllers\BackupMonitorController::class, 'restore'])->name('restore');
     Route::delete('/{id}', [\App\Http\Controllers\BackupMonitorController::class, 'destroy'])->name('destroy');
 });
 
