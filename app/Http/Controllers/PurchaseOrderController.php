@@ -986,52 +986,81 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function index(Request $request)
     {
-        $search      = $request->input('search');
+        $search    = trim((string) $request->input('search'));
+        $companyId = $request->input('company_id');
+        $vendorId  = $request->input('vendor_id');
+        $status    = $request->input('status');
+        $dateFrom  = $request->input('date_from');
+        $dateTo    = $request->input('date_to');
+
         $user        = auth()->user();
         $userRoleIds = $user->roles->pluck('id')->toArray();
 
         $statusApproved = \App\Models\Status::where('type', 'PR')->where('slug', 'approved')->first();
         $statusPartial  = \App\Models\Status::where('type', 'PR')->where('slug', 'partial_po')->first();
 
-        $statusIds = array_filter([$statusApproved ? $statusApproved->id : null, $statusPartial ? $statusPartial->id : null]);
+        $statusIds = array_filter([
+            $statusApproved ? $statusApproved->id : null,
+            $statusPartial ? $statusPartial->id : null,
+        ]);
 
-        $prQuery = \App\Models\PurchaseRequest::with(['user', 'status', 'company'])
+        // 1. QUERY ANTREAN PR SIAP PO
+        $prQuery = \App\Models\PurchaseRequest::with(['user', 'status', 'company', 'department'])
             ->whereIn('status_id', $statusIds)
-            ->when($search, function ($query) use ($search) {
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('pr_number', 'like', "%{$search}%")
-                      ->orWhereHas('user', function ($qUser) use ($search) {
-                          $qUser->where('name', 'like', "%{$search}%");
-                      })
-                      ->orWhereHas('company', function ($qComp) use ($search) {
-                          $qComp->where('name', 'like', "%{$search}%");
-                      })
-                      ->orWhereHas('items.vendorQuotes.vendor', function ($qVendor) use ($search) {
-                          $qVendor->where('name', 'like', "%{$search}%");
-                      });
+                      ->orWhereHas('user', fn($qUser) => $qUser->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('company', fn($qComp) => $qComp->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('items.vendorQuotes.vendor', fn($qVendor) => $qVendor->where('name', 'like', "%{$search}%"));
                 });
-            });
+            })
+            ->when($companyId, fn($q) => $q->where('company_id', $companyId))
+            ->when($vendorId, function ($q) use ($vendorId) {
+                $q->whereHas('items.vendorQuotes', fn($vq) => $vq->where('vendor_id', $vendorId));
+            })
+            ->when($status === 'pr_full', function ($q) use ($statusApproved) {
+                if ($statusApproved) $q->where('status_id', $statusApproved->id);
+            })
+            ->when($status === 'pr_partial', function ($q) use ($statusPartial) {
+                if ($statusPartial) $q->where('status_id', $statusPartial->id);
+            })
+            ->when($dateFrom, fn($q) => $q->whereDate('need_date', '>=', $dateFrom))
+            ->when($dateTo, fn($q) => $q->whereDate('need_date', '<=', $dateTo));
 
-        $readyPrs = $prQuery->orderBy('created_at', 'desc')->paginate(10, ['*'], 'pr_page');
+        $readyPrs = $prQuery->orderBy('created_at', 'desc')
+            ->paginate(10, ['*'], 'pr_page')
+            ->withQueryString();
 
+        // 2. QUERY RIWAYAT & DRAFT PO
         $poQuery = \App\Models\PurchaseOrder::with(['vendor', 'company', 'purchaseRequest.company', 'status', 'approvals.role'])
-            ->when($search, function ($query) use ($search) {
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('po_number', 'like', "%{$search}%")
-                      ->orWhereHas('vendor', function ($qVendor) use ($search) {
-                          $qVendor->where('name', 'like', "%{$search}%");
-                      })
-                      ->orWhereHas('company', function ($qPoComp) use ($search) {
-                          $qPoComp->where('name', 'like', "%{$search}%");
-                      })
+                      ->orWhereHas('vendor', fn($qVendor) => $qVendor->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('company', fn($qPoComp) => $qPoComp->where('name', 'like', "%{$search}%"))
                       ->orWhereHas('purchaseRequest', function ($qPr) use ($search) {
                           $qPr->where('pr_number', 'like', "%{$search}%")
-                              ->orWhereHas('company', function ($qPrComp) use ($search) {
-                                  $qPrComp->where('name', 'like', "%{$search}%");
-                              });
+                              ->orWhereHas('company', fn($qPrComp) => $qPrComp->where('name', 'like', "%{$search}%"));
                       });
                 });
-            });
+            })
+            ->when($companyId, function ($q) use ($companyId) {
+                $q->where(function ($sub) use ($companyId) {
+                    $sub->where('company_id', $companyId)
+                        ->orWhereHas('purchaseRequest', fn($pr) => $pr->where('company_id', $companyId));
+                });
+            })
+            ->when($vendorId, fn($q) => $q->where('vendor_id', $vendorId))
+            ->when($status && !str_starts_with($status, 'pr_'), function ($q) use ($status) {
+                if ($status === 'direct_po') {
+                    $q->whereNull('purchase_request_id');
+                } else {
+                    $q->whereHas('status', fn($s) => $s->where('slug', $status));
+                }
+            })
+            ->when($dateFrom, fn($q) => $q->whereDate('created_at', '>=', $dateFrom))
+            ->when($dateTo, fn($q) => $q->whereDate('created_at', '<=', $dateTo));
 
         if (!$user->hasAnyRole(['Super Admin', 'super-admin', 'Super Administrator'])) {
             $poQuery->where(function ($q) use ($user, $userRoleIds) {
@@ -1061,9 +1090,23 @@ class PurchaseOrderController extends Controller
             });
         }
 
-        $purchaseOrders = $poQuery->orderBy('created_at', 'desc')->paginate(10, ['*'], 'po_page');
+        $purchaseOrders = $poQuery->orderBy('created_at', 'desc')
+            ->paginate(10, ['*'], 'po_page')
+            ->withQueryString();
 
-        return view('po.index', compact('readyPrs', 'purchaseOrders', 'search'));
+        // Data Master untuk Dropdown Filter
+        $companies  = \App\Models\Company::orderBy('name')->get();
+        $vendors    = \App\Models\Vendor::orderBy('name')->get();
+        $poStatuses = \App\Models\Status::where('type', 'PO')->orderBy('id')->get();
+
+        return view('po.index', compact(
+            'readyPrs',
+            'purchaseOrders',
+            'search',
+            'companies',
+            'vendors',
+            'poStatuses'
+        ));
     }
 
     // =========================================================================

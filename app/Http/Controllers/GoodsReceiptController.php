@@ -187,36 +187,76 @@ class GoodsReceiptController extends Controller
         }
     }
 
+
+
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search        = trim((string)$request->input('search'));
+        $vendorId      =$request->input('vendor_id');
+        $invoiceStatus =$request->input('invoice_status'); // 'unbilled' | 'billed' | null
+        $receiverId    =$request->input('receiver_id');
+        $dateFrom      =$request->input('date_from');
+        $dateTo        =$request->input('date_to');
 
-        $grs = \App\Models\GoodsReceipt::with(['po.vendor', 'receiver', 'status', 'items.item'])
+        $grs = \App\Models\GoodsReceipt::with(['po.vendor', 'receiver', 'status', 'items.item', 'attachments'])
             ->withCount('returnToVendors')
-            ->when($search, function ($query) use ($search) {
-                $query->where(function ($qMain) use ($search) {
-                    $qMain->where('gr_number', 'like', "%{$search}%")
+            ->when($search !== '', function ($query) use ($search) {$query->where(function ($qMain) use ($search) {
+                    $qMain->where('gr_number', 'like', "\%{$search}%")
                           ->orWhere('delivery_note_number', 'like', "%{$search}%")
+                          ->orWhere('invoice_number', 'like', "%{$search}%")
                           ->orWhereHas('po', function ($q) use ($search) {
-                              $q->where('po_number', 'like', "%{$search}%")
+                              $q->where('po_number', 'like', "\%{$search}%")
+                                ->orWhere('vendor_sub_name', 'like', "%{$search}%")
                                 ->orWhereHas('vendor', function ($q2) use ($search) {
-                                    $q2->where('name', 'like', "%{$search}%");
+                                    $q2->where('name', 'like', "\%{$search}%");
                                 });
                           })
-                          ->orWhereHas('items.item', function ($q3) use ($search) {
-                              $q3->where('name', 'like', "%{$search}%");
+                          ->orWhereHas('items', function ($qItem) use ($search) {
+                              $qItem->where('item_name', 'like', "\%{$search}%")
+                                    ->orWhereHas('item', function ($q3) use ($search) {
+                                        $q3->where('name', 'like', "\%{$search}%")
+                                           ->orWhere('code', 'like', "%{$search}%");
+                                    });
                           });
                 });
             })
+            ->when($vendorId, function ($query) use ($vendorId) {
+                $query->whereHas('po', fn($q) => $q->where('vendor_id',$vendorId));
+            })
+            ->when($invoiceStatus === 'unbilled', function ($query) {$query->whereDoesntHave('items', function ($qItem) {$qItem->whereIn('id', \App\Models\VendorInvoiceItem::select('goods_receipt_item_id'));
+                });
+            })
+            ->when($invoiceStatus === 'billed', function ($query) {$query->whereHas('items', function ($qItem) {$qItem->whereIn('id', \App\Models\VendorInvoiceItem::select('goods_receipt_item_id'));
+                });
+            })
+            ->when($receiverId, function ($query) use ($receiverId) {
+                $query->where('received_by',$receiverId);
+            })
+            ->when($dateFrom, function ($query) use ($dateFrom) {
+                $query->whereDate('received_date', '>=',$dateFrom);
+            })
+            ->when($dateTo, function ($query) use ($dateTo) {
+                $query->whereDate('received_date', '<=',$dateTo);
+            })
             ->latest()
-            ->paginate(10);
+            ->paginate(10)
+            ->withQueryString();
+
+        // Peta Invoice per GR Item (1x query untuk seluruh halaman aktif, bebas N+1)
+        $allGrItemIds =$grs->pluck('items')->flatten()->pluck('id');
+        $invoiceMapByGrItem = \App\Models\VendorInvoiceItem::whereIn('goods_receipt_item_id',$allGrItemIds)
+            ->pluck('vendor_invoice_id', 'goods_receipt_item_id');
+
+        // Data Master untuk Dropdown Filter
+        $vendors = \App\Models\Vendor::orderBy('name')->get();$receivers = \App\Models\User::whereIn('id', \App\Models\GoodsReceipt::select('received_by')->whereNotNull('received_by'))
+            ->orderBy('name')
+            ->get();
 
         // Sinkronkan terlebih dahulu bila ada PO yang statusnya tertinggal
         $this->syncPoQtyReceivedAndStatus();
 
         $statusIds = \App\Models\Status::where('type', 'PO')
-            ->where(function ($q) {
-                $q->whereIn('slug', ['issued', 'sent', 'approved', 'processing', 'partial_receipt', 'partial_received', 'partial_po'])
+            ->where(function ($q) {$q->whereIn('slug', ['issued', 'sent', 'approved', 'processing', 'partial_receipt', 'partial_received', 'partial_po'])
                   ->orWhere('name', 'like', '%Parsial%')
                   ->orWhere('name', 'like', '%Partial%');
             })
@@ -224,22 +264,19 @@ class GoodsReceiptController extends Controller
 
         $readyPOs = \App\Models\PurchaseOrder::with(['vendor', 'company', 'status', 'items.item'])
             ->where(function ($q) use ($statusIds) {
-                $q->whereIn('status_id', $statusIds)
-                  // Cadangan: tetap tampilkan PO yang masih punya item dengan qty_received < qty_ordered (selama bukan draft/cancel/closed)
-                  ->orWhere(function ($qSub) {
-                      $qSub->whereHas('status', function ($qs) {
-                          $qs->whereNotIn('slug', ['draft', 'pending', 'rejected', 'canceled', 'cancelled', 'closed', 'void', 'fully_received', 'completed']);
-                      })->whereHas('items', function ($qi) {
-                          $qi->whereColumn('qty_received', '<', 'qty_ordered');
+                $q->whereIn('status_id',$statusIds)
+                  ->orWhere(function ($qSub) {$qSub->whereHas('status', function ($qs) {$qs->whereNotIn('slug', ['draft', 'pending', 'rejected', 'canceled', 'cancelled', 'closed', 'void', 'fully_received', 'completed']);
+                      })->whereHas('items', function ($qi) {$qi->whereColumn('qty_received', '<', 'qty_ordered');
                       });
                   });
             })
             ->orderBy('updated_at', 'desc')
             ->get();
 
-        
-            return view('gr.index', compact('grs', 'readyPOs'));
+        return view('gr.index', compact('grs', 'readyPOs', 'vendors', 'receivers', 'invoiceMapByGrItem'));
     }
+
+
 
     public function create($slug)
     {

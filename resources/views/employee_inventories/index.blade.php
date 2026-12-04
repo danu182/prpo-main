@@ -58,41 +58,94 @@
 @section('content')
 <div class="pb-5 container-fluid text-dark">
 
-    {{-- HEADER & PENCARIAN --}}
+    {{-- HEADER --}}
     <div class="gap-3 mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center">
         <div>
             <h4 class="mb-0 fw-bold text-dark">
-                <i class="bi bi-person-lines-fill text-info me-2"></i> Inventaris & Aset Karyawan
+                <i class="bi bi-person-lines-fill text-info me-2"></i> Inventaris &amp; Aset Karyawan
             </h4>
             <div class="mt-1 text-muted small">Daftar rekapitulasi barang perusahaan yang dipegang oleh personil.</div>
         </div>
+    </div>
 
-        <form action="{{ route('employee-inventories.index') }}" method="GET" class="d-flex" style="min-width: 360px;">
-            <div class="overflow-hidden border shadow-sm input-group rounded-pill">
-                <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Cari nama karyawan / No. Aset / SN..." value="{{ request('search') }}">
-                <button class="px-4 text-white border-0 btn btn-info fw-bold" type="submit">
-                    <i class="bi bi-search"></i>
-                </button>
-                @if(request('search'))
-                    <a href="{{ route('employee-inventories.index') }}" class="px-3 btn btn-light border-start text-danger d-flex align-items-center" title="Reset">
-                        <i class="bi bi-x-lg"></i>
-                    </a>
-                @endif
-            </div>
-        </form>
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('employee-inventories.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari Karyawan / No. Aset / EMP / SN</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" id="liveSearchEmpInv" class="form-control border-start-0 bg-light"
+                               placeholder="Nama personil, AST/EMP, SN, barang..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Perusahaan (PT)</label>
+                    <select name="company_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua PT</option>
+                        @foreach($companies as $cmp)
+                            <option value="{{ $cmp->id }}" {{ request('company_id') == $cmp->id ? 'selected' : '' }}>
+                                {{ $cmp->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Departemen</label>
+                    <select name="department_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Dept</option>
+                        @foreach($departments as $dept)
+                            <option value="{{ $dept->id }}" {{ request('department_id') == $dept->id ? 'selected' : '' }}>
+                                {{ $dept->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Jenis Tanggungan</label>
+                    <select name="asset_type" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Jenis</option>
+                        <option value="major" {{ request('asset_type') === 'major' ? 'selected' : '' }}>Aset Tetap (Major)</option>
+                        <option value="minor" {{ request('asset_type') === 'minor' ? 'selected' : '' }}>Inventaris (Minor)</option>
+                    </select>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="text-white btn btn-info fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'company_id', 'department_id', 'asset_type']))
+                        <a href="{{ route('employee-inventories.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+        </div>
     </div>
 
     {{-- MODERN DATA TABLE UNTUK 1000+ KARYAWAN --}}
-    <div class="border-0 border-4 shadow-sm card rounded-4 border-top border-info">
+    <div class="overflow-hidden border-0 border-4 shadow-sm card rounded-4 border-top border-info">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Pemegang Aset &amp; Inventaris</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill" id="empInvCountBadge">
+                Menampilkan {{ $allNames->count() }} Personil
+            </span>
+        </div>
+
         <div class="p-0 card-body table-responsive">
-            <table class="table mb-0 align-middle table-hover">
+            <table class="table mb-0 align-middle table-hover" id="empInvTable">
                 <thead class="bg-light fw-bold text-muted border-bottom text-uppercase small" style="letter-spacing: 0.5px;">
                     <tr>
                         <th class="py-3 ps-4" width="30%">Identitas Karyawan</th>
                         <th class="py-3 text-center" width="15%">Aset Tetap (Major)</th>
                         <th class="py-3 text-center" width="15%">Inventaris (Minor)</th>
                         <th class="py-3 text-center" width="15%">Total Tanggungan</th>
-                        <th class="py-3 pe-4 text-end" width="25%">Aksi & Detail</th>
+                        <th class="py-3 pe-4 text-end" width="25%">Aksi &amp; Detail</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -104,6 +157,7 @@
                             $activeMinorCount = $minorItems->where('qty', '>', 0)->sum('qty');
                             $majorCount = $majorItems->count();
                             $totalCount = $activeMinorCount + $majorCount;
+                            $empProfile = $usersMap[$employeeName] ?? null;
                         @endphp
 
                         {{-- BARIS INDUK (Data Karyawan) --}}
@@ -115,6 +169,13 @@
                                     </div>
                                     <div>
                                         <div class="fw-bold text-dark fs-6">{{ $employeeName }}</div>
+                                        @if($empProfile)
+                                            <div class="mt-1 small text-muted" style="font-size: 0.75rem;">
+                                                <i class="bi bi-building me-1 text-primary"></i>{{ optional($empProfile->company)->name ?? 'Pusat' }}
+                                                <span class="mx-1">&bull;</span>
+                                                <i class="bi bi-diagram-3 me-1 text-info"></i>{{ optional($empProfile->department)->name ?? '-' }}
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                             </td>
@@ -253,31 +314,31 @@
 
                                                                     $minorUom = strtoupper(optional(optional($inv->item)->uom)->name ?? ($inv->item->unit ?? 'PCS'));
                                                                 @endphp
-                                                                <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                                                                <div class="gap-2 list-group-item d-flex justify-content-between align-items-center">
                                                                     <div>
                                                                         <div class="fw-bold text-dark">{{ optional($inv->item)->name }}</div>
                                                                         <div class="text-muted" style="font-size: 0.72rem;">Kode: {{ optional($inv->item)->code ?? '-' }}</div>
                                                                         @if($empCode || $extractedSn)
-                                                                            <div class="mt-1 d-flex flex-wrap gap-1">
+                                                                            <div class="flex-wrap gap-1 mt-1 d-flex">
                                                                                 @if($empCode)
-                                                                                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill" style="font-size: 0.68rem;">
+                                                                                    <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle rounded-pill" style="font-size: 0.68rem;">
                                                                                         <i class="bi bi-tag me-1"></i>{{ $empCode }}
                                                                                     </span>
                                                                                 @endif
                                                                                 @if($extractedSn)
-                                                                                    <span class="badge bg-light text-secondary border border-secondary-subtle rounded-pill" style="font-size: 0.68rem;">
+                                                                                    <span class="border badge bg-light text-secondary border-secondary-subtle rounded-pill" style="font-size: 0.68rem;">
                                                                                         <i class="bi bi-upc-scan me-1"></i>SN: {{ $extractedSn }}
                                                                                     </span>
                                                                                 @endif
                                                                             </div>
                                                                         @endif
                                                                     </div>
-                                                                    <div class="text-end flex-shrink-0">
+                                                                    <div class="flex-shrink-0 text-end">
                                                                         <div class="mb-1 border badge bg-light text-dark">{{ (float)$inv->qty }} {{ $minorUom }}</div><br>
 
                                                                         @if(!empty($extractedSn))
                                                                             <a href="{{ route('inventory.print_label', ['item_id' => $inv->item_id, 'raw_sn' => $extractedSn]) }}" target="_blank" class="p-0 btn btn-sm btn-link text-primary fw-bold" style="font-size: 0.72rem; text-decoration: none;">
-                                                                                <i class="bi bi-printer-fill"></i> Print Label (T&J)
+                                                                                <i class="bi bi-printer-fill"></i> Print Label (T&amp;J)
                                                                             </a>
                                                                         @else
                                                                             <a href="{{ route('inventory.print_label', $inv->id) }}" target="_blank" class="p-0 btn btn-sm btn-link text-secondary" style="font-size: 0.72rem; text-decoration: none;">
@@ -307,7 +368,7 @@
                                 <div class="max-w-sm p-4 mx-auto">
                                     <i class="mb-3 opacity-25 bi bi-search text-muted display-4 d-block"></i>
                                     <h6 class="fw-bold text-dark">Karyawan tidak ditemukan</h6>
-                                    <p class="mb-0 text-muted small">Belum ada data barang yang direkam atau coba kata kunci lain.</p>
+                                    <p class="mb-0 text-muted small">Belum ada data barang yang direkam atau coba filter/kata kunci lain.</p>
                                 </div>
                             </td>
                         </tr>
@@ -329,6 +390,7 @@
 @push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function () {
+        // Expand / Collapse baris induk saat diklik
         const rows = document.querySelectorAll('.main-row');
         rows.forEach(row => {
             row.addEventListener('click', function(e) {
@@ -340,6 +402,27 @@
                     btn.click();
                 }
             });
+        });
+
+        // Live Search Instan Nama Personil / PT / Departemen
+        document.getElementById('liveSearchEmpInv')?.addEventListener('input', function () {
+            const keyword = this.value.toLowerCase().trim();
+            let visibleCount = 0;
+
+            document.querySelectorAll('#empInvTable tbody .main-row').forEach(row => {
+                const match = row.textContent.toLowerCase().includes(keyword);
+                row.style.display = match ? '' : 'none';
+
+                const nextRow = row.nextElementSibling;
+                if (nextRow && nextRow.classList.contains('collapse-row')) {
+                    nextRow.style.display = match ? '' : 'none';
+                }
+
+                if (match) visibleCount++;
+            });
+
+            const badge = document.getElementById('empInvCountBadge');
+            if (badge) badge.textContent = `Menampilkan ${visibleCount} Personil`;
         });
     });
 </script>

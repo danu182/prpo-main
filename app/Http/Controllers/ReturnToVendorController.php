@@ -58,19 +58,42 @@ class ReturnToVendorController extends Controller
 
     public function index(Request $request)
     {
-        $search = $request->input('search');
-        $rtvs = ReturnToVendor::with(['vendor', 'goodsReceipt.po', 'returner'])
-            ->when($search, function ($query) use ($search) {
-                $query->where('rtv_number', 'like', "%{$search}%")
-                      ->orWhere('delivery_note_number', 'like', "%{$search}%")
-                      ->orWhereHas('vendor', function ($q) use ($search) {
-                          $q->where('name', 'like', "%{$search}%");
-                      });
-            })
-            ->latest()->paginate(10);
+        $search   = trim((string)$request->input('search'));
+        $vendorId =$request->input('vendor_id');
+        $dateFrom =$request->input('date_from');
+        $dateTo   =$request->input('date_to');
 
-        return view('rtv.index', compact('rtvs'));
+        $rtvs = ReturnToVendor::with(['vendor', 'goodsReceipt.po', 'returner'])
+            ->when($search !== '', function ($query) use ($search) {$query->where(function ($q) use ($search) {
+                    $q->where('rtv_number', 'like', "\%{$search}%")
+                      ->orWhere('delivery_note_number', 'like', "%{$search}%")
+                      ->orWhereHas('vendor', fn($v) => $v->where('name', 'like', "\%{$search}%"))
+                      ->orWhereHas('goodsReceipt', function ($gr) use ($search) {
+                          $gr->where('gr_number', 'like', "\%{$search}%")
+                             ->orWhereHas('po', fn($po) => $po->where('po_number', 'like', "\%{$search}%"));
+                      });
+                });
+            })
+            ->when($vendorId, function ($query) use ($vendorId) {
+                $query->where('vendor_id',$vendorId);
+            })
+            ->when($dateFrom, function ($query) use ($dateFrom) {
+                $query->whereDate('return_date', '>=',$dateFrom);
+            })
+            ->when($dateTo, function ($query) use ($dateTo) {
+                $query->whereDate('return_date', '<=',$dateTo);
+            })
+            ->latest()
+            ->paginate(10)
+            ->withQueryString();
+
+        $vendors = \App\Models\Vendor::whereIn('id', ReturnToVendor::select('vendor_id')->whereNotNull('vendor_id'))
+            ->orderBy('name')
+            ->get();
+
+        return view('rtv.index', compact('rtvs', 'vendors', 'search'));
     }
+
 
     public function show($slug)
     {

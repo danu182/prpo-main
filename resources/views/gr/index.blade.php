@@ -1,48 +1,101 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="pb-5 container-fluid">
+<div class="pb-5 container-fluid text-dark">
+
     {{-- HEADER HALAMAN & TOMBOL AKSI --}}
     <div class="gap-3 mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center">
         <div>
             <h3 class="mb-0 fw-bold text-dark"><i class="bi bi-box-seam me-2 text-success"></i>Penerimaan Barang (GR)</h3>
-            <p class="mb-0 text-muted">Log barang masuk, aset, dan dokumen surat jalan</p>
+            <p class="mb-0 text-muted small">Log barang masuk, aset, dan dokumen surat jalan</p>
         </div>
 
-        <div class="gap-2 d-flex flex-column flex-md-row align-items-md-center">
-
-            {{-- TOMBOL TRIGGER MODAL PENERIMAAN BARU (KHUSUS GUDANG) --}}
+        <div class="flex-wrap gap-2 d-flex align-items-center">
+            {{-- TOMBOL TRIGGER MODAL PENERIMAAN BARU --}}
             @can('manage_gi')
-                <button type="button" class="px-4 shadow-sm btn btn-success rounded-3 fw-bold text-nowrap" data-bs-toggle="modal" data-bs-target="#receiveModal">
+                <button type="button" class="px-4 shadow-sm btn btn-success rounded-pill fw-bold text-nowrap" data-bs-toggle="modal" data-bs-target="#receiveModal">
                     <i class="bi bi-plus-lg me-1"></i> Terima Barang Baru
                 </button>
             @endcan
 
-            {{-- 1. FITUR PENCARIAN (SEARCH BAR) --}}
-            <form action="{{ route('gr.index') }}" method="GET" class="m-0 d-flex">
-                <div class="shadow-sm input-group">
-                    <input type="text" name="search" class="form-control" placeholder="Cari No. GR, PO, Vendor, Toko, Nama Barang..." value="{{ request('search') }}">
-                    <button class="px-3 btn btn-primary" type="submit" title="Cari Data">
-                        <i class="bi bi-search"></i>
-                    </button>
-                    @if(request('search'))
-                        <a href="{{ route('gr.index') }}" class="px-3 btn btn-outline-danger" title="Reset Pencarian">
-                            <i class="bi bi-x-lg"></i>
-                        </a>
-                    @endif
-                </div>
-            </form>
-
-            {{-- 2. TOMBOL GABUNG TAGIHAN (BULK INVOICE) --}}
+            {{-- TOMBOL GABUNG TAGIHAN (BULK INVOICE) --}}
             @can('create_invoices')
             <form id="bulk-invoice-form" action="{{ route('vendor-invoices.createBulkFromGr') }}" method="POST" class="m-0 d-inline">
                 @csrf
                 <input type="hidden" name="gr_ids" id="hidden_gr_ids">
-                <button type="button" onclick="prosesGabungTagihan()" class="px-4 shadow-sm btn btn-warning fw-bold text-nowrap rounded-3 text-dark">
+                <button type="button" onclick="prosesGabungTagihan()" class="px-4 shadow-sm btn btn-warning fw-bold text-nowrap rounded-pill text-dark">
                     <i class="bi bi-layers me-1"></i> Gabung Tagihan
                 </button>
             </form>
             @endcan
+        </div>
+    </div>
+
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('gr.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari No. GR / PO / DO / Barang</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0 bg-light"
+                               placeholder="No GR, PO, Surat Jalan, item..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Vendor / Supplier</label>
+                    <select name="vendor_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Vendor</option>
+                        @foreach($vendors as $vendor)
+                            <option value="{{ $vendor->id }}" {{ request('vendor_id') == $vendor->id ? 'selected' : '' }}>
+                                {{ $vendor->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Status Tagihan</label>
+                    <select name="invoice_status" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Status</option>
+                        <option value="unbilled" {{ request('invoice_status') === 'unbilled' ? 'selected' : '' }}>Belum Ditagihkan</option>
+                        <option value="billed" {{ request('invoice_status') === 'billed' ? 'selected' : '' }}>Sudah Ditagihkan</option>
+                    </select>
+                </div>
+
+                <div class="col-lg-1 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Penerima</label>
+                    <select name="receiver_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua</option>
+                        @foreach($receivers as $rec)
+                            <option value="{{ $rec->id }}" {{ request('receiver_id') == $rec->id ? 'selected' : '' }}>
+                                {{ $rec->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Periode Tgl Terima</label>
+                    <div class="input-group input-group-sm">
+                        <input type="date" name="date_from" class="form-control bg-light" value="{{ request('date_from') }}" title="Dari Tanggal">
+                        <input type="date" name="date_to" class="form-control bg-light" value="{{ request('date_to') }}" title="Sampai Tanggal">
+                    </div>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="btn btn-primary fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'vendor_id', 'invoice_status', 'receiver_id', 'date_from', 'date_to']))
+                        <a href="{{ route('gr.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
         </div>
     </div>
 
@@ -177,14 +230,21 @@
 
     {{-- Notifikasi Error --}}
     @if(session('error'))
-        <div class="border-0 border-4 shadow-sm alert alert-danger alert-dismissible fade show rounded-3 border-start border-danger">
+        <div class="border-0 border-4 shadow-sm alert alert-danger alert-dismissible fade show rounded-4 border-start border-danger">
             <i class="bi bi-exclamation-triangle-fill me-2"></i> {{ session('error') }}
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     @endif
 
-    {{-- 3. TABEL RIWAYAT PENERIMAAN BARANG --}}
-    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-primary rounded-3">
+    {{-- TABEL RIWAYAT PENERIMAAN BARANG --}}
+    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-primary rounded-4">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Dokumen Penerimaan Barang (GR)</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill">
+                Menampilkan {{ $grs->count() }} dari {{ $grs->total() }} Dokumen
+            </span>
+        </div>
+
         <div class="p-0 card-body">
             <div class="table-responsive">
                 <table class="table mb-0 align-middle table-hover">
@@ -206,13 +266,19 @@
                     </thead>
                     <tbody>
                         @forelse($grs as $gr)
+                        @php
+                            $existingInvId = null;
+                            foreach ($gr->items as $grItem) {
+                                if (isset($invoiceMapByGrItem[$grItem->id])) {
+                                    $existingInvId = $invoiceMapByGrItem[$grItem->id];
+                                    break;
+                                }
+                            }
+                            $hasInvoice = !is_null($existingInvId);
+                        @endphp
                         <tr>
                             @can('create_invoices')
                             <td class="text-center">
-                                @php
-                                    $hasInvoice = \App\Models\VendorInvoiceItem::whereIn('goods_receipt_item_id', $gr->items->pluck('id'))->exists();
-                                @endphp
-
                                 @if(!$hasInvoice)
                                     <input type="checkbox" class="form-check-input gr-checkbox border-secondary" value="{{ $gr->id }}" data-po="{{ $gr->purchase_order_id }}" style="transform: scale(1.3);">
                                 @else
@@ -264,37 +330,25 @@
                                     @endif
 
                                     {{-- Logika Tagihan (Invoice) --}}
-                                    @php
-                                        if(!isset($hasInvoice)) {
-                                            $hasInvoice = \App\Models\VendorInvoiceItem::whereIn('goods_receipt_item_id', $gr->items->pluck('id'))->exists();
-                                        }
-                                    @endphp
-
                                     @if(!$hasInvoice)
                                         @can('create_invoices')
                                         <form id="form-invoice-{{ $gr->id }}" action="{{ route('vendor-invoices.createFromGr', $gr->id) }}" method="POST" class="mt-1 w-100">
                                             @csrf
-                                            <button type="button" onclick="confirmBuatTagihan({{ $gr->id }})" class="px-3 shadow-sm btn btn-sm btn-warning fw-bold w-100 text-dark">
+                                            <button type="button" onclick="confirmBuatTagihan({{ $gr->id }})" class="px-3 shadow-sm btn btn-sm btn-warning fw-bold w-100 text-dark rounded-pill">
                                                 <i class="bi bi-receipt me-1"></i> Buat Tagihan
                                             </button>
                                         </form>
                                         @endcan
                                     @else
                                         @can('view_invoices')
-                                        @php
-                                            $invoiceItem = \App\Models\VendorInvoiceItem::whereIn('goods_receipt_item_id', $gr->items->pluck('id'))->first();
-                                            $existingInvId = $invoiceItem ? $invoiceItem->vendor_invoice_id : null;
-                                        @endphp
-                                        @if($existingInvId)
-                                        <a href="{{ route('vendor-invoices.show', $existingInvId) }}" class="px-3 mt-1 shadow-sm btn btn-sm btn-outline-success fw-bold w-100 text-truncate">
+                                        <a href="{{ route('vendor-invoices.show', $existingInvId) }}" class="px-3 mt-1 shadow-sm btn btn-sm btn-outline-success fw-bold w-100 text-truncate rounded-pill">
                                             <i class="bi bi-check-circle me-1"></i> Lihat Tagihan
                                         </a>
-                                        @endif
                                         @endcan
                                     @endif
 
-                                    {{-- TOMBOL BARU: RETUR BARANG (RTV) --}}
-                                    <a href="{{ route('rtv.create', $gr->gr_number) }}" class="px-3 mt-1 shadow-sm btn btn-sm btn-outline-danger fw-bold w-100" title="Retur Barang ke Vendor">
+                                    {{-- RETUR BARANG (RTV) --}}
+                                    <a href="{{ route('rtv.create', $gr->gr_number) }}" class="px-3 mt-1 shadow-sm btn btn-sm btn-outline-danger fw-bold w-100 rounded-pill" title="Retur Barang ke Vendor">
                                         <i class="bi bi-arrow-return-left me-1"></i> Retur RTV
                                     </a>
 
@@ -305,8 +359,9 @@
                         <tr>
                             <td colspan="8" class="py-5 text-center text-muted">
                                 <i class="mb-2 opacity-50 bi bi-search fs-1 d-block text-secondary"></i>
-                                @if(request('search'))
-                                    Tidak ada data penerimaan barang yang cocok dengan "<b>{{ request('search') }}</b>".
+                                @if(request()->hasAny(['search', 'vendor_id', 'invoice_status', 'receiver_id', 'date_from', 'date_to']))
+                                    <h6 class="fw-bold text-dark">Data Tidak Ditemukan</h6>
+                                    <small>Tidak ada riwayat penerimaan barang yang sesuai dengan filter yang dipilih.</small>
                                 @else
                                     Belum ada riwayat penerimaan barang di gudang.
                                 @endif
@@ -317,9 +372,11 @@
                 </table>
             </div>
         </div>
+        @if($grs->hasPages())
         <div class="pt-3 bg-white border-0 card-footer pe-4">
-            {{ $grs->appends(request()->query())->links() }}
+            {{ $grs->links() }}
         </div>
+        @endif
     </div>
 </div>
 @endsection
@@ -327,9 +384,7 @@
 @push('scripts')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
-    // ==============================================================
-    // JAVASCRIPT LIVE SEARCH UNTUK MODAL TERIMA BARANG
-    // ==============================================================
+    // Live Search Modal Terima Barang
     let searchInputModal = document.getElementById('searchInputModal');
     if (searchInputModal) {
         searchInputModal.addEventListener('input', function() {
@@ -357,7 +412,6 @@
             }
         });
     }
-    // ==============================================================
 
     // Fitur Check All untuk Checkbox Gabung Tagihan
     let checkAllBtn = document.getElementById('checkAll');
@@ -444,17 +498,8 @@
             }
         });
     }
-</script>
-<style>
-    .hover-bg-light:hover { background-color: #f8f9fa !important; transition: 0.2s; cursor: pointer; }
-</style>
-@endpush
 
-@push('scripts')
-<script>
     document.addEventListener("DOMContentLoaded", function() {
-
-        // TANGKAP URL PRINT DARI CONTROLLER
         @if(session('print_url'))
             Swal.fire({
                 title: 'Penerimaan Berhasil! 🎉',
@@ -473,7 +518,9 @@
                 }
             });
         @endif
-
     });
 </script>
+<style>
+    .hover-bg-light:hover { background-color: #f8f9fa !important; transition: 0.2s; cursor: pointer; }
+</style>
 @endpush

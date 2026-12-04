@@ -17,27 +17,71 @@ use Illuminate\Support\Facades\Log;
 
 class GoodsIssueReturnController extends Controller
 {
+
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search      = trim((string)$request->input('search'));
+        $warehouseId =$request->input('warehouse_id');
+        $department  =$request->input('department');
+        $dateFrom    =$request->input('date_from');
+        $dateTo      =$request->input('date_to');
 
-        $returns = GoodsIssueReturn::with(['goodsIssue', 'receiver', 'warehouse'])
-            ->when($search, function ($query) use ($search) {
-                $query->where('return_number', 'like', "%{$search}%")
+        $returns = GoodsIssueReturn::with([
+                'goodsIssue',
+                'receiver',
+                'warehouse',
+                'items.item',
+                'items.goodsIssueItem',
+            ])
+            ->when($search !== '', function ($query) use ($search) {$query->where(function ($q) use ($search) {
+                    $q->where('return_number', 'like', "\%{$search}%")
                       ->orWhere('returned_by_name', 'like', "%{$search}%")
-                      ->orWhereHas('goodsIssue', function ($q) use ($search) {
-                          $q->where('gi_number', 'like', "%{$search}%");
+                      ->orWhere('notes', 'like', "%{$search}%")
+                      ->orWhereHas('goodsIssue', function ($gi) use ($search) {
+                          $gi->where('gi_number', 'like', "\%{$search}%")
+                             ->orWhere('department', 'like', "%{$search}%");
                       })
-                      ->orWhereHas('warehouse', function ($q) use ($search) {
-                          $q->where('name', 'like', "%{$search}%");
+                      ->orWhereHas('items', function ($retItem) use ($search) {
+                          $retItem->where('item_name', 'like', "\%{$search}%")
+                                  ->orWhere('notes', 'like', "%{$search}%")
+                                  ->orWhereHas('item', function ($i) use ($search) {
+                                      $i->where('name', 'like', "\%{$search}%")
+                                        ->orWhere('code', 'like', "%{$search}%");
+                                  });
                       });
+                });
+            })
+            ->when($warehouseId, function ($query) use ($warehouseId) {
+                $query->where('warehouse_id',$warehouseId);
+            })
+            ->when($department, function ($query) use ($department) {
+                $query->whereHas('goodsIssue', fn($gi) => $gi->where('department',$department));
+            })
+            ->when($dateFrom, function ($query) use ($dateFrom) {
+                $query->whereDate('return_date', '>=',$dateFrom);
+            })
+            ->when($dateTo, function ($query) use ($dateTo) {
+                $query->whereDate('return_date', '<=',$dateTo);
             })
             ->latest()
             ->paginate(10)
             ->withQueryString();
 
-        return view('goods_issue_returns.index', compact('returns', 'search'));
+        $warehouses  = \App\Models\Warehouse::orderBy('name')->get();$departments = \App\Models\GoodsIssue::whereIn('id', GoodsIssueReturn::select('goods_issue_id'))
+            ->whereNotNull('department')
+            ->where('department', '!=', '')
+            ->distinct()
+            ->orderBy('department')
+            ->pluck('department');
+
+        return view('goods_issue_returns.index', compact(
+            'returns',
+            'search',
+            'warehouses',
+            'departments'
+        ));
     }
+
 
     public function create($gi_id)
     {

@@ -10,43 +10,95 @@
             <div class="mt-1 text-muted small">Daftar riwayat pemindahan fisik stok antar gudang.</div>
         </div>
         <div>
-            <a href="{{ route('stock-transfers.create') }}" class="px-4 shadow-sm btn btn-primary rounded-pill fw-bold">
+            <a href="{{ route('stock-transfers.create') }}" class="px-4 shadow-sm btn btn-primary rounded-pill fw-bold text-nowrap">
                 <i class="bi bi-plus-lg me-1"></i> Buat Mutasi Baru
             </a>
         </div>
     </div>
 
+    {{-- ALERT NOTIFIKASI --}}
     @if(session('success'))
-        <div class="border-0 border-4 shadow-sm alert alert-success rounded-3 fw-bold border-start border-success alert-dismissible fade show">
+        <div class="border-0 border-4 shadow-sm alert alert-success rounded-4 fw-bold border-start border-success alert-dismissible fade show">
             <i class="bi bi-check-circle-fill me-2"></i> {{ session('success') }}
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
 
-    {{-- KOTAK TABEL --}}
-    <div class="border-0 border-4 shadow-sm card rounded-4 border-top border-primary">
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('stock-transfers.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari No. Transfer / Barang / Catatan</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0 bg-light"
+                               placeholder="No transfer, kode/nama barang..." value="{{ request('search') }}">
+                    </div>
+                </div>
 
-        {{-- PENCARIAN --}}
-        <div class="p-4 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
-            <form action="{{ route('stock-transfers.index') }}" method="GET" class="d-flex w-100" style="max-width: 400px;">
-                <div class="shadow-sm input-group">
-                    <span class="bg-white border-end-0 input-group-text text-muted"><i class="bi bi-search"></i></span>
-                    <input type="text" name="search" class="border-start-0 form-control" placeholder="Cari No Transfer..." value="{{ request('search') }}">
-                    @if(request('search'))
-                        <a href="{{ route('stock-transfers.index') }}" class="btn btn-outline-secondary border-start-0"><i class="bi bi-x-lg"></i></a>
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Gudang Asal</label>
+                    <select name="from_warehouse_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Gudang Asal</option>
+                        @foreach($warehouses as $wh)
+                            <option value="{{ $wh->id }}" {{ request('from_warehouse_id') == $wh->id ? 'selected' : '' }}>
+                                {{ $wh->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Gudang Tujuan</label>
+                    <select name="to_warehouse_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Gudang Tujuan</option>
+                        @foreach($warehouses as $wh)
+                            <option value="{{ $wh->id }}" {{ request('to_warehouse_id') == $wh->id ? 'selected' : '' }}>
+                                {{ $wh->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Periode Tanggal Mutasi</label>
+                    <div class="input-group input-group-sm">
+                        <input type="date" name="date_from" class="form-control bg-light" value="{{ request('date_from') }}" title="Dari Tanggal">
+                        <input type="date" name="date_to" class="form-control bg-light" value="{{ request('date_to') }}" title="Sampai Tanggal">
+                    </div>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="btn btn-primary fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'from_warehouse_id', 'to_warehouse_id', 'date_from', 'date_to']))
+                        <a href="{{ route('stock-transfers.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
                     @endif
-                    <button type="submit" class="px-3 btn btn-primary fw-bold">Cari</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    {{-- KOTAK TABEL --}}
+    <div class="overflow-hidden border-0 border-4 shadow-sm card rounded-4 border-top border-primary">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Dokumen Mutasi Gudang</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill">
+                Menampilkan {{ $transfers->count() }} dari {{ $transfers->total() }} Mutasi
+            </span>
         </div>
 
         {{-- TABEL --}}
         <div class="p-0 card-body table-responsive">
             <table class="table mb-0 align-middle table-hover">
-                <thead class="bg-light text-muted small text-uppercase">
+                <thead class="bg-light text-muted small text-uppercase border-bottom">
                     <tr>
-                        <th class="py-3 ps-4">No. Transfer & Tanggal</th>
-                        <th class="py-3">Rute Mutasi (Asal ➔ Tujuan)</th>
+                        <th class="py-3 ps-4">No. Transfer &amp; Tanggal</th>
+                        <th class="py-3">Rute Mutasi (Asal &rarr; Tujuan)</th>
                         <th class="py-3 text-center">Item Dipindah</th>
                         <th class="py-3">Keterangan / Catatan</th>
                         <th class="py-3 text-center pe-4">Aksi</th>
@@ -57,10 +109,15 @@
                     <tr class="border-bottom">
                         <td class="py-3 ps-4">
                             <div class="fw-bold text-dark fs-6">{{ $tf->transfer_number }}</div>
-                            <div class="text-muted small"><i class="bi bi-calendar-event me-1"></i>{{ \Carbon\Carbon::parse($tf->transfer_date)->format('d M Y') }}</div>
+                            <div class="text-muted small">
+                                <i class="bi bi-calendar-event me-1"></i>{{ \Carbon\Carbon::parse($tf->transfer_date)->format('d M Y') }}
+                                @if($tf->creator)
+                                    <span class="ms-1 text-secondary">&bull; {{ $tf->creator->name }}</span>
+                                @endif
+                            </div>
                         </td>
                         <td class="py-3">
-                            <div class="gap-2 d-flex align-items-center">
+                            <div class="flex-wrap gap-2 d-flex align-items-center">
                                 <span class="px-2 py-1 border badge bg-danger-subtle text-danger border-danger-subtle rounded-pill">
                                     <i class="bi bi-box-arrow-up me-1"></i>{{ optional($tf->fromWarehouse)->name ?? 'Gudang Asal' }}
                                 </span>
@@ -88,8 +145,13 @@
                     <tr>
                         <td colspan="5" class="py-5 text-center text-muted">
                             <i class="mb-2 opacity-50 bi bi-inbox fs-1 d-block"></i>
-                            <h6 class="fw-bold text-dark">Belum Ada Data Transfer</h6>
-                            <p class="mb-0 small">Riwayat mutasi antar gudang akan muncul di sini.</p>
+                            @if(request()->hasAny(['search', 'from_warehouse_id', 'to_warehouse_id', 'date_from', 'date_to']))
+                                <h6 class="fw-bold text-dark">Data Tidak Ditemukan</h6>
+                                <p class="mb-0 small">Tidak ada mutasi antar gudang yang sesuai dengan filter Anda.</p>
+                            @else
+                                <h6 class="fw-bold text-dark">Belum Ada Data Transfer</h6>
+                                <p class="mb-0 small">Riwayat mutasi antar gudang akan muncul di sini.</p>
+                            @endif
                         </td>
                     </tr>
                     @endforelse

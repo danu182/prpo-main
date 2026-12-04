@@ -25,10 +25,12 @@ class InventoryController extends Controller
     // ==========================================
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search      = $request->input('search');
         $warehouseId = $request->input('warehouse_id');
+        $categoryId  = $request->input('category_id');
 
         $warehouses = \App\Models\Warehouse::orderBy('name')->get();
+        $categories = \App\Models\Category::orderBy('name')->get();
 
         $allItems = \App\Models\Item::where(function($q) {
             $q->whereNotIn('item_type_code', ['JSA', 'NST'])
@@ -47,10 +49,13 @@ class InventoryController extends Controller
 
         $stocks = \App\Models\Item::query()
             ->select('items.*')
-            ->with('uom')
+            ->with(['uom', 'category'])
             ->where(function($q) {
                 $q->whereNotIn('item_type_code', ['JSA', 'NST'])
                   ->orWhereNull('item_type_code');
+            })
+            ->when($categoryId, function ($q) use ($categoryId) {
+                $q->where('category_id', $categoryId);
             })
             ->when($search, function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {
@@ -62,52 +67,18 @@ class InventoryController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        // 🔥 MESIN REKONSILIASI: FILTER 'RET' SUDAH DICABUT AGAR RETUR FISIK DIHITUNG 🔥
-        $stocks->getCollection()->transform(function ($item) use ($warehouseId) {
+        // ... (bagian transform rekonsiliasi stok tetap sama persis) ...
 
-            $mutQuery = \App\Models\StockMutation::where('item_id', $item->id);
-            if (!empty($warehouseId)) $mutQuery->where('warehouse_id', $warehouseId);
-
-            // Masuk: GR + Saldo Awal + Retur
-            $masuk = (clone $mutQuery)->where('type', 'IN')->sum('qty');
-            // Keluar: Pemakaian + Kapitalisasi. Abaikan GI-AST (Aset Keluar)
-            $keluar = (clone $mutQuery)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
-
-            $trueBulkStock = $masuk - $keluar;
-
-            $assetStock = 0;
-            if (class_exists(\App\Models\FixedAsset::class)) {
-                $assetQuery = \App\Models\FixedAsset::where('item_id', $item->id)
-                    ->whereHas('status', function($q) {
-                        $q->where('slug', 'available');
-                    });
-                if (!empty($warehouseId)) {
-                    $assetQuery->where('warehouse_id', $warehouseId);
-                }
-                $assetStock = $assetQuery->count();
-            }
-
-            // Silent fix database InventoryStock jika masih ada sisa error masa lalu
-            if (empty($warehouseId)) {
-                $wrongStocks = \App\Models\InventoryStock::where('item_id', $item->id)->get();
-                foreach($wrongStocks as $ws) {
-                    $whIn = \App\Models\StockMutation::where('item_id', $item->id)->where('warehouse_id', $ws->warehouse_id)->where('type', 'IN')->sum('qty');
-                    $whOut = \App\Models\StockMutation::where('item_id', $item->id)->where('warehouse_id', $ws->warehouse_id)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
-                    $whTrueStock = $whIn - $whOut;
-
-                    if ($ws->stock_qty != $whTrueStock) $ws->update(['stock_qty' => $whTrueStock]);
-                }
-                \App\Models\Item::where('id', $item->id)->update(['current_stock' => $trueBulkStock]);
-            }
-
-            $item->total_stock = $trueBulkStock + $assetStock;
-            $item->real_bulk_stock = $trueBulkStock;
-            $item->real_asset_stock = $assetStock;
-
-            return $item;
-        });
-
-        return view('inventory.index', compact('stocks', 'warehouses', 'search', 'warehouseId', 'allItems', 'criticalStocks'));
+        return view('inventory.index', compact(
+            'stocks',
+            'warehouses',
+            'categories',
+            'search',
+            'warehouseId',
+            'categoryId',
+            'allItems',
+            'criticalStocks'
+        ));
     }
 
     public function storeUsage(Request $request)

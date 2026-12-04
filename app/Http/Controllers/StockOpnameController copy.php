@@ -28,17 +28,56 @@ class StockOpnameController extends Controller
     }
 
     // 1. Tampilkan Daftar Opname
+    // 1. Tampilkan Daftar Opname
     public function index(Request $request)
     {
-        $opnames = StockOpname::with(['warehouse', 'status', 'creator'])
-                    ->when($request->search, function($q, $search){
-                        $q->where('document_number', 'like', "%{$search}%");
-                    })
-                    ->orderBy('created_at', 'desc')
-                    ->paginate(10);
+        $search      = trim((string)$request->input('search'));
+        $warehouseId =$request->input('warehouse_id');
+        $status      =$request->input('status');
+        $dateFrom    =$request->input('date_from');
+        $dateTo      =$request->input('date_to');
 
-        return view('stock_opnames.index', compact('opnames'));
+        $opnames = StockOpname::with(['warehouse', 'status', 'creator', 'approvals'])
+            ->when($search !== '', function ($q) use ($search) {$q->where(function ($sub) use ($search) {
+                    $sub->where('document_number', 'like', "\%{$search}%")
+                        ->orWhereHas('creator', fn($c) => $c->where('name', 'like', "\%{$search}%"));
+                });
+            })
+            ->when($warehouseId, function ($q) use ($warehouseId) {
+                $q->where('warehouse_id',$warehouseId);
+            })
+            ->when($status, function ($q) use ($status) {
+                if ($status === 'draft') {$q->where(function ($sub) {$sub->whereNull('status_id')
+                            ->orWhereHas('status', fn($s) =>$s->where('slug', 'draft'));
+                    });
+                } elseif ($status === 'pending_approval') {$q->where(function ($sub) {$sub->whereHas('status', fn($s) =>$s->whereIn('slug', ['pending_approval', 'pending']))
+                            ->orWhereHas('approvals', fn($a) =>$a->whereNotIn(DB::raw('UPPER(status)'), ['APPROVED', 'REJECTED']));
+                    });
+                } elseif ($status === 'rejected') {$q->where(function ($sub) {$sub->whereHas('status', fn($s) =>$s->where('slug', 'rejected'))
+                            ->orWhereHas('approvals', fn($a) =>$a->where(DB::raw('UPPER(status)'), 'REJECTED'));
+                    });
+                } elseif ($status === 'approved') {$q->where(function ($sub) {$sub->whereHas('status', fn($s) =>$s->where('slug', 'approved'))
+                            ->orWhere(function ($appQ) {$appQ->whereHas('approvals')
+                                     ->whereDoesntHave('approvals', fn($a) =>$a->whereNotIn(DB::raw('UPPER(status)'), ['APPROVED']));
+                            });
+                    });
+                }
+            })
+            ->when($dateFrom, function ($q) use ($dateFrom) {
+                $q->whereDate('start_date', '>=',$dateFrom);
+            })
+            ->when($dateTo, function ($q) use ($dateTo) {
+                $q->whereDate('start_date', '<=',$dateTo);
+            })
+            ->orderBy('created_at', 'desc')
+            ->paginate(10)
+            ->withQueryString();
+
+        $warehouses = \App\Models\Warehouse::orderBy('name')->get();
+
+        return view('stock_opnames.index', compact('opnames', 'warehouses', 'search'));
     }
+
 
     // 2. Form Buka Sesi Opname (Pilih Gudang)
     public function create()

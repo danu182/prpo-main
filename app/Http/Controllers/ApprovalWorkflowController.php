@@ -5,20 +5,55 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\ApprovalWorkflow;
 use App\Models\Department;
+use App\Models\DocumentType;
 use Spatie\Permission\Models\Role;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class ApprovalWorkflowController extends Controller
 {
-    public function index()
-    {
-        // Tambahkan with(['steps.role', 'steps.user']) agar data formasi bisa ditampilkan di tabel index
-        $workflows = ApprovalWorkflow::with(['department', 'steps.role', 'steps.user'])
-                        ->withCount('steps')
-                        ->get();
 
-        return view('workflows.index', compact('workflows'));
+
+    public function index(Request $request)
+    {
+        $query = ApprovalWorkflow::withCount('steps')
+            ->with(['department', 'steps.role', 'steps.user']);
+
+        // Filter Pencarian (Nama Matriks / Nama Approver / Role)
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('document_type', 'like', "%{$search}%")
+                  ->orWhereHas('steps.user', fn($u) => $u->where('name', 'like', "%{$search}%"))
+                  ->orWhereHas('steps.role', fn($r) => $r->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        // Filter Jenis Dokumen
+        if ($request->filled('document_type')) {
+            $query->where('document_type', $request->document_type);
+        }
+
+        // Filter Departemen (Umum / Spesifik)
+        if ($request->filled('department_id')) {
+            if ($request->department_id === 'general') {
+                $query->whereNull('department_id');
+            } else {
+                $query->where('department_id', $request->department_id);
+            }
+        }
+
+        // Filter Status
+        if ($request->filled('status')) {
+            $query->where('is_active', $request->status === 'active');
+        }
+
+        $workflows       = $query->latest()->get();
+        $departments     = Department::orderBy('name')->get();
+        $supportedModels = \App\Models\DocumentType::where('is_active', true)->pluck('name', 'model_class');
+
+        return view('workflows.index', compact('workflows', 'departments', 'supportedModels'));
     }
 
     public function create()

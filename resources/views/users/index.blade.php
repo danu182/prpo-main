@@ -20,17 +20,9 @@
             <div class="mt-1 text-muted small">Kelola data karyawan, departemen, dan hak akses sistem (Role).</div>
         </div>
 
-        <div class="gap-2 d-flex">
-            <form action="{{ route('users.index') }}" method="GET" class="d-flex" style="min-width: 250px;">
-                <div class="overflow-hidden border shadow-sm input-group rounded-pill">
-                    <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Cari Nama / Email..." value="{{ request('search') }}">
-                    <button class="px-4 text-white border-0 btn btn-primary fw-bold" type="submit">
-                        <i class="bi bi-search"></i>
-                    </button>
-                </div>
-            </form>
+        <div class="flex-wrap gap-2 d-flex">
             <a href="{{ route('users.import_form') }}" class="px-4 shadow-sm btn btn-outline-success fw-bold rounded-pill text-nowrap" title="Manajemen Data Excel">
-                <i class="bi bi-file-earmark-spreadsheet me-1"></i> <span class="d-none d-md-inline">Import / Export</span>
+                <i class="bi bi-file-earmark-spreadsheet me-1"></i> Import / Export
             </a>
             <button type="button" class="px-4 shadow-sm btn btn-dark fw-bold rounded-pill text-nowrap" data-bs-toggle="modal" data-bs-target="#modalAdd">
                 <i class="bi bi-person-plus me-1"></i> Tambah Karyawan
@@ -38,20 +30,21 @@
         </div>
     </div>
 
+    {{-- ALERT NOTIFIKASI --}}
     @if(session('error'))
-        <div class="border-0 shadow-sm alert alert-danger rounded-3 fw-bold">
+        <div class="border-0 shadow-sm alert alert-danger rounded-4 fw-bold">
             <i class="bi bi-exclamation-triangle-fill me-2"></i> {{ session('error') }}
             <button type="button" class="btn-close float-end" data-bs-dismiss="alert"></button>
         </div>
     @endif
     @if(session('success'))
-        <div class="border-0 shadow-sm alert alert-success rounded-3 fw-bold">
+        <div class="border-0 shadow-sm alert alert-success rounded-4 fw-bold">
             <i class="bi bi-check-circle-fill me-2"></i> {{ session('success') }}
             <button type="button" class="btn-close float-end" data-bs-dismiss="alert"></button>
         </div>
     @endif
     @if($errors->any())
-        <div class="border-0 shadow-sm alert alert-danger rounded-3 small">
+        <div class="border-0 shadow-sm alert alert-danger rounded-4 small">
             <ul class="mb-0">
                 @foreach ($errors->all() as $error)
                     <li>{{ $error }}</li>
@@ -60,14 +53,96 @@
         </div>
     @endif
 
+    {{-- BAR PENCARIAN & FILTER --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('users.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari Karyawan</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" id="liveSearchUser" class="form-control border-start-0 bg-light"
+                               placeholder="Nama, email, atau jabatan..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Perusahaan (PT)</label>
+                    <select name="company_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua PT</option>
+                        <option value="none" {{ request('company_id') === 'none' ? 'selected' : '' }}>Pusat (Tanpa PT)</option>
+                        @foreach($companies as $cmp)
+                            <option value="{{ $cmp->id }}" {{ request('company_id') == $cmp->id ? 'selected' : '' }}>
+                                {{ $cmp->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Departemen</label>
+                    <select name="department_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Dept</option>
+                        <option value="none" {{ request('department_id') === 'none' ? 'selected' : '' }}>Belum Ada Dept</option>
+                        @foreach($departments as $dept)
+                            <option value="{{ $dept->id }}" {{ request('department_id') == $dept->id ? 'selected' : '' }}>
+                                {{ $dept->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Hak Akses (Role)</label>
+                    <select name="role" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Role</option>
+                        <option value="none" {{ request('role') === 'none' ? 'selected' : '' }}>Belum Ada Role</option>
+                        @foreach($roles as $r)
+                            <option value="{{ $r->name }}" {{ request('role') === $r->name ? 'selected' : '' }}>
+                                {{ $r->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-1 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Status</label>
+                    <select name="status" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua</option>
+                        <option value="1" {{ request('status') === '1' ? 'selected' : '' }}>Aktif</option>
+                        <option value="0" {{ request('status') === '0' ? 'selected' : '' }}>Nonaktif</option>
+                    </select>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="btn btn-primary fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'company_id', 'department_id', 'role', 'status']))
+                        <a href="{{ route('users.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+        </div>
+    </div>
+
     {{-- TABEL USER --}}
-    <div class="border-0 border-4 shadow-sm card border-top border-primary rounded-3">
+    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-primary rounded-4">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Pengguna Sistem</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill" id="userCountBadge">
+                Menampilkan {{ $users->count() }} dari {{ $users->total() }} Pengguna
+            </span>
+        </div>
+
         <div class="p-0 card-body table-responsive">
-            <table class="table mb-0 align-middle table-hover">
-                <thead class="bg-light fw-bold text-muted border-bottom">
+            <table class="table mb-0 align-middle table-hover" id="userTable">
+                <thead class="bg-light fw-bold text-muted border-bottom small text-uppercase">
                     <tr>
                         <th class="py-3 ps-4" width="25%">Profil Karyawan</th>
-                        <th class="py-3" width="25%">PT & Departemen</th>
+                        <th class="py-3" width="25%">PT &amp; Departemen</th>
                         <th class="py-3" width="20%">Hak Akses (Roles)</th>
                         <th class="py-3 text-center" width="10%">Status</th>
                         <th class="py-3 pe-4 text-end" width="20%">Aksi</th>
@@ -75,7 +150,7 @@
                 </thead>
                 <tbody>
                     @forelse($users as $user)
-                    <tr>
+                    <tr class="user-row">
                         <td class="py-3 ps-4">
                             <div class="d-flex align-items-center">
                                 @if($user->avatar)
@@ -122,21 +197,21 @@
                             <button type="button" class="px-3 shadow-sm btn btn-sm btn-outline-primary rounded-pill fw-bold me-1" data-bs-toggle="modal" data-bs-target="#modalEdit{{ $user->id }}">
                                 <i class="bi bi-gear-fill me-1"></i> Atur
                             </button>
-                            <form action="{{ route('users.destroy', $user->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Yakin ingin menghapus user ini secara permanen?');">
-                                @csrf
-                                @method('DELETE')
-                                <button type="submit" class="px-3 shadow-sm btn btn-sm btn-outline-danger rounded-pill fw-bold" {{ auth()->id() == $user->id ? 'disabled' : '' }}>
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                            </form>
+                            <button type="button"
+                                class="px-3 shadow-sm btn btn-sm btn-outline-danger rounded-pill fw-bold btn-delete-user"
+                                data-url="{{ route('users.destroy', $user->id) }}"
+                                data-username="{{ $user->name }} ({{ $user->email }})"
+                                {{ auth()->id() == $user->id ? 'disabled' : '' }}
+                                title="Hapus Pengguna">
+                                <i class="bi bi-trash"></i>
+                            </button>
                         </td>
                     </tr>
 
-                    {{-- 🔥 MODAL EDIT USER 🔥 --}}
+                    {{-- MODAL EDIT USER --}}
                     <div class="modal fade" id="modalEdit{{ $user->id }}" tabindex="-1">
                         <div class="modal-dialog modal-dialog-centered modal-lg">
                             <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
-                                {{-- PERBAIKAN: WAJIB ENCTYPE UNTUK UPLOAD GAMBAR --}}
                                 <form action="{{ route('users.update', $user->id) }}" method="POST" enctype="multipart/form-data">
                                     @csrf
                                     @method('PUT')
@@ -194,7 +269,6 @@
                                         <div class="mb-4 row g-3">
                                             <div class="col-md-6">
                                                 <label class="form-label fw-bold small text-muted">Jabatan</label>
-                                                {{-- 🔥 PERBAIKAN: GANTI INPUT MENJADI DROPDOWN 🔥 --}}
                                                 <select name="job_title" class="shadow-sm form-select" required>
                                                     <option value="">-- Pilih Jabatan --</option>
                                                     @foreach($jobTitles as $jt)
@@ -213,7 +287,6 @@
                                             </div>
                                         </div>
 
-                                        {{-- 🔥 INPUT UPLOAD AVATAR & SIGNATURE 🔥 --}}
                                         <div class="p-3 mb-4 bg-white border shadow-sm border-secondary-subtle rounded-3">
                                             <div class="row g-3">
                                                 <div class="col-md-6">
@@ -229,7 +302,6 @@
                                             </div>
                                         </div>
 
-                                        {{-- FILTER GUDANG --}}
                                         <div class="p-3 mb-4 bg-white border shadow-sm border-info-subtle rounded-3">
                                             <label class="mb-1 form-label fw-bold small text-info-emphasis">
                                                 <i class="bi bi-box-seam text-info me-1"></i> Isolasi Akses Gudang <span class="fw-normal text-muted">(Opsional)</span>
@@ -245,7 +317,6 @@
                                             </div>
                                         </div>
 
-                                        {{-- OTORITAS ROLE --}}
                                         <div class="p-3 bg-white border rounded shadow-sm">
                                             <label class="mb-1 form-label fw-bold small text-dark">
                                                 <i class="bi bi-shield-lock-fill text-warning me-1"></i> Otoritas Hak Akses (Role)
@@ -276,23 +347,25 @@
                     </div>
                     @empty
                     <tr>
-                        <td colspan="5" class="py-5 text-center text-muted">Belum ada data pengguna.</td>
+                        <td colspan="5" class="py-5 text-center text-muted">
+                            <i class="mb-2 opacity-50 bi bi-search fs-2 d-block"></i>
+                            Tidak ada data pengguna yang cocok dengan filter Anda.
+                        </td>
                     </tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
         @if(isset($users) && $users->hasPages())
-        <div class="pt-3 pb-2 bg-white border-0 card-footer rounded-bottom-4">{{ $users->links() }}</div>
+            <div class="px-4 pt-3 pb-2 bg-white border-top">{{ $users->links() }}</div>
         @endif
     </div>
 </div>
 
-{{-- 🔥 MODAL TAMBAH USER BARU 🔥 --}}
+{{-- MODAL TAMBAH USER BARU --}}
 <div class="modal fade" id="modalAdd" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
-            {{-- PERBAIKAN: WAJIB ENCTYPE UNTUK UPLOAD GAMBAR --}}
             <form action="{{ route('users.store') }}" method="POST" enctype="multipart/form-data">
                 @csrf
                 <div class="py-3 text-white border-0 modal-header bg-dark">
@@ -349,7 +422,6 @@
                     <div class="mb-4 row g-3">
                         <div class="col-md-12">
                             <label class="form-label fw-bold small text-muted">Jabatan</label>
-                            {{-- 🔥 PERBAIKAN: GANTI INPUT MENJADI DROPDOWN 🔥 --}}
                             <select name="job_title" class="shadow-sm form-select" required>
                                 <option value="">-- Pilih Jabatan --</option>
                                 @foreach($jobTitles as $jt)
@@ -359,7 +431,6 @@
                         </div>
                     </div>
 
-                    {{-- 🔥 INPUT UPLOAD AVATAR & SIGNATURE 🔥 --}}
                     <div class="p-3 mb-4 bg-white border shadow-sm border-secondary-subtle rounded-3">
                         <div class="row g-3">
                             <div class="col-md-6">
@@ -375,7 +446,6 @@
                         </div>
                     </div>
 
-                    {{-- FILTER GUDANG --}}
                     <div class="p-3 mb-4 bg-white border shadow-sm border-info-subtle rounded-3">
                         <label class="mb-1 form-label fw-bold small text-info-emphasis">
                             <i class="bi bi-box-seam text-info me-1"></i> Isolasi Akses Gudang <span class="fw-normal text-muted">(Opsional)</span>
@@ -390,7 +460,6 @@
                         </div>
                     </div>
 
-                    {{-- OTORITAS ROLE --}}
                     <div class="p-3 bg-white border rounded shadow-sm">
                         <label class="mb-1 form-label fw-bold small text-dark">
                             <i class="bi bi-shield-lock-fill text-danger me-1"></i> Otoritas Awal (Role)
@@ -419,6 +488,35 @@
     </div>
 </div>
 
+{{-- MODAL KONFIRMASI HAPUS PENGGUNA MODERN --}}
+<div class="modal fade" id="deleteUserModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
+            <div class="p-4 text-center modal-body">
+                <div class="mb-3 bg-danger bg-opacity-10 text-danger rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
+                    <i class="bi bi-person-x-fill fs-4"></i>
+                </div>
+                <h6 class="mb-1 fw-bold text-dark">Hapus Akun Pengguna?</h6>
+                <p class="mb-2 text-muted small">Akun berikut akan dihapus permanen dari sistem:</p>
+                <div class="px-2 py-1 mb-3 border bg-light rounded-3 text-truncate fw-bold text-danger small" id="deleteUserName">
+                    -
+                </div>
+
+                <form id="formDeleteUser" method="POST" class="gap-2 d-flex justify-content-center">
+                    @csrf
+                    @method('DELETE')
+                    <button type="button" class="px-3 border btn btn-light rounded-pill fw-semibold w-50" data-bs-dismiss="modal">
+                        Batal
+                    </button>
+                    <button type="submit" class="px-3 btn btn-danger rounded-pill fw-semibold w-50">
+                        Ya, Hapus
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @push('scripts')
@@ -433,6 +531,30 @@
                 width: '100%',
                 dropdownParent: $(this)
             });
+        });
+    });
+
+    // Live Search Instan pada tabel halaman aktif
+    document.getElementById('liveSearchUser')?.addEventListener('input', function () {
+        const keyword = this.value.toLowerCase().trim();
+        let visibleCount = 0;
+
+        document.querySelectorAll('#userTable tbody .user-row').forEach(row => {
+            const match = row.textContent.toLowerCase().includes(keyword);
+            row.style.display = match ? '' : 'none';
+            if (match) visibleCount++;
+        });
+
+        const badge = document.getElementById('userCountBadge');
+        if (badge) badge.textContent = `Menampilkan ${visibleCount} Pengguna`;
+    });
+
+    // Modal Konfirmasi Hapus Pengguna
+    document.querySelectorAll('.btn-delete-user').forEach(button => {
+        button.addEventListener('click', function () {
+            document.getElementById('formDeleteUser').setAttribute('action', this.getAttribute('data-url'));
+            document.getElementById('deleteUserName').textContent = this.getAttribute('data-username');
+            new bootstrap.Modal(document.getElementById('deleteUserModal')).show();
         });
     });
 </script>

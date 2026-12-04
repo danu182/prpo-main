@@ -3,10 +3,11 @@
 @push('css')
 <style>
     /* Hover Row Tabel & Animasi Expand */
-    .table-hover > tbody > tr.main-row:hover > td { background-color: #f8f9fa !important; cursor: pointer; }
+    .table-hover > tbody > tr.main-row:hover > td { background-color: #fffdf5 !important; cursor: pointer; }
     .collapse-row td { padding: 0 !important; border-bottom: none; background-color: #fcfcfc; }
     .inner-collapse-box {
-        border-left: 4px solid #ffc107; background-color: #ffffff;
+        border-left: 4px solid #ffc107;
+        background-color: #ffffff;
         box-shadow: inset 0 4px 6px -6px rgba(0,0,0,0.1), inset 0 -4px 6px -6px rgba(0,0,0,0.1);
     }
 </style>
@@ -14,6 +15,8 @@
 
 @section('content')
 <div class="pb-5 container-fluid text-dark">
+
+    {{-- HEADER --}}
     <div class="gap-3 mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center">
         <div>
             <h4 class="mb-0 fw-bold text-dark">
@@ -21,26 +24,84 @@
             </h4>
             <div class="mt-1 text-muted small">Catatan barang operasional yang dikembalikan ke gudang.</div>
         </div>
-
-        <form action="{{ route('goods-issue-returns.index') }}" method="GET" class="d-flex" style="min-width: 300px;">
-            <div class="overflow-hidden border shadow-sm input-group rounded-pill">
-                <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Cari No. Retur, Pengembali..." value="{{ request('search') }}">
-                <button class="px-4 text-white border-0 btn btn-warning fw-bold" type="submit">
-                    <i class="bi bi-search text-dark"></i>
-                </button>
-            </div>
-        </form>
     </div>
 
-    <div class="border-0 border-4 shadow-sm card border-top border-warning rounded-4">
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('goods-issue-returns.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari No. Retur / No. GI / Pengembali / Barang</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0 bg-light"
+                               placeholder="No retur, GI, pengembali, barang..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Gudang Retur</label>
+                    <select name="warehouse_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Gudang</option>
+                        @foreach($warehouses as $wh)
+                            <option value="{{ $wh->id }}" {{ request('warehouse_id') == $wh->id ? 'selected' : '' }}>
+                                {{ $wh->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Departemen</label>
+                    <select name="department" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Dept</option>
+                        @foreach($departments as $dept)
+                            <option value="{{ $dept }}" {{ request('department') === $dept ? 'selected' : '' }}>
+                                {{ $dept }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Periode Tanggal Kembali</label>
+                    <div class="input-group input-group-sm">
+                        <input type="date" name="date_from" class="form-control bg-light" value="{{ request('date_from') }}" title="Dari Tanggal">
+                        <input type="date" name="date_to" class="form-control bg-light" value="{{ request('date_to') }}" title="Sampai Tanggal">
+                    </div>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="btn btn-warning text-dark fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'warehouse_id', 'department', 'date_from', 'date_to']))
+                        <a href="{{ route('goods-issue-returns.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+        </div>
+    </div>
+
+    {{-- TABEL DATA RETUR --}}
+    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-warning rounded-4">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Dokumen Pengembalian (Retur GI)</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill">
+                Menampilkan {{ $returns->count() }} dari {{ $returns->total() }} Dokumen
+            </span>
+        </div>
+
         <div class="p-0 card-body table-responsive">
             <table class="table mb-0 align-middle table-hover">
                 <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
                     <tr>
                         <th class="py-3 ps-4" width="20%">No. Retur</th>
-                        <th class="py-3" width="15%">Tgl Kembali</th>
-                        <th class="py-3" width="15%">Oleh</th>
-                        <th class="py-3" width="20%">Gudang Retur</th>
+                        <th class="py-3" width="14%">Tgl Kembali</th>
+                        <th class="py-3" width="18%">Oleh</th>
+                        <th class="py-3" width="18%">Gudang Retur</th>
                         <th class="py-3" width="15%">Ref. GI</th>
                         <th class="py-3 pe-4 text-end" width="15%">Aksi</th>
                     </tr>
@@ -58,6 +119,11 @@
                         </td>
                         <td class="py-3">
                             <div class="fw-bold text-dark"><i class="bi bi-person-badge me-2 text-info"></i>{{ $ret->returned_by_name }}</div>
+                            @if(optional($ret->goodsIssue)->department)
+                                <div class="mt-1 small text-muted" style="font-size: 0.75rem;">
+                                    <i class="bi bi-diagram-3 me-1 text-secondary"></i>{{ $ret->goodsIssue->department }}
+                                </div>
+                            @endif
                         </td>
                         <td class="py-3">
                             <span class="px-3 py-2 border badge bg-secondary-subtle text-secondary border-secondary-subtle rounded-pill">
@@ -65,9 +131,13 @@
                             </span>
                         </td>
                         <td class="py-3 text-muted">
-                            <a href="{{ route('goods-issues.show', $ret->goods_issue_id) }}" target="_blank" class="text-decoration-none fw-bold text-primary">
-                                <i class="bi bi-box-arrow-up-right me-1"></i> {{ optional($ret->goodsIssue)->gi_number }}
-                            </a>
+                            @if($ret->goodsIssue)
+                                <a href="{{ route('goods-issues.show', $ret->goodsIssue->gi_number) }}" target="_blank" class="text-decoration-none fw-bold text-primary">
+                                    <i class="bi bi-box-arrow-up-right me-1"></i> {{ $ret->goodsIssue->gi_number }}
+                                </a>
+                            @else
+                                <span class="text-muted">-</span>
+                            @endif
                         </td>
 
                         {{-- KOLOM AKSI --}}
@@ -96,8 +166,7 @@
                                     </div>
 
                                     @php
-                                        // 🔥 Tambahkan relasi goodsIssueItem agar bisa narik nama dari GI
-                                        $detailItems = \App\Models\GoodsIssueReturnItem::with(['item', 'goodsIssueItem'])->where('goods_issue_return_id', $ret->id)->get();
+                                        $detailItems = $ret->items ?? \App\Models\GoodsIssueReturnItem::with(['item', 'goodsIssueItem'])->where('goods_issue_return_id', $ret->id)->get();
                                     @endphp
 
                                     <div class="border rounded table-responsive border-secondary-subtle">
@@ -114,14 +183,13 @@
                                             <tbody>
                                                 @foreach($detailItems as $det)
                                                 @php
-                                                    $masterName = optional($det->item)->name ?? '-';
+                                                    $masterName   = optional($det->item)->name ?? '-';
                                                     $specificName = $det->item_name ?? optional($det->goodsIssueItem)->item_name ?? $masterName;
                                                 @endphp
                                                 <tr>
                                                     <td class="py-2 ps-3 text-muted">{{ $loop->iteration }}</td>
                                                     <td class="py-2 font-monospace text-muted">{{ optional($det->item)->code ?? '-' }}</td>
 
-                                                    {{-- 🔥 MENAMPILKAN KEDUA NAMA (SPESIFIK & MASTER) 🔥 --}}
                                                     <td class="py-2">
                                                         <div class="fw-bold text-dark">{{ $specificName }}</div>
                                                         @if(strtolower(trim($specificName)) !== strtolower(trim($masterName)))
@@ -151,7 +219,13 @@
                     @empty
                     <tr>
                         <td colspan="6" class="py-5 text-center text-muted">
-                            <i class="mb-2 opacity-50 bi bi-inbox fs-1 d-block"></i> Belum ada riwayat retur pengeluaran.
+                            <i class="mb-2 opacity-50 bi bi-inbox fs-1 d-block"></i>
+                            @if(request()->hasAny(['search', 'warehouse_id', 'department', 'date_from', 'date_to']))
+                                <h6 class="fw-bold text-dark">Data Tidak Ditemukan</h6>
+                                <p class="mb-0 small">Tidak ada riwayat pengembalian barang yang sesuai dengan filter Anda.</p>
+                            @else
+                                Belum ada riwayat retur pengeluaran.
+                            @endif
                         </td>
                     </tr>
                     @endforelse
@@ -191,7 +265,7 @@
                 confirmButtonColor: '#ffc107',
                 cancelButtonColor: '#6c757d',
                 confirmButtonText: '<i class="bi bi-printer me-1"></i> Ya, Cetak',
-                cancelButtonText: 'Nanti',
+                cancelButtonText: 'Nanti Saja',
                 borderRadius: '15px'
             }).then((result) => {
                 if (result.isConfirmed) {

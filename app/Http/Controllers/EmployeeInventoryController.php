@@ -9,47 +9,103 @@ use Illuminate\Http\Request;
 
 class EmployeeInventoryController extends Controller
 {
+
     public function index(Request $request)
     {
-        $search = $request->search;
+        $search       = trim((string) $request->input('search'));
+        $companyId    = $request->input('company_id');
+        $departmentId = $request->input('department_id');
+        $assetType    = $request->input('asset_type'); // 'major' | 'minor' | null
+
+        // Ambil peta user (PT & Departemen) agar filter departemen/PT bisa diterapkan ke Minor & Major Asset
+        $usersMap = \App\Models\User::with(['company', 'department'])
+            ->get()
+            ->keyBy('name');
+
+        $allowedNamesByOrg = null;
+        if ($companyId || $departmentId) {
+            $allowedNamesByOrg = \App\Models\User::query()
+                ->when($companyId, fn($q) => $q->where('company_id', $companyId))
+                ->when($departmentId, fn($q) => $q->where('department_id', $departmentId))
+                ->pluck('name')
+                ->toArray();
+        }
 
         // 1. Ambil Data Minor Asset (Dari Pengeluaran Gudang)
-        $inventories = EmployeeInventory::with(['item', 'goodsReceipt'])
-            ->whereHas('item', function($q) {
-                // 🔥 PERBAIKAN: Bukan is_asset, melainkan item_type_code bukan AST 🔥
-                $q->where('item_type_code', '!=', 'AST')->orWhereNull('item_type_code');
-            })
-            ->where('qty', '>', 0)
-            ->get()
-            ->groupBy('employee_name');
+        $inventories = collect();
+        if ($assetType !== 'major') {
+            $inventories = EmployeeInventory::with(['item.uom', 'goodsReceipt'])
+                ->whereHas('item', function ($q) {
+                    $q->where('item_type_code', '!=', 'AST')->orWhereNull('item_type_code');
+                })
+                ->where('qty', '>', 0)
+                ->when($allowedNamesByOrg !== null, fn($q) => $q->whereIn('employee_name', $allowedNamesByOrg))
+                ->when($search !== '', function ($q) use ($search) {
+                    $q->where(function ($sub) use ($search) {
+                        $sub->where('employee_name', 'like', "%{$search}%")
+                            ->orWhere('specific_details', 'like', "%{$search}%")
+                            ->orWhereHas('item', function ($qi) use ($search) {
+                                $qi->where('name', 'like', "%{$search}%")
+                                   ->orWhere('code', 'like', "%{$search}%");
+                            });
+                    });
+                })
+                ->get()
+                ->groupBy('employee_name');
+        }
 
         // 2. Ambil Data Major Asset (Aset Tetap yang sedang 'In Use')
-        $fixedAssets = FixedAsset::with(['item', 'assignee', 'status'])
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'in_use');
-            })
-            ->whereNotNull('assigned_to')
-            ->when($search, function($q) use ($search) {
-                $q->whereHas('assignee', function($qa) use ($search) {
-                    $qa->where('name', 'like', "%{$search}%");
-                })->orWhereHas('item', function($qi) use ($search) {
-                    $qi->where('name', 'like', "%{$search}%");
+        $fixedAssets = collect();
+        if ($assetType !== 'minor') {
+            $fixedAssets = FixedAsset::with(['item', 'assignee', 'status'])
+                ->whereHas('status', function ($query) {
+                    $query->where('slug', 'in_use');
+                })
+                ->whereNotNull('assigned_to')
+                ->when($companyId || $departmentId, function ($q) use ($companyId, $departmentId) {
+                    $q->whereHas('assignee', function ($qa) use ($companyId, $departmentId) {
+                        if ($companyId) $qa->where('company_id', $companyId);
+                        if ($departmentId) $qa->where('department_id', $departmentId);
+                    });
+                })
+                ->when($search !== '', function ($q) use ($search) {
+                    $q->where(function ($sub) use ($search) {
+                        $sub->where('asset_number', 'like', "%{$search}%")
+                            ->orWhere('serial_number', 'like', "%{$search}%")
+                            ->orWhere('accounting_asset_number', 'like', "%{$search}%")
+                            ->orWhere('name', 'like', "%{$search}%")
+                            ->orWhereHas('assignee', fn($qa) => $qa->where('name', 'like', "%{$search}%"))
+                            ->orWhereHas('item', fn($qi) => $qi->where('name', 'like', "%{$search}%")->orWhere('code', 'like', "%{$search}%"));
+                    });
+                })
+                ->get()
+                ->groupBy(function ($asset) {
+                    return optional($asset->assignee)->name;
                 });
-            })
-            ->get()
-            ->groupBy(function($asset) {
-                return optional($asset->assignee)->name;
-            });
+        }
 
         // 3. Gabungkan daftar nama (Yang punya Minor Asset ATAU Major Asset)
         $allNames = $inventories->keys()
             ->merge($fixedAssets->keys())
             ->filter()
             ->unique()
-            ->sort();
+            ->sort()
+            ->values();
 
-        return view('employee_inventories.index', compact('inventories', 'fixedAssets', 'allNames', 'search'));
+        $companies   = \App\Models\Company::orderBy('name')->get();
+        $departments = \App\Models\Department::orderBy('name')->get();
+
+        return view('employee_inventories.index', compact(
+            'inventories',
+            'fixedAssets',
+            'allNames',
+            'search',
+            'companies',
+            'departments',
+            'usersMap'
+        ));
     }
+
 
     public function history($employee_name)
     {

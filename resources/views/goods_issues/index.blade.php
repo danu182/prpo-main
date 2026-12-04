@@ -6,7 +6,7 @@
     .table-hover > tbody > tr.main-row:hover > td { background-color: #fcf4f4 !important; cursor: pointer; }
     .collapse-row td { padding: 0 !important; border-bottom: none; background-color: #fcfcfc; }
     .inner-collapse-box {
-        border-left: 4px solid #dc3545; /* Garis merah khas pengeluaran */
+        border-left: 4px solid #dc3545;
         background-color: #ffffff;
         box-shadow: inset 0 4px 6px -6px rgba(0,0,0,0.1), inset 0 -4px 6px -6px rgba(0,0,0,0.1);
     }
@@ -20,7 +20,7 @@
 @endpush
 
 @section('content')
-<div class="px-0 container-fluid">
+<div class="pb-5 container-fluid text-dark">
 
     {{-- HEADER HALAMAN & TOMBOL AKSI --}}
     <div class="gap-3 mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center">
@@ -31,19 +31,7 @@
             <div class="mt-1 text-muted small">Daftar riwayat barang yang dikeluarkan untuk operasional karyawan/departemen.</div>
         </div>
 
-        <div class="gap-2 d-flex flex-column flex-md-row align-items-md-center">
-
-            {{-- 🔥 FORM PENCARIAN (DEEP SEARCH) 🔥 --}}
-            <form action="{{ route('goods-issues.index') }}" method="GET" class="m-0 d-flex" style="min-width: 350px;">
-                <div class="overflow-hidden border shadow-sm input-group rounded-pill">
-                    <input type="text" name="search" class="px-4 bg-white border-0 form-control" placeholder="Ketik No GI, Karyawan, atau Nama Barang..." value="{{ request('search') }}">
-                    <button class="px-4 text-white border-0 btn btn-danger fw-bold" type="submit">
-                        <i class="bi bi-search"></i>
-                    </button>
-                </div>
-            </form>
-
-            {{-- TOMBOL KELUARKAN BARANG BARU (GI BARU) --}}
+        <div>
             <a href="{{ route('goods-issues.create') }}" class="px-4 shadow-sm btn btn-danger fw-bold rounded-pill text-nowrap">
                 <i class="bi bi-plus-lg me-1"></i> Keluarkan Barang
             </a>
@@ -52,45 +40,123 @@
 
     {{-- ALERT NOTIFIKASI --}}
     @if(session('success'))
-        <div class="border-0 border-4 shadow-sm alert alert-success rounded-3 fw-bold border-start border-success alert-dismissible fade show">
+        <div class="border-0 border-4 shadow-sm alert alert-success rounded-4 fw-bold border-start border-success alert-dismissible fade show">
             <i class="bi bi-check-circle-fill me-2"></i> {{ session('success') }}
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
     @if(session('error'))
-        <div class="border-0 border-4 shadow-sm alert alert-danger rounded-3 fw-bold border-start border-danger alert-dismissible fade show">
+        <div class="border-0 border-4 shadow-sm alert alert-danger rounded-4 fw-bold border-start border-danger alert-dismissible fade show">
             <i class="bi bi-exclamation-triangle-fill me-2"></i> {{ session('error') }}
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
 
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('goods-issues.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari No. GI / Karyawan / Barang / SN</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0 bg-light"
+                               placeholder="No GI, penerima, kode/nama barang..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Gudang Asal</label>
+                    <select name="warehouse_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Gudang</option>
+                        @foreach($warehouses as $wh)
+                            <option value="{{ $wh->id }}" {{ request('warehouse_id') == $wh->id ? 'selected' : '' }}>
+                                {{ $wh->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Departemen</label>
+                    <select name="department" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Dept</option>
+                        @foreach($departments as $dept)
+                            <option value="{{ $dept }}" {{ request('department') === $dept ? 'selected' : '' }}>
+                                {{ $dept }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-1 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Status</label>
+                    <select name="status" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua</option>
+                        @foreach($statuses as $st)
+                            <option value="{{ $st->slug }}" {{ request('status') === $st->slug ? 'selected' : '' }}>
+                                {{ $st->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Periode Tanggal Keluar</label>
+                    <div class="input-group input-group-sm">
+                        <input type="date" name="date_from" class="form-control bg-light" value="{{ request('date_from') }}" title="Dari Tanggal">
+                        <input type="date" name="date_to" class="form-control bg-light" value="{{ request('date_to') }}" title="Sampai Tanggal">
+                    </div>
+                </div>
+
+                <div class="gap-2 col-lg-2 col-md-12 d-flex">
+                    <button type="submit" class="btn btn-danger fw-bold rounded-pill w-100">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'warehouse_id', 'department', 'status', 'date_from', 'date_to']))
+                        <a href="{{ route('goods-issues.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+        </div>
+    </div>
+
     {{-- KARTU TABEL DATA PENGELUARAN --}}
-    <div class="border-0 border-4 shadow-sm card border-top border-danger rounded-4">
+    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-danger rounded-4">
+        <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark">Daftar Dokumen Pengeluaran (GI)</span>
+            <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill">
+                Menampilkan {{ $goodsIssues->count() }} dari {{ $goodsIssues->total() }} Dokumen
+            </span>
+        </div>
+
         <div class="p-0 card-body table-responsive">
             <table class="table mb-0 align-middle table-hover">
                 <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
                     <tr>
                         <th class="py-3 ps-4" width="16%">No. Dokumen (GI)</th>
                         <th class="py-3" width="12%">Tgl Keluar</th>
-                        <th class="py-3" width="16%">Diserahkan Kepada</th>
+                        <th class="py-3" width="18%">Diserahkan Kepada</th>
                         <th class="py-3" width="12%">Departemen</th>
-                        <th class="py-3" width="16%">Gudang Asal</th>
-                        <th class="py-3 text-center" width="12%">Status</th>
-                        <th class="py-3 pe-4 text-end" width="16%">Aksi & Rincian</th>
+                        <th class="py-3" width="15%">Gudang Asal</th>
+                        <th class="py-3 text-center" width="11%">Status</th>
+                        <th class="py-3 pe-4 text-end" width="16%">Aksi &amp; Rincian</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($goodsIssues as $index => $gi)
 
                     @php
-                        $totalIssued = $gi->items->sum('qty_issued');
+                        $totalIssued   = $gi->items->sum('qty_issued');
                         $totalReturned = $gi->items->sum('qty_returned');
+                        $namaPt        = $userCompanyMap[$gi->requester_name] ?? 'Unknown PT';
                     @endphp
 
                     {{-- BARIS INDUK (Bisa diklik untuk Expand) --}}
                     <tr class="main-row border-bottom">
                         <td class="py-3 ps-4">
-                            {{-- 🔥 PERBAIKAN: GUNAKAN SLUG (GI NUMBER) 🔥 --}}
                             <a href="{{ route('goods-issues.show', $gi->gi_number) }}" class="fw-bold text-danger text-decoration-none">
                                 {{ $gi->gi_number }}
                             </a>
@@ -99,13 +165,6 @@
                         <td class="py-3 text-dark fw-semibold">{{ \Carbon\Carbon::parse($gi->issue_date)->format('d M Y') }}</td>
                         <td class="align-middle">
                             <div class="fw-bold text-dark fs-6">{{ $gi->requester_name }}</div>
-
-                            @php
-                                // Robot mencari data profil karyawan ini secara dinamis untuk mengambil PT-nya
-                                $userPenerima = \App\Models\User::with('company')->where('name', $gi->requester_name)->first();
-                                $namaPt = $userPenerima ? (optional($userPenerima->company)->name ?? 'Kantor Pusat') : 'Unknown PT';
-                            @endphp
-
                             <div class="gap-1 mt-1 d-flex flex-column">
                                 <div class="small text-muted" style="font-size: 0.75rem;">
                                     <i class="bi bi-building me-1 text-primary"></i> {{ $namaPt }}
@@ -135,7 +194,6 @@
 
                         <td class="py-3 pe-4 text-end text-nowrap">
                             <div class="gap-2 d-flex justify-content-end align-items-center">
-                                {{-- 🔥 PERBAIKAN: GUNAKAN SLUG (GI NUMBER) 🔥 --}}
                                 <a href="{{ route('goods-issues.show', $gi->gi_number) }}" class="px-3 shadow-sm btn btn-sm btn-outline-danger rounded-pill fw-bold" title="Lihat Detail & Cetak BAST">
                                     <i class="bi bi-printer-fill"></i> Detail
                                 </a>
@@ -145,7 +203,6 @@
                                         <i class="bi bi-ban"></i> Void
                                     </button>
                                 @elseif($totalReturned < $totalIssued)
-                                    {{-- Catatan: Pastikan route create retur menerima ID atau Slug sesuai konfigurasi web.php --}}
                                     <a href="{{ route('goods-issue-returns.create', $gi->id) }}" class="px-3 shadow-sm btn btn-sm btn-warning text-dark fw-bold rounded-pill" title="Terima Pengembalian Barang">
                                         <i class="bi bi-arrow-return-left"></i> Retur
                                     </a>
@@ -190,12 +247,12 @@
 
                                                 @php
                                                     $rawNotes = $det->notes ?? '-';
-                                                    $snPart = $rawNotes;
+                                                    $snPart   = $rawNotes;
                                                     $spekPart = '-';
 
                                                     if (strpos($rawNotes, 'Spek:') !== false) {
-                                                        $parts = explode('Spek:', $rawNotes);
-                                                        $snPart = trim(str_replace(['➔', '->', '-'], '', $parts[0]));
+                                                        $parts    = explode('Spek:', $rawNotes);
+                                                        $snPart   = trim(str_replace(['➔', '->', '-'], '', $parts[0]));
                                                         $spekPart = trim($parts[1] ?? '-');
                                                     }
                                                 @endphp
@@ -203,9 +260,8 @@
                                                 <tr>
                                                     <td class="py-2 align-middle ps-3 text-muted">{{ $loop->iteration }}</td>
                                                     <td class="py-2 align-middle font-monospace text-muted">{{ optional($det->item)->code ?? '-' }}</td>
-                                                    <td class="py-2 align-middle fw-bold text-dark">{{ optional($det->item)->name ?? '-' }}</td>
+                                                    <td class="py-2 align-middle fw-bold text-dark">{{ $det->item_name ?: (optional($det->item)->name ?? '-') }}</td>
 
-                                                    {{-- 🔥 BONUS: TAMBAHKAN SATUAN UOM DI SINI 🔥 --}}
                                                     <td class="py-2 text-center align-middle text-danger fw-bold">
                                                         <i class="bi bi-box-arrow-up-right me-1"></i>{{ (float)$det->qty_issued }} <span class="fw-normal text-muted" style="font-size: 0.75rem;">{{ optional(optional($det->item)->uom)->name ?? 'Unit' }}</span>
                                                     </td>
@@ -243,9 +299,9 @@
                     <tr>
                         <td colspan="7" class="py-5 text-center text-muted">
                             <i class="mb-3 opacity-50 bi bi-search fs-1 d-block"></i>
-                            @if(request('search'))
+                            @if(request()->hasAny(['search', 'warehouse_id', 'department', 'status', 'date_from', 'date_to']))
                                 <h6 class="fw-bold">Data tidak ditemukan!</h6>
-                                <small>Pencarian untuk "<b>{{ request('search') }}</b>" tidak ada di riwayat Pengeluaran maupun rincian barang.</small>
+                                <small>Tidak ada riwayat pengeluaran barang yang sesuai dengan filter yang dipilih.</small>
                             @else
                                 <h6 class="fw-bold">Gudang Masih Penuh.</h6>
                                 <small>Belum ada riwayat pengeluaran barang untuk karyawan.</small>
@@ -260,7 +316,7 @@
         {{-- PAGINASI --}}
         @if($goodsIssues->hasPages())
         <div class="p-3 bg-white card-footer border-top rounded-bottom-4">
-            {{ $goodsIssues->appends(request()->query())->links() }}
+            {{ $goodsIssues->links() }}
         </div>
         @endif
     </div>
@@ -274,7 +330,7 @@
 <script>
     document.addEventListener('DOMContentLoaded', function() {
 
-        // 🔥 UX Enhancement: Klik Baris Induk Untuk Expand/Collapse Detail 🔥
+        // Klik Baris Induk Untuk Expand/Collapse Detail
         $('.main-row').on('click', function(e) {
             if(e.target.tagName === 'BUTTON' || e.target.tagName === 'A' || $(e.target).closest('a').length || $(e.target).closest('button').length) {
                 return;
@@ -285,7 +341,6 @@
             }
         });
 
-        // 🔥 PERBAIKAN: CEK SESSION SLUG BUKAN ID 🔥
         @if(session('print_gi_slug'))
             Swal.fire({
                 title: 'Pengeluaran Berhasil!',
@@ -299,7 +354,6 @@
                 borderRadius: '15px'
             }).then((result) => {
                 if (result.isConfirmed) {
-                    // 🔥 PERBAIKAN: GUNAKAN SLUG DI SINI 🔥
                     window.open("{{ route('goods-issues.show', session('print_gi_slug')) }}", '_blank');
                 }
             });

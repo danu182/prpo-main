@@ -17,29 +17,80 @@ class GoodsIssueController extends Controller
     // ==========================================
     // 1. HALAMAN UTAMA GOODS ISSUE (PENGELUARAN)
     // ==========================================
+    // ==========================================
+    // 1. HALAMAN UTAMA GOODS ISSUE (PENGELUARAN)
+    // ==========================================
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search      = trim((string) $request->input('search'));
+        $warehouseId = $request->input('warehouse_id');
+        $department  = $request->input('department');
+        $statusSlug  = $request->input('status');
+        $dateFrom    = $request->input('date_from');
+        $dateTo      = $request->input('date_to');
 
-        $goodsIssues = GoodsIssue::with(['issuer', 'items.item', 'status', 'warehouse'])
-            ->when($search, function ($query) use ($search) {
-                $query->where(function($q) use ($search) {
+        $goodsIssues = GoodsIssue::with(['issuer', 'items.item.uom', 'status', 'warehouse'])
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
                     $q->where('gi_number', 'like', "%{$search}%")
                       ->orWhere('requester_name', 'like', "%{$search}%")
                       ->orWhere('department', 'like', "%{$search}%")
                       ->orWhere('notes', 'like', "%{$search}%")
-                      ->orWhereHas('items.item', function ($qItem) use ($search) {
-                          $qItem->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
+                      ->orWhereHas('items', function ($qItem) use ($search) {
+                          $qItem->where('item_name', 'like', "%{$search}%")
+                                ->orWhere('notes', 'like', "%{$search}%")
+                                ->orWhereHas('item', function ($sub) use ($search) {
+                                    $sub->where('name', 'like', "%{$search}%")
+                                        ->orWhere('code', 'like', "%{$search}%");
+                                });
                       });
                 });
+            })
+            ->when($warehouseId, function ($query) use ($warehouseId) {
+                $query->where('warehouse_id', $warehouseId);
+            })
+            ->when($department, function ($query) use ($department) {
+                $query->where('department', $department);
+            })
+            ->when($statusSlug, function ($query) use ($statusSlug) {
+                $query->whereHas('status', fn($s) => $s->where('slug', $statusSlug));
+            })
+            ->when($dateFrom, function ($query) use ($dateFrom) {
+                $query->whereDate('issue_date', '>=', $dateFrom);
+            })
+            ->when($dateTo, function ($query) use ($dateTo) {
+                $query->whereDate('issue_date', '<=', $dateTo);
             })
             ->latest()
             ->paginate(10)
             ->withQueryString();
 
-        return view('goods_issues.index', compact('goodsIssues', 'search'));
+        // Data dropdown filter
+        $warehouses  = Warehouse::orderBy('name')->get();
+        $departments = GoodsIssue::whereNotNull('department')
+            ->where('department', '!=', '')
+            ->distinct()
+            ->orderBy('department')
+            ->pluck('department');
+        $statuses    = \App\Models\Status::where('type', 'GI')->orderBy('id')->get();
+
+        // Peta PT penerima sekali query (menghindari query berulang di dalam loop Blade)
+        $requesterNames = $goodsIssues->pluck('requester_name')->filter()->unique();
+        $userCompanyMap = \App\Models\User::with('company')
+            ->whereIn('name', $requesterNames)
+            ->get()
+            ->mapWithKeys(fn($u) => [$u->name => optional($u->company)->name ?? 'Kantor Pusat']);
+
+        return view('goods_issues.index', compact(
+            'goodsIssues',
+            'search',
+            'warehouses',
+            'departments',
+            'statuses',
+            'userCompanyMap'
+        ));
     }
+
 
     public function create()
     {

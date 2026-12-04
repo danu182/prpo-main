@@ -114,12 +114,13 @@
         </div>
     @endif
 
-    {{-- FILTER PENCARIAN & GUDANG --}}
+    {{-- FILTER PENCARIAN, GUDANG & KATEGORI --}}
     <div class="mb-4 border-0 shadow-sm card rounded-4">
-        <div class="p-3 card-body">
-            <form action="{{ route('inventory.index') }}" method="GET" class="row g-2 align-items-center">
-                <div class="col-md-4">
-                    <select name="warehouse_id" class="shadow-sm form-select border-info" onchange="this.form.submit()">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('inventory.index') }}" method="GET" class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="mb-1 form-label small fw-bold text-muted">Gudang</label>
+                    <select name="warehouse_id" class="shadow-sm form-select border-info bg-light" onchange="this.form.submit()">
                         <option value="">-- Semua Gudang --</option>
                         @foreach($warehouses as $wh)
                             <option value="{{ $wh->id }}" {{ $warehouseId == $wh->id ? 'selected' : '' }}>
@@ -128,13 +129,35 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-md-6">
-                    <input type="text" name="search" class="shadow-sm form-control" placeholder="Cari nama atau kode barang..." value="{{ request('search') }}">
+
+                <div class="col-md-3">
+                    <label class="mb-1 form-label small fw-bold text-muted">Kategori Barang</label>
+                    <select name="category_id" class="shadow-sm form-select border-primary bg-light" onchange="this.form.submit()">
+                        <option value="">-- Semua Kategori --</option>
+                        @foreach($categories as $cat)
+                            <option value="{{ $cat->id }}" {{ ($categoryId ?? '') == $cat->id ? 'selected' : '' }}>
+                                {{ $cat->name }}
+                            </option>
+                        @endforeach
+                    </select>
                 </div>
+
+                <div class="col-md-4">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari Nama / Kode Barang</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="shadow-sm form-control border-start-0 bg-light" placeholder="Ketik nama atau kode barang..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
                 <div class="gap-2 col-md-2 d-flex">
-                    <button class="text-white shadow-sm btn btn-info fw-bold w-100" type="submit"><i class="bi bi-search me-1"></i> Cari</button>
-                    @if(request('search') || request('warehouse_id'))
-                        <a href="{{ route('inventory.index') }}" class="border shadow-sm btn btn-light"><i class="bi bi-x-lg text-danger"></i></a>
+                    <button class="text-white shadow-sm btn btn-info fw-bold rounded-pill w-100" type="submit">
+                        <i class="bi bi-funnel-fill me-1"></i> Filter
+                    </button>
+                    @if(request()->hasAny(['search', 'warehouse_id', 'category_id']))
+                        <a href="{{ route('inventory.index') }}" class="border shadow-sm btn btn-light rounded-pill" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise text-danger"></i>
+                        </a>
                     @endif
                 </div>
             </form>
@@ -150,6 +173,7 @@
                         <th class="py-3 ps-4">Gudang</th>
                         <th class="py-3">Kode Barang</th>
                         <th class="py-3">Nama Barang</th>
+                        <th class="py-3">Kategori</th>
                         <th class="py-3 text-center">Stok Tersedia</th>
                         <th class="py-3 pe-4 text-end">Aksi</th>
                     </tr>
@@ -197,6 +221,15 @@
                             </td>
                             <td class="py-3 text-muted" style="font-family: monospace;">{{ $item->code }}</td>
                             <td class="py-3 fw-bold text-dark">{{ $item->name }}</td>
+                            <td class="py-3">
+                                @if($item->category)
+                                    <span class="px-2 py-1 border border-opacity-25 badge bg-primary bg-opacity-10 text-primary border-primary rounded-pill">
+                                        <i class="bi bi-tag-fill me-1"></i>{{ $item->category->name }}
+                                    </span>
+                                @else
+                                    <span class="text-muted small fst-italic">Tanpa Kategori</span>
+                                @endif
+                            </td>
 
                             {{-- 🔥 TAMPILAN STOK GABUNGAN & RINCIANNYA YANG SUDAH KEBAL ERROR 🔥 --}}
                             <td class="py-3 text-center">

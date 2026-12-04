@@ -11,14 +11,28 @@ class RoleController extends Controller
     // 1. Tampilkan Daftar Role & Permission
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search     =$request->input('search');
+        $permission =$request->input('permission');
+        $status     =$request->input('status');
 
         $roles = Role::with('permissions')
-            ->when($search, function ($query) use ($search) {
-                $query->where('name', 'like', "%{$search}%");
+            ->withCount('permissions')
+            ->when($search, function ($query) use ($search) {$query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', "\%{$search}%")
+                      ->orWhereHas('permissions', fn($p) => $p->where('name', 'like', '\%' . str_replace(' ', '_', strtolower($search)) . '%'));
+                });
+            })
+            ->when($permission, function ($query) use ($permission) {
+                $query->whereHas('permissions', fn($p) => $p->where('name',$permission));
+            })
+            ->when($status === 'assigned', function ($query) {$query->where(function ($q) {$q->has('permissions')->orWhere('name', 'Super Admin');
+                });
+            })
+            ->when($status === 'empty', function ($query) {$query->doesntHave('permissions')->where('name', '!=', 'Super Admin');
             })
             ->orderBy('name', 'asc')
-            ->paginate(10);
+            ->paginate(10)
+            ->withQueryString();
 
         // Ambil semua daftar izin (Permission) yang ada di sistem
         $permissions = Permission::orderBy('name', 'asc')->get();

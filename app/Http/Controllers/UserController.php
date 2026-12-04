@@ -18,31 +18,56 @@ use App\Exports\UsersExport;
 
 class UserController extends Controller
 {
+
+
     // 1. TAMPILKAN DAFTAR PENGGUNA
     public function index(Request $request)
     {
-        $search = trim((string) $request->input('search'));
+        $search       = trim((string)$request->input('search'));
+        $companyId    =$request->input('company_id');
+        $departmentId =$request->input('department_id');
+        $roleName     =$request->input('role');
+        $status       =$request->input('status');
 
         $users = User::with(['company', 'department', 'roles', 'warehouses'])
-            ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'like', "%{$search}%")
+            ->when($search !== '', function ($query) use ($search) {$query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', "\%{$search}%")
                       ->orWhere('email', 'like', "%{$search}%")
                       ->orWhere('job_title', 'like', "%{$search}%");
                 });
+            })
+            ->when($companyId, function ($query) use ($companyId) {
+                if ($companyId === 'none') {$query->whereNull('company_id');
+                } else {
+                    $query->where('company_id',$companyId);
+                }
+            })
+            ->when($departmentId, function ($query) use ($departmentId) {
+                if ($departmentId === 'none') {$query->whereNull('department_id');
+                } else {
+                    $query->where('department_id',$departmentId);
+                }
+            })
+            ->when($roleName, function ($query) use ($roleName) {
+                if ($roleName === 'none') {$query->doesntHave('roles');
+                } else {
+                    $query->whereHas('roles', fn($r) => $r->where('name',$roleName));
+                }
+            })
+            ->when($status !== null &&$status !== '', function ($query) use ($status) {
+                $query->where('is_active',$status === '1');
             })
             ->orderBy('name', 'asc')
             ->paginate(10)
             ->withQueryString();
 
         $companies   = Company::orderBy('name', 'asc')->get();
-        $departments = Department::orderBy('name', 'asc')->get();
-        $roles       = Role::orderBy('name', 'asc')->get();
-        $warehouses  = Warehouse::orderBy('name', 'asc')->get();
-        $jobTitles   = JobTitle::where('is_active', true)->orderBy('name', 'asc')->get();
+        $departments = Department::orderBy('name', 'asc')->get();$roles       = Role::orderBy('name', 'asc')->get();
+        $warehouses  = Warehouse::orderBy('name', 'asc')->get();$jobTitles   = JobTitle::where('is_active', true)->orderBy('name', 'asc')->get();
 
         return view('users.index', compact('users', 'search', 'companies', 'departments', 'roles', 'warehouses', 'jobTitles'));
     }
+
 
     // 2. SIMPAN PENGGUNA BARU
     public function store(Request $request)

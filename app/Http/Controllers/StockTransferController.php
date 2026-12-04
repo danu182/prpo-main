@@ -13,19 +13,57 @@ use Illuminate\Support\Facades\DB;
 
 class StockTransferController extends Controller
 {
+
+
     public function index(Request $request)
     {
-        $search = $request->search;
+        $search          = trim((string) $request->input('search'));
+        $fromWarehouseId = $request->input('from_warehouse_id');
+        $toWarehouseId   = $request->input('to_warehouse_id');
+        $dateFrom        = $request->input('date_from');
+        $dateTo          = $request->input('date_to');
+
         $transfers = StockTransfer::with(['fromWarehouse', 'toWarehouse', 'creator', 'items.item'])
-            ->when($search, function($q) use ($search) {
-                $q->where('transfer_number', 'like', "%{$search}%")
-                  ->orWhere('notes', 'like', "%{$search}%");
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('transfer_number', 'like', "%{$search}%")
+                      ->orWhere('notes', 'like', "%{$search}%")
+                      ->orWhereHas('creator', fn($c) => $c->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('items.item', function ($i) use ($search) {
+                          $i->where('name', 'like', "%{$search}%")
+                            ->orWhere('code', 'like', "%{$search}%");
+                      });
+                });
+            })
+            ->when($fromWarehouseId, function ($query) use ($fromWarehouseId) {
+                $query->where('from_warehouse_id', $fromWarehouseId);
+            })
+            ->when($toWarehouseId, function ($query) use ($toWarehouseId) {
+                $query->where('to_warehouse_id', $toWarehouseId);
+            })
+            ->when($dateFrom, function ($query) use ($dateFrom) {
+                $query->whereDate('transfer_date', '>=', $dateFrom);
+            })
+            ->when($dateTo, function ($query) use ($dateTo) {
+                $query->whereDate('transfer_date', '<=', $dateTo);
             })
             ->latest()
-            ->paginate(15);
+            ->paginate(15)
+            ->withQueryString();
 
-        return view('stock_transfers.index', compact('transfers', 'search'));
+        $warehouses = \App\Models\Warehouse::orderBy('name')->get();
+
+        return view('stock_transfers.index', compact(
+            'transfers',
+            'search',
+            'warehouses',
+            'fromWarehouseId',
+            'toWarehouseId',
+            'dateFrom',
+            'dateTo'
+        ));
     }
+
 
     public function create()
     {

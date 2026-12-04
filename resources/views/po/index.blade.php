@@ -67,7 +67,7 @@
         border-bottom-right-radius: 12px;
     }
 
-    /* 🔥 ISOLASI TOTAL: CUSTOM TAB BUTTONS 🔥 */
+    /* ISOLASI TOTAL: CUSTOM TAB BUTTONS */
     .po-tab-container {
         display: flex;
         flex-wrap: wrap;
@@ -94,35 +94,27 @@
         border-color: #0d6efd;
         box-shadow: 0 4px 10px rgba(13, 110, 253, 0.3);
     }
-
-    /* Search Bar Modern */
-    .po-search-box {
-        background: #fff;
-        border: 2px solid #e9ecef;
-        border-radius: 50px;
-        padding: 4px;
-        transition: border-color 0.3s ease, box-shadow 0.3s ease;
-    }
-    .po-search-box:focus-within {
-        border-color: #0d6efd;
-        box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.15);
-    }
 </style>
 @endpush
 
 @section('content')
-<div class="px-0 container-fluid">
+<div class="pb-5 container-fluid text-dark">
 
     {{-- LOGIKA SMART UX: Tentukan tab mana yang harus aktif --}}
     @php
-        $activeTab = 'pr'; // Default aktif
-        if(request('search') && $readyPrs->isEmpty() && $purchaseOrders->isNotEmpty()) {
-            $activeTab = 'po';
+        $hasActiveFilter = request()->hasAny(['search', 'company_id', 'vendor_id', 'status', 'date_from', 'date_to']);
+        $activeTab = request('tab', 'pr');
+        if (!request()->has('tab')) {
+            if (request()->has('po_page') || ($hasActiveFilter && $readyPrs->isEmpty() && $purchaseOrders->isNotEmpty())) {
+                $activeTab = 'po';
+            } elseif (request('status') && !str_starts_with(request('status'), 'pr_')) {
+                $activeTab = 'po';
+            }
         }
     @endphp
 
-    {{-- HEADER HALAMAN, PENCARIAN & TOMBOL DIRECT PO --}}
-    <div class="mb-4 gap-3 d-flex flex-column flex-xl-row justify-content-between align-items-xl-center">
+    {{-- HEADER HALAMAN & TOMBOL DIRECT PO --}}
+    <div class="gap-3 mb-4 d-flex flex-column flex-xl-row justify-content-between align-items-xl-center">
         <div>
             <h3 class="mb-1 fw-bolder text-dark" style="letter-spacing: -0.5px;">
                 <span class="text-primary me-2"><i class="bi bi-cart-check-fill"></i></span>Kelola Purchase Order
@@ -130,52 +122,117 @@
             <div class="text-muted small fw-medium">Pusat kendali konversi PR menjadi dokumen pesanan (PO) resmi ke vendor.</div>
         </div>
 
-        {{-- FITUR PENCARIAN & TOMBOL ACTION --}}
-        <div class="d-flex flex-column flex-md-row align-items-md-center gap-3">
-            <form action="{{ route('po.index') }}" method="GET" class="m-0 w-100">
-                <div class="po-search-box d-flex align-items-center shadow-sm" style="min-width: 320px;">
-                    <span class="ps-3 pe-2 text-muted"><i class="bi bi-search"></i></span>
-                    <input type="text" name="search" class="form-control border-0 shadow-none bg-transparent fw-medium" placeholder="Cari PR, PO, Vendor, PT..." value="{{ request('search') }}">
-                    @if(request('search'))
-                        <a href="{{ route('po.index') }}" class="btn btn-link text-danger p-1 me-1 text-decoration-none" title="Reset Pencarian">
-                            <i class="bi bi-x-circle-fill fs-5"></i>
-                        </a>
-                    @endif
-                    <button class="btn btn-primary rounded-pill px-4 fw-bold shadow-sm" type="submit">Cari</button>
-                </div>
-            </form>
-
-            {{-- 🔥 TOMBOL BUAT PO LANGSUNG (DIRECT PO) 🔥 --}}
-            <a href="{{ route('po.create_direct') }}" class="btn btn-success rounded-pill fw-bold shadow-sm px-4 py-2 btn-hover-lift d-flex align-items-center justify-content-center" style="white-space: nowrap; height: 46px;">
+        <div>
+            <a href="{{ route('po.create_direct') }}" class="px-4 py-2 shadow-sm btn btn-success rounded-pill fw-bold btn-hover-lift d-inline-flex align-items-center justify-content-center" style="white-space: nowrap; height: 46px;">
                 <i class="bi bi-lightning-charge-fill me-2 fs-5"></i> Buat PO Langsung
             </a>
         </div>
     </div>
 
+    {{-- BAR PENCARIAN & FILTER MULTI-KRITERIA --}}
+    <div class="mb-4 border-0 shadow-sm card rounded-4">
+        <div class="p-3 p-md-4 card-body">
+            <form action="{{ route('po.index') }}" method="GET" class="row g-2 align-items-end">
+                <input type="hidden" name="tab" id="activeTabInput" value="{{ $activeTab }}">
+
+                <div class="col-lg-3 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Cari No. PR / PO / Pemohon</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0 bg-light"
+                               placeholder="No PR, No PO, vendor, pemohon..." value="{{ request('search') }}">
+                    </div>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">PT Penanggung</label>
+                    <select name="company_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua PT</option>
+                        @foreach($companies as $cmp)
+                            <option value="{{ $cmp->id }}" {{ request('company_id') == $cmp->id ? 'selected' : '' }}>
+                                {{ $cmp->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Vendor Tujuan</label>
+                    <select name="vendor_id" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Vendor</option>
+                        @foreach($vendors as $vendor)
+                            <option value="{{ $vendor->id }}" {{ request('vendor_id') == $vendor->id ? 'selected' : '' }}>
+                                {{ $vendor->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted">Status / Tipe</label>
+                    <select name="status" class="form-select bg-light" onchange="this.form.submit()">
+                        <option value="">Semua Status</option>
+                        <optgroup label="Antrean PR">
+                            <option value="pr_full" {{ request('status') === 'pr_full' ? 'selected' : '' }}>PR Siap PO (Full)</option>
+                            <option value="pr_partial" {{ request('status') === 'pr_partial' ? 'selected' : '' }}>PR Parsial (Sisa)</option>
+                        </optgroup>
+                        <optgroup label="Dokumen PO">
+                            <option value="direct_po" {{ request('status') === 'direct_po' ? 'selected' : '' }}>Direct PO (Tanpa PR)</option>
+                            @foreach($poStatuses as $st)
+                                <option value="{{ $st->slug }}" {{ request('status') === $st->slug ? 'selected' : '' }}>
+                                    PO: {{ $st->name }}
+                                </option>
+                            @endforeach
+                        </optgroup>
+                    </select>
+                </div>
+
+                <div class="col-lg-2 col-md-8">
+                    <label class="mb-1 form-label small fw-bold text-muted">Periode Tanggal</label>
+                    <div class="input-group input-group-sm">
+                        <input type="date" name="date_from" class="form-control bg-light" value="{{ request('date_from') }}" title="Dari Tanggal">
+                        <input type="date" name="date_to" class="form-control bg-light" value="{{ request('date_to') }}" title="Sampai Tanggal">
+                    </div>
+                </div>
+
+                <div class="gap-2 col-lg-1 col-md-4 d-flex">
+                    <button type="submit" class="btn btn-primary fw-bold rounded-pill w-100" title="Terapkan Filter">
+                        <i class="bi bi-funnel-fill"></i>
+                    </button>
+                    @if($hasActiveFilter)
+                        <a href="{{ route('po.index') }}" class="border btn btn-light rounded-pill fw-bold" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+        </div>
+    </div>
+
     {{-- QUICK STATS CARD --}}
-    <div class="row g-4 mb-4">
+    <div class="mb-4 row g-4">
         <div class="col-md-6 col-lg-4">
-            <div class="card stat-card shadow-sm h-100">
-                <div class="card-body p-4 d-flex align-items-center">
+            <div class="shadow-sm card stat-card h-100">
+                <div class="p-4 card-body d-flex align-items-center">
                     <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center me-3" style="width: 56px; height: 56px;">
                         <i class="bi bi-inbox-fill fs-3"></i>
                     </div>
                     <div>
-                        <div class="text-muted small fw-bold text-uppercase mb-1">Antrean PR Siap PO</div>
+                        <div class="mb-1 text-muted small fw-bold text-uppercase">Antrean PR Siap PO</div>
                         <h3 class="mb-0 fw-bolder text-dark">{{ $readyPrs->total() ?? $readyPrs->count() }} <span class="fs-6 text-muted fw-normal">Dokumen</span></h3>
                     </div>
                 </div>
             </div>
         </div>
         <div class="col-md-6 col-lg-4">
-            <div class="card stat-card shadow-sm h-100">
-                <div class="card-body p-4 d-flex align-items-center">
+            <div class="shadow-sm card stat-card h-100">
+                <div class="p-4 card-body d-flex align-items-center">
                     <div class="bg-success bg-opacity-10 text-success rounded-circle d-flex align-items-center justify-content-center me-3" style="width: 56px; height: 56px;">
                         <i class="bi bi-check-circle-fill fs-3"></i>
                     </div>
                     <div>
-                        <div class="text-muted small fw-bold text-uppercase mb-1">Total PO Terbit (All)</div>
-                        <h3 class="mb-0 fw-bolder text-dark">{{ \App\Models\PurchaseOrder::count() }} <span class="fs-6 text-muted fw-normal">Dokumen</span></h3>
+                        <div class="mb-1 text-muted small fw-bold text-uppercase">Total PO Terbit {{ $hasActiveFilter ? '(Hasil Filter)' : '(All)' }}</div>
+                        <h3 class="mb-0 fw-bolder text-dark">{{ $purchaseOrders->total() ?? $purchaseOrders->count() }} <span class="fs-6 text-muted fw-normal">Dokumen</span></h3>
                     </div>
                 </div>
             </div>
@@ -184,34 +241,30 @@
 
     {{-- ALERT NOTIFIKASI ERROR --}}
     @if(session('error'))
-        <div class="alert alert-danger alert-dismissible fade show rounded-4 shadow-sm border-0 d-flex align-items-center mb-4">
+        <div class="mb-4 border-0 shadow-sm alert alert-danger alert-dismissible fade show rounded-4 d-flex align-items-center">
             <i class="bi bi-exclamation-triangle-fill fs-5 me-3 text-danger"></i>
             <div class="fw-medium">{{ session('error') }}</div>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     @endif
     @if(session('success'))
-        <div class="alert alert-success alert-dismissible fade show rounded-4 shadow-sm border-0 d-flex align-items-center mb-4">
+        <div class="mb-4 border-0 shadow-sm alert alert-success alert-dismissible fade show rounded-4 d-flex align-items-center">
             <i class="bi bi-check-circle-fill fs-5 me-3 text-success"></i>
             <div class="fw-medium">{{ session('success') }}</div>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     @endif
 
-    {{-- 🔥 TABS NAVIGATION (TERISOLASI 100% DARI NAVBAR UTAMA) 🔥 --}}
+    {{-- TABS NAVIGATION --}}
     <div class="po-tab-container" id="poTabs" role="tablist">
-        <button class="po-tab-btn {{ $activeTab == 'pr' ? 'active' : '' }}" id="pr-ready-tab" data-bs-toggle="pill" data-bs-target="#pr-ready" type="button" role="tab" aria-controls="pr-ready" aria-selected="{{ $activeTab == 'pr' ? 'true' : 'false' }}">
+        <button class="po-tab-btn {{ $activeTab == 'pr' ? 'active' : '' }}" id="pr-ready-tab" data-bs-toggle="pill" data-bs-target="#pr-ready" type="button" role="tab" aria-controls="pr-ready" aria-selected="{{ $activeTab == 'pr' ? 'true' : 'false' }}" onclick="document.getElementById('activeTabInput').value='pr'">
             <i class="bi bi-inbox me-1"></i> Antrean PR Siap Proses
-            @if($readyPrs->count() > 0)
-                <span class="badge {{ $activeTab == 'pr' ? 'bg-white text-primary' : 'bg-secondary text-white' }} rounded-pill ms-2 shadow-sm">{{ $readyPrs->total() ?? $readyPrs->count() }}</span>
-            @endif
+            <span class="badge {{ $activeTab == 'pr' ? 'bg-white text-primary' : 'bg-secondary text-white' }} rounded-pill ms-2 shadow-sm">{{ $readyPrs->total() ?? $readyPrs->count() }}</span>
         </button>
 
-        <button class="po-tab-btn {{ $activeTab == 'po' ? 'active' : '' }}" id="po-history-tab" data-bs-toggle="pill" data-bs-target="#po-history" type="button" role="tab" aria-controls="po-history" aria-selected="{{ $activeTab == 'po' ? 'true' : 'false' }}">
-            <i class="bi bi-clock-history me-1"></i> Riwayat & Draft PO
-            @if($purchaseOrders->count() > 0 && request('search'))
-                <span class="badge {{ $activeTab == 'po' ? 'bg-white text-primary' : 'bg-secondary text-white' }} rounded-pill ms-2 shadow-sm">{{ $purchaseOrders->total() ?? $purchaseOrders->count() }}</span>
-            @endif
+        <button class="po-tab-btn {{ $activeTab == 'po' ? 'active' : '' }}" id="po-history-tab" data-bs-toggle="pill" data-bs-target="#po-history" type="button" role="tab" aria-controls="po-history" aria-selected="{{ $activeTab == 'po' ? 'true' : 'false' }}" onclick="document.getElementById('activeTabInput').value='po'">
+            <i class="bi bi-clock-history me-1"></i> Riwayat &amp; Draft PO
+            <span class="badge {{ $activeTab == 'po' ? 'bg-white text-primary' : 'bg-secondary text-white' }} rounded-pill ms-2 shadow-sm">{{ $purchaseOrders->total() ?? $purchaseOrders->count() }}</span>
         </button>
     </div>
 
@@ -223,7 +276,7 @@
         {{-- ======================================================== --}}
         <div class="tab-pane fade {{ $activeTab == 'pr' ? 'show active' : '' }}" id="pr-ready" role="tabpanel" aria-labelledby="pr-ready-tab">
             @if($readyPrs->count() > 0)
-                <div class="table-responsive px-1 pb-3">
+                <div class="px-1 pb-3 table-responsive">
                     <table class="table align-middle po-custom-table w-100">
                         <thead>
                             <tr>
@@ -245,25 +298,24 @@
                                 <tr class="{{ $isUrgent ? 'border-start border-4 border-danger' : 'border-start border-4 border-primary' }}">
                                     <td class="py-3 ps-4">
                                         <div class="fw-bolder text-dark fs-6">{{ $pr->pr_number }}</div>
-                                        <div class="small text-muted mt-1"><i class="bi bi-person-circle me-1"></i>{{ $pr->user->name ?? 'System' }}</div>
+                                        <div class="mt-1 small text-muted"><i class="bi bi-person-circle me-1"></i>{{ $pr->user->name ?? 'System' }}</div>
                                     </td>
                                     <td class="py-3">
                                         <div class="fw-bold text-primary small">
                                             <i class="bi bi-building me-1"></i>{{ optional($pr->company)->name ?? 'Head Office' }}
                                         </div>
-                                        <div class="text-muted mt-1 fw-medium" style="font-size: 0.75rem;">
+                                        <div class="mt-1 text-muted fw-medium" style="font-size: 0.75rem;">
                                             <i class="bi bi-diagram-2 me-1"></i>{{ optional($pr->department)->name ?? 'Umum' }}
                                         </div>
                                     </td>
 
-                                    {{-- 🔥 FITUR BARU: INDIKATOR STATUS PR PARSIAL 🔥 --}}
                                     <td class="py-3 text-center">
                                         @if(in_array($prStatusSlug, ['partial_po', 'parsial']))
-                                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-2 fw-bolder shadow-sm" style="font-size: 0.7rem;">
+                                            <span class="px-3 py-2 border shadow-sm badge bg-warning-subtle text-warning border-warning-subtle rounded-pill fw-bolder" style="font-size: 0.7rem;">
                                                 <i class="bi bi-pie-chart-fill me-1"></i> PARSIAL (Sisa)
                                             </span>
                                         @else
-                                            <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-bolder shadow-sm" style="font-size: 0.7rem;">
+                                            <span class="px-3 py-2 border shadow-sm badge bg-success-subtle text-success border-success-subtle rounded-pill fw-bolder" style="font-size: 0.7rem;">
                                                 <i class="bi bi-check-circle-fill me-1"></i> SIAP PO (Full)
                                             </span>
                                         @endif
@@ -280,11 +332,11 @@
                                             <i class="bi bi-calendar-event me-1"></i>{{ $needDate->format('d M Y') }}
                                         </span>
                                         @if($isUrgent)
-                                            <div class="mt-1"><span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill px-2" style="font-size: 0.65rem;">Mendesak</span></div>
+                                            <div class="mt-1"><span class="px-2 border badge bg-danger-subtle text-danger border-danger-subtle rounded-pill" style="font-size: 0.65rem;">Mendesak</span></div>
                                         @endif
                                     </td>
-                                    <td class="py-3 pe-4 text-center">
-                                        <a href="{{ route('po.process_pr', $pr->pr_number) }}" class="btn btn-primary rounded-pill fw-bold shadow-sm px-4 btn-hover-lift">
+                                    <td class="py-3 text-center pe-4">
+                                        <a href="{{ route('po.process_pr', $pr->pr_number) }}" class="px-4 shadow-sm btn btn-primary rounded-pill fw-bold btn-hover-lift">
                                             <i class="bi bi-cart-plus-fill me-1"></i> Buat PO
                                         </a>
                                     </td>
@@ -295,22 +347,22 @@
                 </div>
 
                 @if($readyPrs->hasPages())
-                    <div class="d-flex justify-content-center mt-4">
-                        {{ $readyPrs->appends(request()->query())->links() }}
+                    <div class="mt-4 d-flex justify-content-center">
+                        {{ $readyPrs->appends(array_merge(request()->query(), ['tab' => 'pr']))->links() }}
                     </div>
                 @endif
             @else
                 {{-- EMPTY STATE PR --}}
-                <div class="card border-0 shadow-sm rounded-4 text-center py-5">
-                    <div class="card-body py-5">
+                <div class="py-5 text-center border-0 shadow-sm card rounded-4">
+                    <div class="py-5 card-body">
                         <img src="https://cdn-icons-png.flaticon.com/512/7486/7486744.png" alt="Empty" width="120" class="mb-4 opacity-50" style="filter: grayscale(100%);">
-                        @if(request('search'))
-                            <h4 class="fw-bolder text-dark">Pencarian Tidak Ditemukan</h4>
-                            <p class="text-muted mb-4">Tidak ada PR yang cocok dengan pencarian "<b>{{ request('search') }}</b>".<br>Silakan coba kata kunci lain atau cek tab Riwayat PO.</p>
-                            <a href="{{ route('po.index') }}" class="btn btn-outline-primary rounded-pill px-4 fw-bold btn-hover-lift">Reset Pencarian</a>
+                        @if($hasActiveFilter)
+                            <h4 class="fw-bolder text-dark">Data PR Tidak Ditemukan</h4>
+                            <p class="mb-4 text-muted">Tidak ada PR siap proses yang cocok dengan filter yang dipilih.<br>Silakan ubah filter atau cek tab Riwayat PO.</p>
+                            <a href="{{ route('po.index') }}" class="px-4 btn btn-outline-primary rounded-pill fw-bold btn-hover-lift">Reset Filter</a>
                         @else
                             <h4 class="fw-bolder text-dark">Antrean Bersih!</h4>
-                            <p class="text-muted mb-0">Hore! Belum ada Purchase Request baru yang menunggu untuk diproses menjadi PO saat ini.</p>
+                            <p class="mb-0 text-muted">Hore! Belum ada Purchase Request baru yang menunggu untuk diproses menjadi PO saat ini.</p>
                         @endif
                     </div>
                 </div>
@@ -322,11 +374,11 @@
         {{-- ======================================================== --}}
         <div class="tab-pane fade {{ $activeTab == 'po' ? 'show active' : '' }}" id="po-history" role="tabpanel" aria-labelledby="po-history-tab">
             @if($purchaseOrders->count() > 0)
-                <div class="table-responsive px-1 pb-3">
+                <div class="px-1 pb-3 table-responsive">
                     <table class="table align-middle po-custom-table w-100">
                         <thead>
                             <tr>
-                                <th class="ps-4" width="22%">No. PO & Ref PR</th>
+                                <th class="ps-4" width="22%">No. PO &amp; Ref PR</th>
                                 <th width="20%">PT Penanggung</th>
                                 <th width="20%">Vendor Tujuan</th>
                                 <th class="text-center" width="15%">Status PO</th>
@@ -340,7 +392,6 @@
                                     $borderColor = 'border-secondary';
                                     $statusSlug = strtolower(optional($po->status)->slug);
 
-                                    // 🔥 PENYEMPURNAAN WARNA STATUS PO 🔥
                                     if(in_array($statusSlug, ['issued', 'approved', 'completed', 'closed_short'])) $borderColor = 'border-success';
                                     if(in_array($statusSlug, ['draft', 'pending_approval', 'pending'])) $borderColor = 'border-warning';
                                     if(in_array($statusSlug, ['rejected', 'canceled', 'cancelled'])) $borderColor = 'border-danger';
@@ -348,11 +399,11 @@
                                 <tr class="border-start border-4 {{ $borderColor }}">
                                     <td class="py-3 ps-4">
                                         <div class="fw-bolder text-dark fs-6">{{ $po->po_number }}</div>
-                                        <div class="text-muted mt-1 fw-medium d-flex align-items-center" style="font-size: 0.75rem;">
+                                        <div class="mt-1 text-muted fw-medium d-flex align-items-center" style="font-size: 0.75rem;">
                                             @if($po->purchaseRequest)
                                                 <i class="bi bi-link-45deg me-1"></i> {{ $po->purchaseRequest->pr_number }}
                                             @else
-                                                <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1"><i class="bi bi-lightning-charge-fill"></i> Direct PO</span>
+                                                <span class="px-2 py-1 border badge bg-success-subtle text-success border-success-subtle"><i class="bi bi-lightning-charge-fill"></i> Direct PO</span>
                                             @endif
                                         </div>
                                     </td>
@@ -371,15 +422,15 @@
                                                 <i class="bi bi-circle-fill me-1" style="font-size: 0.4rem; vertical-align: middle;"></i> {{ mb_strtoupper($po->status->name) }}
                                             </span>
                                         @else
-                                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill px-3 py-2 fw-bolder shadow-sm">DRAFT</span>
+                                            <span class="px-3 py-2 border shadow-sm badge bg-secondary-subtle text-secondary border-secondary-subtle rounded-pill fw-bolder">DRAFT</span>
                                         @endif
                                     </td>
                                     <td class="py-3 text-end fw-bolder text-dark fs-6">
                                         <span class="text-muted small me-1 fw-normal">{{ $po->currency ?? 'IDR' }}</span>
                                         {{ number_format($po->grand_total, 0, ',', '.') }}
                                     </td>
-                                    <td class="py-3 pe-4 text-center">
-                                        <a href="{{ route('po.show', $po->po_number) }}" class="btn btn-light bg-white border shadow-sm rounded-circle btn-hover-lift d-flex align-items-center justify-content-center mx-auto" style="width: 38px; height: 38px;" title="Lihat Detail">
+                                    <td class="py-3 text-center pe-4">
+                                        <a href="{{ route('po.show', $po->po_number) }}" class="mx-auto bg-white border shadow-sm btn btn-light rounded-circle btn-hover-lift d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;" title="Lihat Detail">
                                             <i class="bi bi-chevron-right text-primary fw-bolder"></i>
                                         </a>
                                     </td>
@@ -390,22 +441,22 @@
                 </div>
 
                 @if($purchaseOrders->hasPages())
-                    <div class="d-flex justify-content-center mt-4">
-                        {{ $purchaseOrders->appends(request()->query())->links() }}
+                    <div class="mt-4 d-flex justify-content-center">
+                        {{ $purchaseOrders->appends(array_merge(request()->query(), ['tab' => 'po']))->links() }}
                     </div>
                 @endif
             @else
                 {{-- EMPTY STATE PO --}}
-                <div class="card border-0 shadow-sm rounded-4 text-center py-5">
-                    <div class="card-body py-5">
+                <div class="py-5 text-center border-0 shadow-sm card rounded-4">
+                    <div class="py-5 card-body">
                         <img src="https://cdn-icons-png.flaticon.com/512/2855/2855562.png" alt="Empty" width="120" class="mb-4 opacity-50" style="filter: grayscale(100%);">
-                        @if(request('search'))
-                            <h4 class="fw-bolder text-dark">Pencarian Tidak Ditemukan</h4>
-                            <p class="text-muted mb-4">Tidak ada dokumen PO yang cocok dengan pencarian "<b>{{ request('search') }}</b>".</p>
-                            <a href="{{ route('po.index') }}" class="btn btn-outline-primary rounded-pill px-4 fw-bold btn-hover-lift">Reset Pencarian</a>
+                        @if($hasActiveFilter)
+                            <h4 class="fw-bolder text-dark">Dokumen PO Tidak Ditemukan</h4>
+                            <p class="mb-4 text-muted">Tidak ada dokumen PO yang cocok dengan filter yang dipilih.</p>
+                            <a href="{{ route('po.index') }}" class="px-4 btn btn-outline-primary rounded-pill fw-bold btn-hover-lift">Reset Filter</a>
                         @else
                             <h4 class="fw-bolder text-dark">Riwayat PO Kosong</h4>
-                            <p class="text-muted mb-0">Belum ada Purchase Order yang diterbitkan sejauh ini. Silakan proses PR di tab sebelah untuk membuat PO baru.</p>
+                            <p class="mb-0 text-muted">Belum ada Purchase Order yang diterbitkan sejauh ini. Silakan proses PR di tab sebelah untuk membuat PO baru.</p>
                         @endif
                     </div>
                 </div>
