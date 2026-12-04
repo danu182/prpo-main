@@ -102,7 +102,8 @@ class BillPaymentController extends Controller
                     ->where('bill_number', $slug)->firstOrFail();
 
         $companies      = \App\Models\Company::orderBy('name')->get();
-        $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)->orderBy('name')->get();$banks          = \App\Models\Bank::orderBy('name', 'asc')->get();
+        $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)->orderBy('name')->get();
+        $banks = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
 
         return view('payments.process', compact('bill', 'companies', 'paymentMethods', 'banks'));
     }
@@ -291,7 +292,7 @@ class BillPaymentController extends Controller
         return $pdf->stream('Receipt-' . str_replace('/', '-', $payment->payment_number) . '.pdf');
     }
 
-    
+
     // Cetak Rekapitulasi Pembayaran (Keseluruhan / Per Periode)
     public function printStatement(Request $request, $slug)
     {

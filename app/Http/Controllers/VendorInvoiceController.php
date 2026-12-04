@@ -329,7 +329,7 @@ class VendorInvoiceController extends Controller
         ])->where('invoice_number', $slug)->firstOrFail();
 
         $payment_method = PaymentMethod::all();
-        $banks = \App\Models\Bank::orderBy('name', 'asc')->get();
+        $banks = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
 
         return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks'));
     }

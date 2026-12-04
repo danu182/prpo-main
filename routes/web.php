@@ -659,5 +659,8 @@ Route::prefix('admin/backups')->name('admin.backups.')->middleware(['auth'])->gr
 });
 
 
+Route::resource('banks', \App\Http\Controllers\BankController::class)->except(['create', 'show', 'edit']);
+
+
 // Load Route Authentication (Login, Register, Logout)
 require __DIR__.'/auth.php';

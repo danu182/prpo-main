@@ -17,10 +17,10 @@
         {{-- 2. MASTER DATA --}}
         @can('menu_master_data')
         <div class="sidebar-dropdown">
-            <a href="#menuMaster" class="sidebar-link {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*') ? 'true' : 'false' }}">
+            <a href="#menuMaster" class="sidebar-link {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'true' : 'false' }}">
                 <i class="bi bi-database-fill menu-icon text-info"></i> <span class="menu-text">Master Data</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*') ? 'show' : '' }}" id="menuMaster">
+            <div class="collapse {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'show' : '' }}" id="menuMaster">
 
                 @can('view_items')
                     <a href="{{ route('items.index') }}" class="sidebar-sublink {{ request()->routeIs('items.*') ? 'active' : '' }}">Master Barang & Jasa</a>
@@ -44,6 +44,10 @@
                 @can('view_vendors')
                     <a href="{{ route('vendors.index') }}" class="sidebar-sublink {{ request()->routeIs('vendors.*') ? 'active' : '' }}">Master Vendor / Supplier</a>
                 @endcan
+
+                @canany(['view_vendors', 'view_payments', 'view_companies'])
+                    <a href="{{ route('banks.index') }}" class="sidebar-sublink {{ request()->routeIs('banks.*') ? 'active' : '' }}">Master Bank</a>
+                @endcanany
             </div>
         </div>
         @endcan
@@ -149,6 +153,7 @@
             </div>
         </div>
         @endcan
+
         {{-- 8. REPORT CENTER --}}
         @can('menu_reports')
         <div class="sidebar-dropdown">
@@ -168,15 +173,16 @@
         {{-- 9. SETTINGS --}}
         @can('menu_settings')
         <div class="sidebar-dropdown">
-            <a href="#menuSettings" class="sidebar-link {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*') ? 'true' : 'false' }}">
+            <a href="#menuSettings" class="sidebar-link {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'true' : 'false' }}">
                 <i class="bi bi-gear-fill menu-icon text-secondary"></i> <span class="menu-text">Pengaturan</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*') ? 'show' : '' }}" id="menuSettings">
+            <div class="collapse {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'show' : '' }}" id="menuSettings">
                 @can('manage_roles')
                     <a href="{{ route('users.index') }}" class="sidebar-sublink {{ request()->routeIs('users.*') ? 'active' : '' }}">User Management</a>
                     <a href="{{ route('roles.index') }}" class="sidebar-sublink {{ request()->routeIs('roles.*') ? 'active' : '' }}">Role & Permissions</a>
                     <a href="{{ route('workflows.index') }}" class="sidebar-sublink {{ request()->routeIs('workflows.*') ? 'active' : '' }}">Workflows Approval</a>
                     <a href="{{ route('document-types.index') }}" class="sidebar-sublink {{ request()->routeIs('document-types.*') ? 'active' : '' }}">Document Types</a>
+                    <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">Monitoring Backup</a>
                 @endcan
             </div>
         </div>
