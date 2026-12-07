@@ -2505,4 +2505,54 @@ class BillRequestController extends Controller
     }
 
 
+
+    public function uploadAttachment(Request $request, $billNumber)
+    {
+        $bill = BillRequest::where('bill_number', $billNumber)->firstOrFail();
+
+        $request->validate([
+            'attachments'   => 'required|array|min:1',
+            'attachments.*' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120', // Max 5MB per file
+        ]);
+
+        try {
+            $uploadedCount = 0;
+
+            if ($request->hasFile('attachments')) {
+                foreach ($request->file('attachments') as $file) {
+                    $path = $file->store('bill_attachments', 'public');
+
+                    if (Schema::hasTable('bill_attachments')) {
+                        DB::table('bill_attachments')->insert([
+                            'bill_request_id' => $bill->id,
+                            'file_name'       => $file->getClientOriginalName(),
+                            'file_path'       => $path,
+                            'created_at'      => now(),
+                            'updated_at'      => now(),
+                        ]);
+                    } elseif (method_exists($bill, 'addMedia')) {
+                        $bill->addMedia(storage_path('app/public/' . $path))
+                            ->usingName($file->getClientOriginalName())
+                            ->toMediaCollection('attachments');
+                    }
+
+                    $uploadedCount++;
+                }
+            }
+
+            // Catat ke log aktivitas jika model/service log tersedia
+            if (function_exists('activity')) {
+                activity()
+                    ->performedOn($bill)
+                    ->causedBy(auth()->user())
+                    ->log("Mengunggah {$uploadedCount} lampiran susulan pada tagihan {$bill->bill_number}");
+            }
+
+            return back()->with('success', "{$uploadedCount} file lampiran susulan berhasil ditambahkan tanpa mereset status approval.");
+        } catch (\Exception $e) {
+            return back()->with('error', 'Gagal mengunggah lampiran: ' . $e->getMessage());
+        }
+    }
+
+
 }

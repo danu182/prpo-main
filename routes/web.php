@@ -494,6 +494,8 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/recurring-matrix', [App\Http\Controllers\BillRequestController::class, 'recurringMatrix'])->name('recurring_matrix');
 
+        Route::post('/{bill_number}/attachments', [BillRequestController::class, 'uploadAttachment'])->name('bills.attachments.store');
+
     });
 
 

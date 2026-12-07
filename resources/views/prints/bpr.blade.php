@@ -60,7 +60,7 @@
     @endphp
 
     <footer>
-- Dokumen cetak ini digenerate otomatis oleh sistem pada {{ \Carbon\Carbon::now()->format('d m Y H:i:s') }} WIB - ({{ $modeLabel }} | {{ ucfirst($format) }})
+- Dokumen cetak ini digenerate otomatis oleh sistem pada {{ \Carbon\Carbon::now()->locale('id')->translatedFormat('d M Y H:i:s') }} WIB - ({{ $modeLabel }} | {{ ucfirst($format) }})
     </footer>
 
     @php
@@ -126,12 +126,12 @@
             <td style="padding-bottom: 8px;">Request Date</td>
             <td style="padding-bottom: 8px;">:</td>
             <td style="padding-bottom: 8px;">
-                {{ !empty($bpr['doc_date']) ? \Carbon\Carbon::parse($bpr['doc_date'])->format('d m Y') : '-' }}
+                {{ !empty($bpr['doc_date']) ? \Carbon\Carbon::parse($bpr['doc_date'])->locale('id')->translatedFormat('d M Y') : '-' }}
             </td>
             <td style="padding-left: 12px; padding-bottom: 8px;">Due Date</td>
             <td style="padding-bottom: 8px;">:</td>
             <td style="padding-bottom: 8px;">
-                {{ !empty($bpr['due_date']) ? \Carbon\Carbon::parse($bpr['due_date'])->format('d m Y') : '-' }}
+                {{ !empty($bpr['due_date']) ? \Carbon\Carbon::parse($bpr['due_date'])->locale('id')->translatedFormat('d M Y') : '-' }}
             </td>
         </tr>
     </table>
@@ -297,7 +297,7 @@
                 <div style="text-align: center; position: absolute; bottom: 8px; width: 100%; left: 0;">
                     <strong><u>{{ optional($creator)->name ?? 'Requester' }}</u></strong><br>
                     <span style="font-size: 7pt; color: #555;">
-                        {{ !empty($bpr['created_at']) ? \Carbon\Carbon::parse($bpr['created_at'])->format('d m Y H:i') : '-' }}
+                        {{ !empty($bpr['created_at']) ? \Carbon\Carbon::parse($bpr['created_at'])->locale('id')->translatedFormat('d M Y H:i') : '-' }}
                     </span>
                 </div>
             </td>
@@ -362,7 +362,7 @@
                         <strong><u>{{ $namaTtd }}</u></strong><br>
                         @if($isApproved && !empty($approval->approved_at))
                             <span style="font-size: 7pt; color: #555;">
-                                {{ \Carbon\Carbon::parse($approval->approved_at)->format('d m Y H:i') }}
+                                {{ \Carbon\Carbon::parse($approval->approved_at)->locale('id')->translatedFormat('d M Y H:i') }}
                             </span>
                         @elseif(!empty($jabatanLengkap))
                             <span style="font-size: 7pt; color: #555;">{{ $jabatanLengkap }}</span>

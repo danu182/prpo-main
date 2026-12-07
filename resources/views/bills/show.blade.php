@@ -18,6 +18,25 @@
         $userRoleNames = auth()->user()->getRoleNames()->toArray();
         $userRoleIds = auth()->user()->roles->pluck('id')->toArray();
         $isSuperAdmin = in_array('Super Administrator', $userRoleNames) || in_array('Super Admin', $userRoleNames) || auth()->id() === 1;
+
+        // Format desimal dinamis sesuai mata uang
+        $billCurr = strtoupper($bill->currency ?? 'IDR');
+        $billDec  = in_array($billCurr, ['IDR', 'JPY']) ? 0 : 2;
+
+        // Ekstrak Periode Pemakaian & bersihkan tag dari catatan
+        $rawDesc = (string) ($bill->description ?? '');
+        $periodLabel = null;
+        if (preg_match('/\[Periode:\s*([^\]]+)\]/i', $rawDesc, $mPeriod)) {
+            $periodLabel = trim($mPeriod[1]);
+        } elseif ($bill->invoice_date) {
+            $periodLabel = \Carbon\Carbon::parse($bill->invoice_date)
+                ->addMonths($bill->period_offset ?? 0)
+                ->translatedFormat('F Y');
+        }
+        $cleanDescription = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawDesc));
+
+        // Boleh tambah lampiran susulan selama status belum Void / Cancelled / Rejected
+        $canUploadLateAttachment = !in_array(strtolower($statusSlug), ['void', 'canceled', 'cancelled', 'rejected']);
     @endphp
 
     {{-- HEADER & TOMBOL AKSI --}}
@@ -41,6 +60,12 @@
             <a href="{{ route('bills.index') }}" class="btn btn-outline-secondary rounded-pill fw-bold">
                 <i class="bi bi-arrow-left me-1"></i> Kembali
             </a>
+
+            @if($canUploadLateAttachment)
+                <button type="button" class="btn btn-outline-primary rounded-pill fw-bold" data-bs-toggle="modal" data-bs-target="#uploadSusulanModal">
+                    <i class="bi bi-paperclip me-1"></i> Upload Lampiran
+                </button>
+            @endif
 
             @if(in_array($statusSlug, ['pending', 'draft']))
                 <a href="{{ route('bills.edit', $bill->bill_number) }}" class="btn btn-warning rounded-pill text-dark fw-bold">
@@ -99,15 +124,23 @@
                             </div>
                         </div>
 
-                        {{-- BLOK INFO INVOICE & REKENING --}}
+                        {{-- BLOK INFO INVOICE, REKENING & PERIODE --}}
                         <div class="col-md-12">
-                            <label class="mb-1 small text-muted fw-bold">DETAIL PEMBAYARAN</label>
-                            <div class="p-3 border d-flex flex-column flex-sm-row justify-content-between bg-light rounded-3">
+                            <label class="mb-1 small text-muted fw-bold">DETAIL PEMBAYARAN & PERIODE</label>
+                            <div class="gap-3 p-3 border d-flex flex-column flex-sm-row justify-content-between bg-light rounded-3">
                                 <div>
-                                    <div class="mb-1 text-muted small">Mata Uang: <span class="fw-bold text-dark">{{ $bill->currency ?? 'IDR' }}</span></div>
+                                    <div class="mb-1 text-muted small">Mata Uang: <span class="fw-bold text-dark">{{ $billCurr }}</span></div>
                                     <div class="mb-1 text-muted small">No. Invoice: <span class="fw-bold text-primary">{{ $bill->vendor_invoice_number ?: '-' }}</span></div>
                                     <div class="mb-0 text-muted small">No. Rekening: <span class="fw-bold text-success">{{ $bill->account_number ?: '-' }}</span></div>
                                 </div>
+                                @if($periodLabel)
+                                    <div class="text-sm-end">
+                                        <div class="mb-1 text-muted small">Periode Pemakaian:</div>
+                                        <span class="px-3 py-1 border badge bg-primary-subtle text-primary border-primary-subtle rounded-pill fw-bold">
+                                            <i class="bi bi-calendar-range me-1"></i> {{ $periodLabel }}
+                                        </span>
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -161,17 +194,17 @@
                                     <span class="bg-white border badge text-dark">{{ $item->qty }}</span>
                                 </td>
                                 <td class="py-3 text-end">
-                                    {{ $bill->currency }} {{ number_format($item->price, 0, ',', '.') }}
+                                    {{ $billCurr }} {{ number_format($item->price, $billDec, ',', '.') }}
                                 </td>
                                 <td class="py-3 text-end small">
                                     @if($item->discount_amount > 0)
                                         <div class="mb-1 text-danger" title="Diskon Item">
-                                            <i class="bi bi-tag-fill me-1"></i>- {{ number_format($item->discount_amount, 0, ',', '.') }}
+                                            <i class="bi bi-tag-fill me-1"></i>- {{ number_format($item->discount_amount, $billDec, ',', '.') }}
                                         </div>
                                     @endif
                                     @if($item->tax_amount > 0)
                                         <div class="text-info" title="Pajak Item">
-                                            + {{ number_format($item->tax_amount, 0, ',', '.') }}
+                                            + {{ number_format($item->tax_amount, $billDec, ',', '.') }}
                                         </div>
                                     @endif
                                     @if($item->discount_amount == 0 && $item->tax_amount == 0)
@@ -179,7 +212,7 @@
                                     @endif
                                 </td>
                                 <td class="py-3 text-end pe-4 fw-bold text-primary">
-                                    {{ $bill->currency }} {{ number_format($item->amount, 0, ',', '.') }}
+                                    {{ $billCurr }} {{ number_format($item->amount, $billDec, ',', '.') }}
                                 </td>
                             </tr>
                             @endforeach
@@ -207,7 +240,7 @@
                                             @if($charge->note) <div class="text-xs text-muted fst-italic">{{ $charge->note }}</div> @endif
                                         </td>
                                         <td class="py-2 text-end pe-3 fw-bold text-dark">
-                                            + {{ number_format($charge->amount, 0, ',', '.') }}
+                                            + {{ number_format($charge->amount, $billDec, ',', '.') }}
                                         </td>
                                     </tr>
                                     @endforeach
@@ -235,7 +268,7 @@
                                             @if($discount->note) <div class="text-xs text-muted fst-italic">{{ $discount->note }}</div> @endif
                                         </td>
                                         <td class="py-2 text-end pe-3 fw-bold text-danger">
-                                            - {{ number_format($discount->amount, 0, ',', '.') }}
+                                            - {{ number_format($discount->amount, $billDec, ',', '.') }}
                                         </td>
                                     </tr>
                                     @endforeach
@@ -247,36 +280,51 @@
                 @endif
             </div>
 
-            {{-- LAMPIRAN FILE --}}
-            @if($attachments->count() > 0)
+            {{-- LAMPIRAN FILE (SELALU TAMPIL AGAR BISA UPLOAD SUSULAN MESKI BELUM ADA FILE) --}}
+            @if($attachments->count() > 0 || $canUploadLateAttachment)
             <div class="mb-4 border-0 shadow-sm card rounded-4">
-                <div class="py-3 bg-white card-header border-bottom-0 rounded-top-4">
-                    <h6 class="mb-0 fw-bold text-primary"><i class="bi bi-paperclip me-2"></i>Lampiran Dokumen Bukti</h6>
+                <div class="py-3 bg-white card-header border-bottom-0 rounded-top-4 d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0 fw-bold text-primary">
+                        <i class="bi bi-paperclip me-2"></i>Lampiran Dokumen Bukti
+                        <span class="badge bg-primary-subtle text-primary rounded-pill ms-1">{{ $attachments->count() }}</span>
+                    </h6>
+                    @if($canUploadLateAttachment)
+                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill fw-bold" data-bs-toggle="modal" data-bs-target="#uploadSusulanModal">
+                            <i class="bi bi-cloud-upload me-1"></i> Tambah Lampiran Susulan
+                        </button>
+                    @endif
                 </div>
-                <div class="p-4 pt-0 card-body">
-                    <div class="row g-3">
-                        @foreach($attachments as $file)
-                        <div class="col-md-6">
-                            <a href="{{ asset('storage/' . $file->file_path) }}" target="_blank" class="text-decoration-none">
-                                <div class="p-3 border rounded-4 bg-light d-flex align-items-center hover-shadow">
-                                    <div class="p-2 bg-white shadow-sm rounded-circle me-3">
-                                        @if(Str::endsWith(strtolower($file->file_name), ['.jpg', '.jpeg', '.png']))
-                                            <i class="bi bi-file-image fs-4 text-primary"></i>
-                                        @elseif(Str::endsWith(strtolower($file->file_name), ['.pdf']))
-                                            <i class="bi bi-file-pdf fs-4 text-danger"></i>
-                                        @else
-                                            <i class="bi bi-file-earmark-text fs-4 text-secondary"></i>
-                                        @endif
+                <div class="p-4 pt-1 card-body">
+                    @if($attachments->count() > 0)
+                        <div class="row g-3">
+                            @foreach($attachments as $file)
+                            <div class="col-md-6">
+                                <a href="{{ asset('storage/' . $file->file_path) }}" target="_blank" class="text-decoration-none">
+                                    <div class="p-3 border rounded-4 bg-light d-flex align-items-center hover-shadow">
+                                        <div class="p-2 bg-white shadow-sm rounded-circle me-3">
+                                            @if(Str::endsWith(strtolower($file->file_name), ['.jpg', '.jpeg', '.png']))
+                                                <i class="bi bi-file-image fs-4 text-primary"></i>
+                                            @elseif(Str::endsWith(strtolower($file->file_name), ['.pdf']))
+                                                <i class="bi bi-file-pdf fs-4 text-danger"></i>
+                                            @else
+                                                <i class="bi bi-file-earmark-text fs-4 text-secondary"></i>
+                                            @endif
+                                        </div>
+                                        <div class="overflow-hidden">
+                                            <div class="fw-bold text-dark text-truncate" title="{{ $file->file_name }}">{{ $file->file_name }}</div>
+                                            <small class="text-muted">Klik untuk melihat</small>
+                                        </div>
                                     </div>
-                                    <div class="overflow-hidden">
-                                        <div class="fw-bold text-dark text-truncate" title="{{ $file->file_name }}">{{ $file->file_name }}</div>
-                                        <small class="text-muted">Klik untuk melihat</small>
-                                    </div>
-                                </div>
-                            </a>
+                                </a>
+                            </div>
+                            @endforeach
                         </div>
-                        @endforeach
-                    </div>
+                    @else
+                        <div class="p-3 text-center border border-dashed rounded-3 bg-light text-muted small">
+                            <i class="mb-1 bi bi-file-earmark-arrow-up fs-4 d-block text-secondary"></i>
+                            Belum ada file lampiran bukti. Klik tombol <strong>Tambah Lampiran Susulan</strong> di atas untuk melampirkan invoice/faktur tanpa mereset status approval.
+                        </div>
+                    @endif
                 </div>
             </div>
             @endif
@@ -300,15 +348,21 @@
                         @foreach($approvals as $approval)
                             @php
                                 $approverUser = $approval->approved_by ? \App\Models\User::find($approval->approved_by) : null;
+                                $assignedUser = !empty($approval->user_id) ? \App\Models\User::find($approval->user_id) : null;
 
                                 $deptName = '';
-                                if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all') {
+                                if (!empty($approval->target_department_id) && $approval->target_department_id !== 'all' && $approval->target_department_id !== 0) {
                                     $dept = \App\Models\Department::find($approval->target_department_id);
                                     if($dept) $deptName = $dept->name;
                                 }
 
                                 $roleDisplay = optional($approval->role)->name ?? 'Atasan';
                                 if($deptName) $roleDisplay .= ' - ' . $deptName;
+
+                                // Jika ditujukan ke user spesifik, tampilkan nama usernya sebagai judul utama tahap
+                                $stepTitleDisplay = $assignedUser
+                                    ? $assignedUser->name . ' (' . $roleDisplay . ')'
+                                    : $roleDisplay;
 
                                 $borderClass = 'border-warning-subtle';
                                 $icon = 'bi-hourglass-split text-warning';
@@ -322,6 +376,10 @@
                                     $borderClass = 'border-danger';
                                     $icon = 'bi-x-circle-fill text-danger';
                                     $statusBadge = '<span class="px-3 py-2 shadow-sm badge bg-danger rounded-pill"><i class="bi bi-x-circle me-1"></i>REJECTED</span>';
+                                } elseif($approval->status == 'WAITING') {
+                                    $borderClass = 'border-secondary-subtle';
+                                    $icon = 'bi-pause-circle text-secondary';
+                                    $statusBadge = '<span class="px-3 py-2 shadow-sm badge bg-secondary rounded-pill"><i class="bi bi-hourglass me-1"></i>WAITING</span>';
                                 }
                             @endphp
 
@@ -331,14 +389,14 @@
                                     <div>
                                         <div class="mb-1 fw-bold text-dark">
                                             <span class="badge bg-secondary me-2">Tahap {{ $approval->step_order }}</span>
-                                            {{ $roleDisplay }}
+                                            {{ $stepTitleDisplay }}
                                         </div>
                                         <div class="small text-muted">
                                             @if($approval->status == 'APPROVED' || $approval->status == 'REJECTED')
                                                 Diproses oleh: <span class="fw-bold text-dark">{{ $approverUser->name ?? 'Unknown User' }}</span>
                                                 <br><i class="bi bi-calendar-check me-1"></i> {{ \Carbon\Carbon::parse($approval->approved_at)->format('d M Y, H:i') }} WIB
                                             @else
-                                                <i class="bi bi-person-fill-exclamation me-1"></i> Menunggu tinjauan...
+                                                <i class="bi bi-person-fill-exclamation me-1"></i> Menunggu tinjauan{{ $assignedUser ? ' dari ' . $assignedUser->name : '' }}...
                                             @endif
                                         </div>
                                     </div>
@@ -492,7 +550,7 @@
             @endif
 
             {{-- PANEL JIKA SUDAH LUNAS (PAID) --}}
-            @if(in_array(strtolower($statusSlug), ['paid', 'lunas']) || strtoupper($bill->status) === 'PAID')
+            @if(in_array(strtolower($statusSlug), ['paid', 'lunas']) || strtoupper((string)$bill->status) === 'PAID')
             <div class="mb-4 border border-0 shadow-sm card rounded-4 border-success">
                 <div class="p-4 card-body bg-success-subtle rounded-4">
                     <h6 class="mb-2 fw-bold text-success">
@@ -523,7 +581,7 @@
                 <div class="p-4 text-center card-body position-relative z-1">
                     <small class="tracking-wide opacity-75 fw-bold text-uppercase">Total Tagihan Bersih</small>
                     <h2 class="mt-2 mb-0 fw-bold display-6">
-                        <span class="fs-4">{{ $bill->currency }}</span> {{ number_format($bill->amount, 0, ',', '.') }}
+                        <span class="fs-4">{{ $billCurr }}</span> {{ number_format($bill->amount, $billDec, ',', '.') }}
                     </h2>
                 </div>
             </div>
@@ -542,34 +600,34 @@
 
                     <div class="mb-3 d-flex justify-content-between small">
                         <span class="text-muted fw-semibold">Subtotal Item</span>
-                        <span class="fw-bold text-dark">{{ number_format($grossItems, 0, ',', '.') }}</span>
+                        <span class="fw-bold text-dark">{{ number_format($grossItems, $billDec, ',', '.') }}</span>
                     </div>
 
                     @if($totalDiscounts > 0)
                     <div class="mb-3 d-flex justify-content-between small text-danger">
                         <span class="fw-semibold">Total Diskon / Potongan</span>
-                        <span class="fw-bold">- {{ number_format($totalDiscounts, 0, ',', '.') }}</span>
+                        <span class="fw-bold">- {{ number_format($totalDiscounts, $billDec, ',', '.') }}</span>
                     </div>
                     @endif
 
                     @if($bill->total_tax > 0)
                     <div class="mb-3 d-flex justify-content-between small text-info">
                         <span class="fw-semibold">Total Pajak Item</span>
-                        <span class="fw-bold">+ {{ number_format($bill->total_tax, 0, ',', '.') }}</span>
+                        <span class="fw-bold">+ {{ number_format($bill->total_tax, $billDec, ',', '.') }}</span>
                     </div>
                     @endif
 
                     @if($bill->total_charge > 0)
                     <div class="pt-3 mb-3 d-flex justify-content-between small text-warning-emphasis border-top">
                         <span class="fw-semibold">Total Biaya Tambahan</span>
-                        <span class="fw-bold">+ {{ number_format($bill->total_charge, 0, ',', '.') }}</span>
+                        <span class="fw-bold">+ {{ number_format($bill->total_charge, $billDec, ',', '.') }}</span>
                     </div>
                     @endif
 
                     <hr class="opacity-25 text-muted">
                     <div class="d-flex justify-content-between fw-bold fs-5 text-primary">
                         <span>Grand Total</span>
-                        <span>{{ number_format($bill->amount, 0, ',', '.') }}</span>
+                        <span>{{ number_format($bill->amount, $billDec, ',', '.') }}</span>
                     </div>
                 </div>
             </div>
@@ -608,12 +666,12 @@
             @endif
 
             {{-- CATATAN --}}
-            @if($bill->description)
+            @if($cleanDescription !== '')
             <div class="border-0 shadow-sm card rounded-4 bg-light">
                 <div class="p-4 card-body">
                     <h6 class="mb-2 fw-bold text-secondary small text-uppercase"><i class="bi bi-journal-text me-2"></i>Catatan Tagihan</h6>
                     <p class="mb-0 small text-dark fst-italic fw-semibold">
-                        "{{ $bill->description }}"
+                        "{{ $cleanDescription }}"
                     </p>
                 </div>
             </div>
@@ -692,22 +750,21 @@
 </div>
 @endif
 
-
-{{-- MODAL UPLOAD BUKTI SUSULAN (LATE ATTACHMENT) --}}
+{{-- MODAL UPLOAD BUKTI SUSULAN (LATE ATTACHMENT - BISA DIGUNAKAN SAAT APPROVED / PENDING / PAID) --}}
 <div class="modal fade" id="uploadSusulanModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="border-0 shadow-lg modal-content rounded-4">
             <form action="{{ route('bills.add_attachment', $bill->bill_number) }}" method="POST" enctype="multipart/form-data">
                 @csrf
                 <div class="pb-0 border-0 modal-header">
-                    <h5 class="modal-title fw-bold text-success">
-                        <i class="bi bi-cloud-upload-fill me-2"></i>Upload Bukti Susulan
+                    <h5 class="modal-title fw-bold text-primary">
+                        <i class="bi bi-cloud-upload-fill me-2"></i>Upload Lampiran Susulan
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="p-4 modal-body">
                     <div class="mb-3 border-0 alert alert-info small rounded-3">
-                        <i class="bi bi-info-circle me-1"></i> Dokumen yang diunggah akan langsung dilampirkan ke tagihan <strong>{{ $bill->bill_number }}</strong> dan ikut tergabung saat mencetak BPR + Lampiran.
+                        <i class="bi bi-info-circle me-1"></i> Dokumen yang diunggah akan langsung dilampirkan ke tagihan <strong>{{ $bill->bill_number }}</strong> tanpa mereset status approval, dan otomatis tergabung saat mencetak BPR + Lampiran.
                     </div>
 
                     <div id="susulanFileContainer">
@@ -719,7 +776,7 @@
                         </div>
                     </div>
 
-                    <button type="button" class="mt-1 btn btn-sm btn-outline-success rounded-pill fw-bold"
+                    <button type="button" class="mt-1 btn btn-sm btn-outline-primary rounded-pill fw-bold"
                             onclick="document.getElementById('susulanFileContainer').insertAdjacentHTML('beforeend', `<div class='mb-2 input-group'><input type='file' name='attachments[]' class='form-control' accept='.pdf,.jpg,.jpeg,.png' required><button type='button' class='btn btn-outline-danger' onclick='this.parentElement.remove()'><i class='bi bi-trash'></i></button></div>`)">
                         <i class="bi bi-plus-circle me-1"></i> Tambah Baris File
                     </button>
@@ -727,7 +784,7 @@
                 </div>
                 <div class="px-4 pt-0 pb-4 border-0 modal-footer">
                     <button type="button" class="px-4 btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" class="px-4 shadow-sm btn btn-success rounded-pill fw-bold">
+                    <button type="submit" class="px-4 shadow-sm btn btn-primary rounded-pill fw-bold">
                         <i class="bi bi-upload me-1"></i> Unggah Sekarang
                     </button>
                 </div>
@@ -818,7 +875,7 @@
         document.getElementById('btn-approve')?.addEventListener('click', function() {
             Swal.fire({
                 title: 'Setujui Tagihan?',
-                html: "Tagihan sebesar <strong class='text-primary fs-4'>{{ $bill->currency }} {{ number_format($bill->amount, 0, ',', '.') }}</strong> akan diteruskan ke tim Finance untuk dibayar.",
+                html: "Tagihan sebesar <strong class='text-primary fs-4'>{{ $billCurr }} {{ number_format($bill->amount, $billDec, ',', '.') }}</strong> akan diteruskan ke tim Finance untuk dibayar.",
                 icon: 'question',
                 showCancelButton: true,
                 confirmButtonColor: '#198754',
