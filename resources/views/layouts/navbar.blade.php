@@ -51,7 +51,7 @@
                                 <span>Master Satuan (UOM)</span>
                             </a>
                         </li>
-                        <li><hr class="dropdown-divider my-2"></li>
+                        <li><hr class="my-2 dropdown-divider"></li>
                         @endcan
 
                         @can('view_companies')
@@ -120,7 +120,7 @@
                 </li>
                 @endcan
 
-                {{-- 5. WAREHOUSE & LOGISTIK (MURNI STOK & PERGERAKAN LOGISTIK) --}}
+                {{-- 5. WAREHOUSE & LOGISTIK --}}
                 @canany(['view_inventory', 'manage_gi'])
                 <li class="nav-item dropdown">
                     <a class="nav-link dropdown-toggle px-3 {{ request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.*', 'rtv.*') ? 'active bg-primary-subtle text-primary rounded-pill' : 'text-secondary' }}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -134,11 +134,11 @@
                                 <span>Ringkasan Stok Barang</span>
                             </a>
                         </li>
-                        <li><hr class="dropdown-divider my-2"></li>
+                        <li><hr class="my-2 dropdown-divider"></li>
                         @endcan
 
                         @can('manage_gi')
-                        <li><h6 class="opacity-50 dropdown-header text-uppercase small fw-bold px-3 pt-1">Sirkulasi Barang</h6></li>
+                        <li><h6 class="px-3 pt-1 opacity-50 dropdown-header text-uppercase small fw-bold">Sirkulasi Barang</h6></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('goods-issues.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('goods-issues.index') }}"><i class="bi bi-box-arrow-up fs-6 me-3 text-danger"></i> Pengeluaran Barang</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('stock-transfers.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('stock-transfers.index') }}"><i class="bi bi-truck fs-6 me-3 text-primary"></i> Mutasi Antar Gudang</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('goods-issue-returns.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('goods-issue-returns.index') }}"><i class="bi bi-arrow-return-left fs-6 me-3 text-warning"></i> Retur Barang (Masuk)</a></li>
@@ -151,7 +151,7 @@
                 </li>
                 @endcanany
 
-                {{-- 6. FIXED ASSETS (TAB MENU TERPISAH KHUSUS MANAJEMEN ASET) --}}
+                {{-- 6. FIXED ASSETS --}}
                 @can('view_assets')
                 <li class="nav-item dropdown">
                     <a class="nav-link dropdown-toggle px-3 {{ request()->routeIs('fixed-assets.*', 'asset-capitalizations.*', 'assets.*') ? 'active bg-primary-subtle text-primary rounded-pill' : 'text-secondary' }}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -161,7 +161,7 @@
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('fixed-assets.master_list') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('fixed-assets.master_list') }}"><i class="bi bi-server fs-6 me-3 text-primary"></i> Master Data Aset Aktif</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('fixed-assets.transactions') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('fixed-assets.transactions') }}"><i class="bi bi-arrow-left-right fs-6 me-3 text-danger"></i> Transaksi & Retur Aset</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('asset-capitalizations.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('asset-capitalizations.index') }}"><i class="bi bi-magic fs-6 me-3 text-warning"></i> Pengakuan Aset (Capitalization)</a></li>
-                        <li><hr class="dropdown-divider my-2"></li>
+                        <li><hr class="my-2 dropdown-divider"></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('fixed-assets.index') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('fixed-assets.index') }}"><i class="bi bi-cloud-arrow-up fs-6 me-3 text-info"></i> Registrasi / Import Aset</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('fixed-assets.import_history') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('fixed-assets.import_history') }}"><i class="bi bi-clock-history fs-6 me-3 text-secondary"></i> Riwayat Import & Label QR</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('fixed-assets.hibah_history') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('fixed-assets.hibah_history') }}"><i class="bi bi-gift fs-6 me-3 text-success"></i> Riwayat Hibah Aset</a></li>
@@ -177,10 +177,29 @@
 
                         $opexPendingCount = 0;
                         if(class_exists('\App\Models\DocumentApproval') && auth()->check()) {
-                            $userRoles = auth()->user()->roles->pluck('id')->toArray();
-                            $opexQuery = \App\Models\DocumentApproval::where('status', 'PENDING')->whereIn('document_type', ['OPEX', 'App\Models\BillRequest', 'BillRequest']);
-                            if (!auth()->user()->hasRole(['Super Administrator', 'Super Admin'])) {
-                                $opexQuery->whereIn('role_id', $userRoles);
+                            $uId    = auth()->id();
+                            $uDept  = auth()->user()->department_id;
+                            $uRoles = auth()->user()->roles->pluck('id')->toArray();
+                            $isSA   = auth()->user()->hasAnyRole(['Super Administrator', 'Super Admin', 'super-admin']) || $uId === 1;
+
+                            $opexQuery = \App\Models\DocumentApproval::where('status', 'PENDING')
+                                ->whereIn('document_type', ['OPEX', 'App\Models\BillRequest', 'BillRequest']);
+
+                            if (!$isSA) {
+                                $opexQuery->where(function ($sub) use ($uId, $uDept, $uRoles) {
+                                    $sub->where('user_id', $uId);
+                                    if (!empty($uRoles)) {
+                                        $sub->orWhere(function ($rq) use ($uDept, $uRoles) {
+                                            $rq->whereNull('user_id')
+                                               ->whereIn('role_id', $uRoles)
+                                               ->where(function ($dq) use ($uDept) {
+                                                   $dq->whereNull('target_department_id')
+                                                      ->orWhere('target_department_id', 0)
+                                                      ->orWhere('target_department_id', $uDept);
+                                               });
+                                        });
+                                    }
+                                });
                             }
                             $opexPendingCount = $opexQuery->count();
                         }
@@ -206,7 +225,7 @@
                                 @if($opexPendingCount > 0)<span class="badge bg-danger rounded-pill" style="font-size: 0.65rem;">{{ $opexPendingCount }}</span>@endif
                             </a>
                         </li>
-                        <li><hr class="dropdown-divider my-2"></li>
+                        <li><hr class="my-2 dropdown-divider"></li>
                         <li>
                             <a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('payments.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('payments.index') }}">
                                 <i class="bi bi-wallet2 fs-6 me-3 text-success"></i>
@@ -249,7 +268,7 @@
                     <ul class="p-2 mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end rounded-4" style="min-width: 230px;">
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('users.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('users.index') }}"><i class="bi bi-people fs-6 me-3 text-primary"></i> User Management</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('roles.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('roles.index') }}"><i class="bi bi-shield-lock fs-6 me-3 text-danger"></i> Role & Permissions</a></li>
-                        <li><hr class="dropdown-divider my-2"></li>
+                        <li><hr class="my-2 dropdown-divider"></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('workflows.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('workflows.index') }}"><i class="bi bi-diagram-3 fs-6 me-3 text-warning"></i> Workflows</a></li>
                         <li><a class="dropdown-item py-2 px-3 rounded-3 d-flex align-items-center {{ request()->routeIs('document-types.*') ? 'active bg-primary-subtle text-primary fw-bold' : 'text-secondary' }}" href="{{ route('document-types.index') }}"><i class="bi bi-file-earmark-check fs-6 me-3 text-info"></i> Document Types</a></li>
                     </ul>
@@ -266,42 +285,99 @@
                     <i class="bi bi-search"></i>
                 </a>
 
-                {{-- PUSAT NOTIFIKASI --}}
+                {{-- PUSAT NOTIFIKASI (PR, PO, & OPEX - USER SPESIFIK & ROLE) --}}
                 @php
-                    $pendingPRs = collect();
-                    $pendingPOs = collect();
+                    $pendingPRs      = collect();
+                    $pendingPOs      = collect();
+                    $pendingOpex     = collect();
                     $countPendingPRs = 0;
                     $countPendingPOs = 0;
-                    $totalNotif = 0;
+                    $countPendingOpx = 0;
+                    $totalNotif      = 0;
 
                     if (auth()->check()) {
-                        $userRoles = auth()->user()->roles->pluck('id')->toArray();
+                        $currUser     = auth()->user();
+                        $userId       = $currUser->id;
+                        $userDeptId   = $currUser->department_id;
+                        $userRoles    = $currUser->roles->pluck('id')->toArray();
+                        $isSuperAdmin = $currUser->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']) || $userId === 1;
 
-                        if(class_exists('\App\Models\PurchaseRequest')) {
-                            $countPendingPRs = \App\Models\PurchaseRequest::whereHas('approvals', function($q) use ($userRoles) {
-                                $q->where('status', 'PENDING')->whereIn('role_id', $userRoles);
-                            })->count();
+                        $approvalScope = function ($q) use ($userId, $userDeptId, $userRoles, $isSuperAdmin) {
+                            $q->where('status', 'PENDING');
 
+                            if ($isSuperAdmin) {
+                                return;
+                            }
+
+                            $q->where(function ($sub) use ($userId, $userDeptId, $userRoles) {
+                                $sub->where('user_id', $userId);
+
+                                if (\Illuminate\Support\Facades\Schema::hasColumn('document_approvals', 'specific_user_id')) {
+                                    $sub->orWhere('specific_user_id', $userId);
+                                }
+                                if (\Illuminate\Support\Facades\Schema::hasColumn('document_approvals', 'approver_id')) {
+                                    $sub->orWhere('approver_id', $userId);
+                                }
+
+                                if (!empty($userRoles)) {
+                                    $sub->orWhere(function ($roleQ) use ($userDeptId, $userRoles) {
+                                        $roleQ->whereNull('user_id')
+                                              ->whereIn('role_id', $userRoles)
+                                              ->where(function ($deptQ) use ($userDeptId) {
+                                                  $deptQ->whereNull('target_department_id')
+                                                        ->orWhere('target_department_id', '')
+                                                        ->orWhere('target_department_id', 'all')
+                                                        ->orWhere('target_department_id', 0)
+                                                        ->orWhere('target_department_id', $userDeptId);
+                                              });
+                                    });
+                                }
+                            });
+                        };
+
+                        if (class_exists('\App\Models\PurchaseRequest')) {
+                            $prQuery = \App\Models\PurchaseRequest::with(['user', 'department'])
+                                ->whereHas('approvals', $approvalScope);
+
+                            $countPendingPRs = (clone $prQuery)->count();
                             if ($countPendingPRs > 0) {
-                                $pendingPRs = \App\Models\PurchaseRequest::whereHas('approvals', function($q) use ($userRoles) {
-                                    $q->where('status', 'PENDING')->whereIn('role_id', $userRoles);
-                                })->latest()->take(5)->get();
+                                $pendingPRs = $prQuery->latest()->take(5)->get();
                             }
                         }
 
-                        if(class_exists('\App\Models\PurchaseOrder')) {
-                            $countPendingPOs = \App\Models\PurchaseOrder::whereHas('approvals', function($q) use ($userRoles) {
-                                $q->where('status', 'PENDING')->whereIn('role_id', $userRoles);
-                            })->count();
+                        if (class_exists('\App\Models\PurchaseOrder')) {
+                            $poQuery = \App\Models\PurchaseOrder::with(['vendor', 'company'])
+                                ->whereHas('approvals', $approvalScope);
 
+                            $countPendingPOs = (clone $poQuery)->count();
                             if ($countPendingPOs > 0) {
-                                $pendingPOs = \App\Models\PurchaseOrder::with(['vendor', 'company'])->whereHas('approvals', function($q) use ($userRoles) {
-                                    $q->where('status', 'PENDING')->whereIn('role_id', $userRoles);
-                                })->latest()->take(5)->get();
+                                $pendingPOs = $poQuery->latest()->take(5)->get();
                             }
                         }
 
-                        $totalNotif = $countPendingPRs + $countPendingPOs;
+                        if (class_exists('\App\Models\BillRequest') && class_exists('\App\Models\DocumentApproval')) {
+                            $opexDocIds = \App\Models\DocumentApproval::whereIn('document_type', [
+                                    \App\Models\BillRequest::class,
+                                    'OPEX',
+                                    'BillRequest'
+                                ])
+                                ->where($approvalScope)
+                                ->pluck('document_id')
+                                ->unique();
+
+                            if ($opexDocIds->isNotEmpty()) {
+                                $opexQuery = \App\Models\BillRequest::with(['company', 'user'])
+                                    ->whereIn('id', $opexDocIds)
+                                    ->whereHas('status', fn($s) => $s->whereIn('slug', ['pending', 'partial_approved']));
+
+                                $countPendingOpx = (clone $opexQuery)->count();
+                                if ($countPendingOpx > 0) {
+                                    $pendingOpex = $opexQuery->latest()->take(5)->get();
+                                }
+                            }
+                        }
+
+                        $totalNotif = $countPendingPRs + $countPendingPOs + $countPendingOpx;
                     }
                 @endphp
 
@@ -309,31 +385,40 @@
                     <a class="shadow-sm btn btn-light rounded-circle d-flex align-items-center justify-content-center position-relative text-secondary" href="#" role="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" style="width: 40px; height: 40px;">
                         <i class="bi bi-bell fs-5"></i>
                         @if($totalNotif > 0)
-                            <span class="top-0 p-1 border position-absolute start-100 translate-middle badge border-light rounded-circle bg-danger" style="width: 12px; height: 12px;"><span class="visually-hidden">unread</span></span>
+                            <span class="top-0 border position-absolute start-100 translate-middle badge rounded-pill bg-danger border-light" style="font-size: 0.65rem;">
+                                {{ $totalNotif > 99 ? '99+' : $totalNotif }}
+                            </span>
                         @endif
                     </a>
 
-                    <div class="p-0 mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end rounded-4" style="width: 350px; z-index: 1060;">
+                    <div class="p-0 mt-2 border-0 shadow-lg dropdown-menu dropdown-menu-end rounded-4" style="width: 380px; z-index: 1060;">
                         <div class="px-3 py-3 text-white bg-primary d-flex justify-content-between align-items-center" style="border-top-left-radius: var(--bs-border-radius-xl); border-top-right-radius: var(--bs-border-radius-xl);">
-                            <h6 class="mb-0 fw-bold"><i class="bi bi-bell-fill me-2"></i> Pusat Notifikasi</h6>
-                            @if($totalNotif > 0)<span class="bg-white shadow-sm badge text-primary rounded-pill">{{ $totalNotif }} Baru</span>@endif
+                            <h6 class="mb-0 fw-bold"><i class="bi bi-bell-fill me-2"></i> Pusat Persetujuan</h6>
+                            @if($totalNotif > 0)
+                                <span class="bg-white shadow-sm badge text-primary rounded-pill">{{ $totalNotif }} Antrean</span>
+                            @endif
                         </div>
 
-                        {{-- TABS NOTIFIKASI --}}
-                        <ul class="nav nav-tabs nav-fill border-bottom-0 bg-light" id="notifTab" role="tablist">
+                        <ul class="nav nav-tabs nav-fill border-bottom bg-light" id="notifTab" role="tablist">
                             <li class="nav-item" role="presentation">
                                 <button class="py-2 border-0 border-2 nav-link active fw-bold small rounded-0 border-bottom border-primary text-primary" id="pr-tab" data-bs-toggle="tab" data-bs-target="#notif-pr" type="button" role="tab">
-                                    Request (PR) @if($countPendingPRs > 0)<span class="ms-1 badge bg-danger rounded-pill" style="font-size: 0.6rem;">{{ $countPendingPRs }}</span>@endif
+                                    PR @if($countPendingPRs > 0)<span class="ms-1 badge bg-danger rounded-pill" style="font-size: 0.6rem;">{{ $countPendingPRs }}</span>@endif
                                 </button>
                             </li>
                             <li class="nav-item" role="presentation">
-                                <button class="py-2 border-0 nav-link fw-bold small rounded-0 text-muted" id="po-tab" data-bs-toggle="tab" data-bs-target="#notif-po" type="button" role="tab" onclick="this.classList.add('active', 'border-bottom', 'border-success', 'border-2', 'text-success'); this.classList.remove('text-muted'); document.getElementById('pr-tab').classList.remove('active', 'border-bottom', 'border-primary', 'border-2', 'text-primary'); document.getElementById('pr-tab').classList.add('text-muted');">
-                                    Order (PO) @if($countPendingPOs > 0)<span class="ms-1 badge bg-danger rounded-pill" style="font-size: 0.6rem;">{{ $countPendingPOs }}</span>@endif
+                                <button class="py-2 border-0 nav-link fw-bold small rounded-0 text-muted" id="po-tab" data-bs-toggle="tab" data-bs-target="#notif-po" type="button" role="tab">
+                                    PO @if($countPendingPOs > 0)<span class="ms-1 badge bg-danger rounded-pill" style="font-size: 0.6rem;">{{ $countPendingPOs }}</span>@endif
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="py-2 border-0 nav-link fw-bold small rounded-0 text-muted" id="opex-tab" data-bs-toggle="tab" data-bs-target="#notif-opex" type="button" role="tab">
+                                    OPEX @if($countPendingOpx > 0)<span class="ms-1 badge bg-danger rounded-pill" style="font-size: 0.6rem;">{{ $countPendingOpx }}</span>@endif
                                 </button>
                             </li>
                         </ul>
 
-                        <div class="tab-content" id="notifTabContent" style="max-height: 350px; overflow-y: auto;">
+                        <div class="tab-content" id="notifTabContent" style="max-height: 360px; overflow-y: auto;">
+                            {{-- TAB 1: PR --}}
                             <div class="tab-pane fade show active" id="notif-pr" role="tabpanel">
                                 @if($countPendingPRs > 0)
                                     <div class="list-group list-group-flush">
@@ -358,16 +443,21 @@
                                     </div>
                                 @else
                                     <div class="py-5 text-center bg-white text-muted">
-                                        <i class="mb-2 bi bi-check2-circle text-success" style="font-size: 2.5rem; display: block;"></i>
-                                        <span class="small fw-bold">Yeay! Tidak ada PR mengantre.</span>
+                                        <i class="mb-2 bi bi-check2-circle text-success" style="font-size: 2.3rem; display: block;"></i>
+                                        <span class="small fw-bold">Tidak ada PR menunggu persetujuan Anda.</span>
                                     </div>
                                 @endif
                             </div>
 
+                            {{-- TAB 2: PO --}}
                             <div class="tab-pane fade" id="notif-po" role="tabpanel">
                                 @if($countPendingPOs > 0)
                                     <div class="list-group list-group-flush">
                                         @foreach($pendingPOs as $notifPo)
+                                            @php
+                                                $poCurr = strtoupper($notifPo->currency ?? 'IDR');
+                                                $poDec  = in_array($poCurr, ['IDR', 'JPY']) ? 0 : 2;
+                                            @endphp
                                             <a href="{{ route('po.show', $notifPo->po_number) }}" class="py-3 list-group-item list-group-item-action border-bottom">
                                                 <div class="mb-1 d-flex w-100 justify-content-between align-items-center">
                                                     <strong class="text-success small">{{ $notifPo->po_number }}</strong>
@@ -378,7 +468,7 @@
                                                 </div>
                                                 <div class="mt-2 text-muted d-flex justify-content-between align-items-center" style="font-size: 0.75rem;">
                                                     <span class="text-truncate" style="max-width: 150px;"><i class="bi bi-building me-1"></i> {{ optional($notifPo->company)->name ?? 'Head Office' }}</span>
-                                                    <span class="fw-bold text-dark">{{ $notifPo->currency ?? 'IDR' }} {{ number_format($notifPo->grand_total, 0, ',', '.') }}</span>
+                                                    <span class="fw-bold text-dark">{{ $poCurr }} {{ number_format($notifPo->grand_total, $poDec, ',', '.') }}</span>
                                                 </div>
                                             </a>
                                         @endforeach
@@ -388,8 +478,43 @@
                                     </div>
                                 @else
                                     <div class="py-5 text-center bg-white text-muted">
-                                        <i class="mb-2 bi bi-check2-circle text-success" style="font-size: 2.5rem; display: block;"></i>
-                                        <span class="small fw-bold">Semua Order telah disetujui.</span>
+                                        <i class="mb-2 bi bi-check2-circle text-success" style="font-size: 2.3rem; display: block;"></i>
+                                        <span class="small fw-bold">Tidak ada PO menunggu persetujuan Anda.</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- TAB 3: OPEX --}}
+                            <div class="tab-pane fade" id="notif-opex" role="tabpanel">
+                                @if($countPendingOpx > 0)
+                                    <div class="list-group list-group-flush">
+                                        @foreach($pendingOpex as $notifBill)
+                                            @php
+                                                $opxCurr = strtoupper($notifBill->currency ?? 'IDR');
+                                                $opxDec  = in_array($opxCurr, ['IDR', 'JPY']) ? 0 : 2;
+                                            @endphp
+                                            <a href="{{ route('bills.show', $notifBill->bill_number) }}" class="py-3 list-group-item list-group-item-action border-bottom">
+                                                <div class="mb-1 d-flex w-100 justify-content-between align-items-center">
+                                                    <strong class="text-info-emphasis small">{{ $notifBill->bill_number }}</strong>
+                                                    <small class="text-muted" style="font-size: 0.65rem;">{{ \Carbon\Carbon::parse($notifBill->created_at)->diffForHumans() }}</small>
+                                                </div>
+                                                <div class="mb-1 text-dark small fw-semibold text-truncate">
+                                                    <i class="bi bi-shop me-1 text-warning"></i> {{ $notifBill->vendor_name }}
+                                                </div>
+                                                <div class="mt-2 text-muted d-flex justify-content-between align-items-center" style="font-size: 0.75rem;">
+                                                    <span class="text-truncate" style="max-width: 150px;"><i class="bi bi-building me-1"></i> {{ optional($notifBill->company)->name ?? '-' }}</span>
+                                                    <span class="fw-bold text-dark">{{ $opxCurr }} {{ number_format($notifBill->amount, $opxDec, ',', '.') }}</span>
+                                                </div>
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                    <div class="p-2 text-center bg-light border-top">
+                                        <a href="{{ route('bills.index', ['status' => 'pending']) }}" class="text-decoration-none small fw-bold text-info-emphasis">Lihat Semua OPEX <i class="bi bi-arrow-right"></i></a>
+                                    </div>
+                                @else
+                                    <div class="py-5 text-center bg-white text-muted">
+                                        <i class="mb-2 bi bi-check2-circle text-success" style="font-size: 2.3rem; display: block;"></i>
+                                        <span class="small fw-bold">Tidak ada OPEX menunggu persetujuan Anda.</span>
                                     </div>
                                 @endif
                             </div>
@@ -446,16 +571,23 @@
 {{-- Script Khusus Tab Navbar --}}
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        var prTab = document.getElementById('pr-tab');
-        var poTab = document.getElementById('po-tab');
+        const tabs = [
+            { el: document.getElementById('pr-tab'),   activeClasses: ['active', 'border-bottom', 'border-primary', 'border-2', 'text-primary'] },
+            { el: document.getElementById('po-tab'),   activeClasses: ['active', 'border-bottom', 'border-success', 'border-2', 'text-success'] },
+            { el: document.getElementById('opex-tab'), activeClasses: ['active', 'border-bottom', 'border-info', 'border-2', 'text-info-emphasis'] }
+        ];
 
-        if(prTab && poTab) {
-            prTab.addEventListener('click', function() {
-                this.classList.add('active', 'border-bottom', 'border-primary', 'border-2', 'text-primary');
+        tabs.forEach(item => {
+            if (!item.el) return;
+            item.el.addEventListener('click', function() {
+                tabs.forEach(other => {
+                    if (!other.el) return;
+                    other.el.classList.remove(...other.activeClasses);
+                    other.el.classList.add('text-muted');
+                });
                 this.classList.remove('text-muted');
-                poTab.classList.remove('active', 'border-bottom', 'border-success', 'border-2', 'text-success');
-                poTab.classList.add('text-muted');
+                this.classList.add(...item.activeClasses);
             });
-        }
+        });
     });
 </script>
