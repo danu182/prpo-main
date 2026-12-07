@@ -60,19 +60,30 @@
     @endphp
 
     <footer>
-        * Dokumen cetak ini digenerate otomatis oleh sistem pada {{ \Carbon\Carbon::now()->format('d m Y H:i:s') }} WIB - ({{ $modeLabel }} | {{ ucfirst($format) }})
+- Dokumen cetak ini digenerate otomatis oleh sistem pada {{ \Carbon\Carbon::now()->format('d m Y H:i:s') }} WIB - ({{ $modeLabel }} | {{ ucfirst($format) }})
     </footer>
 
     @php
         $companyName  = optional($bpr['company'])->name ?? 'HITAWASANA';
-        $currencyCode = $bpr['currency'] ?? 'IDR';
+        $currencyCode = strtoupper($bpr['currency'] ?? 'IDR');
         $currencyData = \App\Models\Currency::where('code', $currencyCode)->first();
         $currency     = $currencyData ? $currencyData->symbol : $currencyCode;
+        $decimals     = in_array($currencyCode, ['IDR', 'JPY']) ? 0 : 2;
+
+        // Ekstrak label [Periode: ...] jika masih ada di notes/description dan bersihkan untuk Title
+        $rawNotes      = (string) ($bpr['notes'] ?? $bpr['description'] ?? '');
+        $displayPeriod = $bpr['period_label'] ?? null;
+
+        if (preg_match('/\[Periode:\s*([^\]]+)\]/i', $rawNotes, $mPeriod)) {
+            $displayPeriod = trim($mPeriod[1]);
+        }
+
+        $cleanNotes = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawNotes));
 
         $creator      = $bpr['creator'];
         $creatorDept  = optional(optional($creator)->department)->name ?? 'Umum';
-        $titleDisplay = !empty($bpr['notes'])
-            ? $bpr['notes'] . ' - ' . $bpr['vendor_name']
+        $titleDisplay = $cleanNotes !== ''
+            ? $cleanNotes . ' - ' . $bpr['vendor_name']
             : str_ireplace('Tagihan Opex - ', '', $bpr['title'] ?? '-');
 
         $items        = $bpr['items'] ?? [];
@@ -151,10 +162,10 @@
                     </td>
                     <td>
                         {{ $item['name'] }}
-                        @if(!empty($bpr['period_label']))
+                        @if(!empty($displayPeriod))
                             <br>
                             <span style="font-size: 9pt; color: #444;">
-                                <em>(Periode: {{ $bpr['period_label'] }})</em>
+                                <em>(Periode: {{ $displayPeriod }})</em>
                             </span>
                         @endif
                         @if(!empty($item['description']))
@@ -168,7 +179,7 @@
                         <table class="amount-box">
                             <tr>
                                 <td class="curr-txt">{{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($rowAmount, 0, ',', '.') }}</td>
+                                <td class="num-txt">{{ number_format($rowAmount, $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
@@ -189,7 +200,7 @@
                         <table class="amount-box">
                             <tr>
                                 <td class="curr-txt">- {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($sumItemDisc, 0, ',', '.') }}</td>
+                                <td class="num-txt">{{ number_format($sumItemDisc, $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
@@ -203,7 +214,7 @@
                         <table class="amount-box">
                             <tr>
                                 <td class="curr-txt">+ {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($bpr['total_tax'], 0, ',', '.') }}</td>
+                                <td class="num-txt">{{ number_format($bpr['total_tax'], $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
@@ -219,7 +230,7 @@
                         <table class="amount-box">
                             <tr>
                                 <td class="curr-txt">+ {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($chg['amount'], 0, ',', '.') }}</td>
+                                <td class="num-txt">{{ number_format($chg['amount'], $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
@@ -235,7 +246,7 @@
                         <table class="amount-box">
                             <tr>
                                 <td class="curr-txt">- {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($dsc['amount'], 0, ',', '.') }}</td>
+                                <td class="num-txt">{{ number_format($dsc['amount'], $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
@@ -249,7 +260,7 @@
                     <table class="amount-box fw-bold">
                         <tr>
                             <td class="curr-txt">{{ $currency }}</td>
-                            <td class="num-txt">{{ number_format($bpr['grand_total'], 0, ',', '.') }}</td>
+                            <td class="num-txt">{{ number_format($bpr['grand_total'], $decimals, ',', '.') }}</td>
                         </tr>
                     </table>
                 </td>

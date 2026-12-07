@@ -31,6 +31,10 @@
         .receipt-panel { background: #ffffff; border-radius: 1rem; box-shadow: 0 10px 30px rgba(0,0,0,0.08); position: sticky; top: 20px; border-top: 5px solid #0d6efd; }
         .receipt-row { display: flex; justify-content: space-between; margin-bottom: 0.75rem; font-size: 0.9rem; }
         .total-box { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 0.75rem; padding: 1.25rem; text-align: center; margin-top: 1rem; }
+
+        /* Quick Period Buttons */
+        .quick-period-btn { font-size: 0.68rem; transition: all 0.15s ease; }
+        .quick-period-btn.active-pill { background-color: #0d6efd !important; color: #ffffff !important; border-color: #0d6efd !important; font-weight: 700; }
     </style>
 @endpush
 
@@ -82,7 +86,9 @@
                                 <select name="paid_by_company_id" class="form-select select2-single" required>
                                     <option value="">-- Ketik untuk mencari PT --</option>
                                     @foreach($companies as $company)
-                                        <option value="{{ $company->id }}">{{ $company->code ? '['.$company->code.'] ' : '' }}{{ $company->name }}</option>
+                                        <option value="{{ $company->id }}" {{ old('paid_by_company_id') == $company->id ? 'selected' : '' }}>
+                                            {{ $company->code ? '['.$company->code.'] ' : '' }}{{ $company->name }}
+                                        </option>
                                     @endforeach
                                 </select>
                             </div>
@@ -91,7 +97,7 @@
                                 <select name="vendor_name" class="form-select select2-vendor" required>
                                     <option value="">-- Cari atau ketik nama Vendor --</option>
                                     @foreach($vendors as $vendor)
-                                        <option value="{{ $vendor->name }}">{{ $vendor->name }}</option>
+                                        <option value="{{ $vendor->name }}" {{ old('vendor_name') == $vendor->name ? 'selected' : '' }}>{{ $vendor->name }}</option>
                                     @endforeach
                                 </select>
                                 <div class="mt-1 text-muted" style="font-size: 0.7rem;"><i class="bi bi-lightbulb me-1"></i>Ketik lalu tekan Enter jika vendor belum ada.</div>
@@ -99,19 +105,74 @@
 
                             <div class="col-md-4">
                                 <label class="form-label-custom">Tgl Tagihan <span class="text-danger">*</span></label>
-                                <input type="date" name="bill_date" class="form-control fw-bold text-dark" value="{{ date('Y-m-d') }}" required>
+                                <input type="date" name="bill_date" class="form-control fw-bold text-dark" value="{{ old('bill_date', date('Y-m-d')) }}" required>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label-custom">Jatuh Tempo <span class="text-danger">*</span></label>
-                                <input type="date" name="due_date" class="form-control fw-bold text-dark" value="{{ date('Y-m-d', strtotime('+14 days')) }}" required>
+                                <input type="date" name="due_date" class="form-control fw-bold text-dark" value="{{ old('due_date', date('Y-m-d', strtotime('+14 days'))) }}" required>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label-custom">Periode Pemakaian</label>
-                                <select name="period_offset" class="form-select">
-                                    <option value="-1">Mundur 1 Bulan (Post-paid)</option>
-                                    <option value="0" selected>Sesuai Bulan Tagihan</option>
-                                    <option value="1">Maju 1 Bulan (Pre-paid)</option>
-                                </select>
+                                <label class="form-label-custom">
+                                    Periode Pemakaian <span class="text-danger">*</span>
+                                </label>
+
+                                {{-- Pilihan Mode Periode --}}
+                                <div class="shadow-sm input-group">
+                                    <select id="period_mode" name="period_mode" class="form-select fw-semibold bg-light" style="max-width: 125px;">
+                                        <option value="month" {{ old('period_mode', 'month') === 'month' ? 'selected' : '' }}>Bulanan</option>
+                                        <option value="year" {{ old('period_mode') === 'year' ? 'selected' : '' }}>Tahunan</option>
+                                        <option value="range" {{ old('period_mode') === 'range' ? 'selected' : '' }}>Rentang</option>
+                                    </select>
+
+                                    {{-- MODE 1: BULANAN (Default mengikuti Tgl Tagihan, bebas pilih bulan & tahun) --}}
+                                    <input type="month"
+                                        id="period_month_input"
+                                        name="period_month"
+                                        class="form-control fw-semibold {{ old('period_mode', 'month') !== 'month' ? 'd-none' : '' }}"
+                                        value="{{ old('period_month', date('Y-m')) }}">
+
+                                    {{-- MODE 2: TAHUNAN (Tahun kemarin, tahun ini, tahun depan, dst.) --}}
+                                    <select id="period_year_input" name="period_year" class="form-select fw-semibold {{ old('period_mode') !== 'year' ? 'd-none' : '' }}">
+                                        @php
+                                            $baseYear = (int) date('Y');
+                                            $selectedYear = (int) old('period_year', $baseYear);
+                                        @endphp
+                                        @for($y = $baseYear - 2; $y <= $baseYear + 5; $y++)
+                                            <option value="{{ $y }}" {{ $selectedYear === $y ? 'selected' : '' }}>
+                                                Tahun {{ $y }} {{ $y === $baseYear - 1 ? '(Tahun Lalu)' : ($y === $baseYear ? '(Tahun Ini)' : ($y === $baseYear + 1 ? '(Tahun Depan)' : '')) }}
+                                            </option>
+                                        @endfor
+                                    </select>
+                                </div>
+
+                                {{-- MODE 3: RENTANG BULAN (Misal: Jan 2026 s/d Des 2026 atau Jul 2026 s/d Jun 2027) --}}
+                                <div id="period_range_box" class="gap-1 mt-1 {{ old('period_mode') === 'range' ? 'd-flex' : 'd-none' }} align-items-center">
+                                    <input type="month" id="period_start_input" name="period_start" class="form-control form-control-sm"
+                                        value="{{ old('period_start', date('Y-m')) }}">
+                                    <span class="small text-muted fw-bold">s/d</span>
+                                    <input type="month" id="period_end_input" name="period_end" class="form-control form-control-sm"
+                                        value="{{ old('period_end', date('Y-m', strtotime('+11 months'))) }}">
+                                </div>
+
+                                {{-- Pintasan Cepat 1-Klik (-1 Bln / Bln Tagihan / +1 Bln) --}}
+                                <div id="period_quick_buttons" class="flex-wrap gap-1 mt-1 d-flex">
+                                    <button type="button" class="px-2 py-0 border btn btn-light btn-sm rounded-pill text-muted quick-period-btn" data-offset="-1" title="Mundur 1 Bulan dari Tgl Tagihan">
+                                        -1 Bln (Post-paid)
+                                    </button>
+                                    <button type="button" class="px-2 py-0 border btn btn-light btn-sm rounded-pill text-muted quick-period-btn active-pill" data-offset="0" title="Sesuai Bulan Tgl Tagihan">
+                                        Bln Tagihan
+                                    </button>
+                                    <button type="button" class="px-2 py-0 border btn btn-light btn-sm rounded-pill text-muted quick-period-btn" data-offset="1" title="Maju 1 Bulan dari Tgl Tagihan">
+                                        +1 Bln (Pre-paid)
+                                    </button>
+                                </div>
+
+                                {{-- Hidden period_offset agar tetap kompatibel dengan logic recurring yang sudah ada --}}
+                                <input type="hidden" name="period_offset" id="period_offset_hidden" value="{{ old('period_offset', 0) }}">
+
+                                <div class="mt-1 form-text text-primary fw-semibold" id="period_preview_text" style="font-size: 0.72rem;">
+                                    <i class="bi bi-calendar-check me-1"></i> Pemakaian: {{ \Carbon\Carbon::now()->translatedFormat('F Y') }}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -126,17 +187,19 @@
                         <div class="row g-4">
                             <div class="col-md-6">
                                 <label class="form-label-custom">No. Invoice Vendor <span class="text-muted text-lowercase">(Opsional)</span></label>
-                                <input type="text" name="vendor_invoice_number" class="form-control fw-bold text-primary" placeholder="Contoh: INV-2026-001">
+                                <input type="text" name="vendor_invoice_number" class="form-control fw-bold text-primary" value="{{ old('vendor_invoice_number') }}" placeholder="Contoh: INV-2026-001">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label-custom">No. Rekening Pembayaran</label>
-                                <input type="text" name="account_number" class="form-control fw-bold text-success" placeholder="BCA 1234567 a.n Vendor">
+                                <input type="text" name="account_number" class="form-control fw-bold text-success" value="{{ old('account_number') }}" placeholder="BCA 1234567 a.n Vendor">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label-custom">Mata Uang <span class="text-danger">*</span></label>
                                 <select name="currency_id" id="currency_select" class="form-select select2-single" required>
                                     @foreach($currencies as $curr)
-                                        <option value="{{ $curr->id }}" data-symbol="{{ $curr->symbol }}">{{ $curr->code }} - {{ $curr->name }} ({{ $curr->symbol }})</option>
+                                        <option value="{{ $curr->id }}" data-symbol="{{ $curr->symbol }}" {{ old('currency_id') == $curr->id ? 'selected' : '' }}>
+                                            {{ $curr->code }} - {{ $curr->name }} ({{ $curr->symbol }})
+                                        </option>
                                     @endforeach
                                 </select>
                             </div>
@@ -146,14 +209,14 @@
                                     <option value="">-- Ikuti Standar Departemen (Default) --</option>
                                     @if(isset($customWorkflows))
                                         @foreach($customWorkflows as $cw)
-                                            <option value="{{ $cw->id }}">{{ $cw->name }}</option>
+                                            <option value="{{ $cw->id }}" {{ old('custom_workflow_id') == $cw->id ? 'selected' : '' }}>{{ $cw->name }}</option>
                                         @endforeach
                                     @endif
                                 </select>
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label-custom">Catatan / Keterangan Tagihan</label>
-                                <textarea name="note" class="form-control" rows="2" placeholder="Tuliskan keterangan internal jika ada..."></textarea>
+                                <textarea name="note" class="form-control" rows="2" placeholder="Tuliskan keterangan internal jika ada...">{{ old('note') }}</textarea>
                             </div>
                         </div>
                     </div>
@@ -169,18 +232,20 @@
                             </div>
                             <div class="col-md-3">
                                 <select name="is_recurring" id="is_recurring" class="form-select form-select-sm fw-bold">
-                                    <option value="0">Sekali Saja (One-time)</option>
-                                    <option value="1">Berulang (Recurring)</option>
+                                    <option value="0" {{ old('is_recurring', '0') == '0' ? 'selected' : '' }}>Sekali Saja (One-time)</option>
+                                    <option value="1" {{ old('is_recurring') == '1' ? 'selected' : '' }}>Berulang (Recurring)</option>
                                 </select>
                             </div>
                             <div class="col-md-5">
-                                <div id="recurring_setup" class="d-none">
+                                <div id="recurring_setup" class="{{ old('is_recurring') == '1' ? '' : 'd-none' }}">
                                     <div class="input-group input-group-sm">
                                         <span class="input-group-text bg-light text-muted fw-bold">Ulangi Tiap:</span>
-                                        <input type="number" name="recurring_interval" class="text-center form-control fw-bold" value="1" min="1">
+                                        <input type="number" name="recurring_interval" class="text-center form-control fw-bold" value="{{ old('recurring_interval', 1) }}" min="1">
                                         <select name="recurring_period" class="form-select fw-bold">
-                                            <option value="days">Hari</option><option value="weeks">Minggu</option>
-                                            <option value="months" selected>Bulan</option><option value="years">Tahun</option>
+                                            <option value="days" {{ old('recurring_period') == 'days' ? 'selected' : '' }}>Hari</option>
+                                            <option value="weeks" {{ old('recurring_period') == 'weeks' ? 'selected' : '' }}>Minggu</option>
+                                            <option value="months" {{ old('recurring_period', 'months') == 'months' ? 'selected' : '' }}>Bulan</option>
+                                            <option value="years" {{ old('recurring_period') == 'years' ? 'selected' : '' }}>Tahun</option>
                                         </select>
                                     </div>
                                 </div>
@@ -239,7 +304,6 @@
                                             <input type="text" name="items[0][name_override]" id="name_override_0" class="mb-3 form-control form-control-sm fw-bold text-primary" placeholder="Bisa disesuaikan..." required>
 
                                             <label class="text-xs form-label fw-bold text-muted">Spesifikasi Detail</label>
-                                            {{-- 🔥 TEXTAREA DIPERTAHANKAN SESUAI PERMINTAAN 🔥 --}}
                                             <textarea name="items[0][description]" class="form-control form-control-sm" rows="2" placeholder="Bisa tekan enter untuk baris baru..."></textarea>
                                         </div>
                                     </td>
@@ -427,13 +491,122 @@
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
 <script>
+document.addEventListener('DOMContentLoaded', function () {
+    const modeEl      = document.getElementById('period_mode');
+    const monthEl     = document.getElementById('period_month_input');
+    const yearEl      = document.getElementById('period_year_input');
+    const rangeBox    = document.getElementById('period_range_box');
+    const startEl     = document.getElementById('period_start_input');
+    const endEl       = document.getElementById('period_end_input');
+    const offsetEl    = document.getElementById('period_offset_hidden');
+    const previewEl   = document.getElementById('period_preview_text');
+    const billDateEl  = document.querySelector('input[name="bill_date"]');
+    const quickBtns   = document.querySelectorAll('.quick-period-btn');
+
+    if (!modeEl) return;
+
+    const bulanIndo = [
+        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+
+    function formatYmIndo(ym) {
+        if (!ym || !ym.includes('-')) return '-';
+        const [y, m] = ym.split('-').map(Number);
+        return `${bulanIndo[m - 1]} ${y}`;
+    }
+
+    function calcMonthDiff(baseDateStr, targetYm) {
+        if (!baseDateStr || !targetYm) return 0;
+        const [by, bm] = baseDateStr.split('-').map(Number);
+        const [ty, tm] = targetYm.split('-').map(Number);
+        return (ty - by) * 12 + (tm - bm);
+    }
+
+    function syncQuickButtonsState() {
+        const currentMode   = modeEl.value;
+        const currentOffset = parseInt(offsetEl.value, 10);
+
+        quickBtns.forEach(btn => {
+            const btnOffset = parseInt(btn.getAttribute('data-offset'), 10);
+            if (currentMode === 'month' && currentOffset === btnOffset) {
+                btn.classList.add('active-pill');
+            } else {
+                btn.classList.remove('active-pill');
+            }
+        });
+    }
+
+    function updatePeriodUI() {
+        const mode     = modeEl.value;
+        const billDate = billDateEl && billDateEl.value ? billDateEl.value : '{{ date("Y-m-d") }}';
+
+        monthEl.classList.add('d-none');
+        yearEl.classList.add('d-none');
+        rangeBox.classList.add('d-none');
+        rangeBox.classList.remove('d-flex');
+
+        if (mode === 'month') {
+            monthEl.classList.remove('d-none');
+            offsetEl.value = calcMonthDiff(billDate, monthEl.value);
+            previewEl.innerHTML = `<i class="bi bi-calendar-check me-1"></i> Pemakaian: <strong>${formatYmIndo(monthEl.value)}</strong>`;
+        } else if (mode === 'year') {
+            yearEl.classList.remove('d-none');
+            const targetYm = `${yearEl.value}-01`;
+            offsetEl.value = calcMonthDiff(billDate, targetYm);
+            previewEl.innerHTML = `<i class="bi bi-calendar-check me-1"></i> Pemakaian: <strong>Tahun ${yearEl.value}</strong>`;
+        } else if (mode === 'range') {
+            rangeBox.classList.remove('d-none');
+            rangeBox.classList.add('d-flex');
+            offsetEl.value = calcMonthDiff(billDate, startEl.value);
+            previewEl.innerHTML = `<i class="bi bi-calendar-range me-1"></i> Pemakaian: <strong>${formatYmIndo(startEl.value)} s/d ${formatYmIndo(endEl.value)}</strong>`;
+        }
+
+        syncQuickButtonsState();
+    }
+
+    // Event tombol pintas cepat (-1 Bln / Bln Tagihan / +1 Bln)
+    quickBtns.forEach(btn => {
+        btn.addEventListener('click', function () {
+            const offset   = parseInt(this.getAttribute('data-offset'), 10) || 0;
+            const billDate = billDateEl && billDateEl.value ? billDateEl.value : '{{ date("Y-m-d") }}';
+            const [y, m]   = billDate.split('-').map(Number);
+
+            const targetDate = new Date(y, (m - 1) + offset, 1);
+            const targetYm   = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
+
+            modeEl.value  = 'month';
+            monthEl.value = targetYm;
+            updatePeriodUI();
+        });
+    });
+
+    modeEl.addEventListener('change', updatePeriodUI);
+    monthEl.addEventListener('change', updatePeriodUI);
+    yearEl.addEventListener('change', updatePeriodUI);
+    startEl.addEventListener('change', updatePeriodUI);
+    endEl.addEventListener('change', updatePeriodUI);
+
+    if (billDateEl) {
+        billDateEl.addEventListener('change', function () {
+            if (modeEl.value === 'month' && this.value) {
+                const currentOffset = parseInt(offsetEl.value, 10) || 0;
+                const [y, m] = this.value.split('-').map(Number);
+                const targetDate = new Date(y, (m - 1) + currentOffset, 1);
+                monthEl.value = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
+            }
+            updatePeriodUI();
+        });
+    }
+
+    updatePeriodUI();
+});
 
 document.addEventListener('DOMContentLoaded', function() {
     const billForm = document.getElementById('billForm');
 
     if (billForm) {
         billForm.addEventListener('submit', function(e) {
-            // Jika menggunakan validasi kustom lain dan gagal (e.defaultPrevented), jangan kunci tombol
             if (e.defaultPrevented) return;
 
             const submitBtn = this.querySelector('button[type="submit"]');
@@ -502,7 +675,7 @@ $(document).ready(function() {
     });
 
     // ==========================================
-    // 🔥 LOGIKA PAJAK HYBRID (PER ITEM) 🔥
+    // LOGIKA PAJAK HYBRID (PER ITEM)
     // ==========================================
     $(document).on('change', '.tax-type', function() {
         let container = $(this).closest('.input-group');
@@ -548,7 +721,7 @@ $(document).ready(function() {
     });
 
     // ==========================================
-    // 🔥 LOGIKA PAJAK HYBRID (GLOBAL) 🔥
+    // LOGIKA PAJAK HYBRID (GLOBAL)
     // ==========================================
     $('#global_tax_type').change(function() {
         let masterSelect = $('#global_tax_master');
@@ -834,7 +1007,7 @@ $(document).ready(function() {
     });
 
     // ==========================================
-    // 🔥 AUTO FILL NAMA CUSTOM DARI MASTER 🔥
+    // AUTO FILL NAMA CUSTOM DARI MASTER
     // ==========================================
     window.onOpexItemSelect = function(selectObj, index) {
         if(!selectObj.options || selectObj.selectedIndex < 0) return;

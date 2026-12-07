@@ -15,6 +15,15 @@
 @endpush
 
 @section('content')
+@php
+    $formatMoney = function ($amount, $currCode) use ($currencySymbols) {
+        $code = strtoupper($currCode ?: 'IDR');
+        $sym  = $currencySymbols[$code] ?? $code;
+        $dec  = in_array($code, ['IDR', 'JPY']) ? 0 : 2;
+        return $sym . ' ' . number_format((float) $amount, $dec, ',', '.');
+    };
+@endphp
+
 <div class="px-0 py-4 container-fluid">
 
     {{-- HEADER --}}
@@ -28,14 +37,24 @@
         </a>
     </div>
 
-    {{-- KPI SUMMARY CARDS --}}
+    {{-- KPI SUMMARY CARDS (MULTI-CURRENCY TERPISAH) --}}
     <div class="mb-4 row g-3">
+        {{-- CARD 1: TOTAL TAGIHAN --}}
         <div class="col-md-4">
             <div class="border-0 border-4 shadow-sm card rounded-4 border-start border-primary kpi-card h-100">
                 <div class="p-3 card-body d-flex align-items-center justify-content-between">
                     <div>
                         <div class="mb-1 text-muted small fw-bold text-uppercase" style="font-size: 0.7rem;">Total Tagihan (Sesuai Filter)</div>
-                        <h4 class="mb-0 fw-bolder text-dark">Rp {{ number_format($summary['total_nominal'] ?? 0, 0, ',', '.') }}</h4>
+                        @forelse($summary['total_by_curr'] ?? [] as $currCode => $nominal)
+                            <div class="d-flex align-items-baseline gap-1 {{ !$loop->first ? 'mt-1' : '' }}">
+                                <h4 class="mb-0 fw-bolder text-dark {{ !$loop->first ? 'fs-5' : '' }}">
+                                    {{ $formatMoney($nominal, $currCode) }}
+                                </h4>
+                                <span class="border badge bg-primary-subtle text-primary border-primary-subtle" style="font-size: 0.65rem;">{{ $currCode }}</span>
+                            </div>
+                        @empty
+                            <h4 class="mb-0 fw-bolder text-dark">Rp 0</h4>
+                        @endforelse
                         <div class="mt-1 small text-muted">{{ $summary['total_count'] ?? 0 }} Dokumen ditemukan</div>
                     </div>
                     <div class="p-3 rounded-circle bg-primary-subtle text-primary">
@@ -45,12 +64,22 @@
             </div>
         </div>
 
+        {{-- CARD 2: MENUNGGU PEMBAYARAN (UNPAID) --}}
         <div class="col-md-4">
             <div class="border-0 border-4 shadow-sm card rounded-4 border-start border-warning kpi-card h-100">
                 <div class="p-3 card-body d-flex align-items-center justify-content-between">
                     <div>
                         <div class="mb-1 text-muted small fw-bold text-uppercase" style="font-size: 0.7rem;">Menunggu Pembayaran (Unpaid)</div>
-                        <h4 class="mb-0 fw-bolder text-warning-emphasis">Rp {{ number_format($summary['total_unpaid'] ?? 0, 0, ',', '.') }}</h4>
+                        @forelse($summary['unpaid_by_curr'] ?? [] as $currCode => $nominal)
+                            <div class="d-flex align-items-baseline gap-1 {{ !$loop->first ? 'mt-1' : '' }}">
+                                <h4 class="mb-0 fw-bolder text-warning-emphasis {{ !$loop->first ? 'fs-5' : '' }}">
+                                    {{ $formatMoney($nominal, $currCode) }}
+                                </h4>
+                                <span class="border badge bg-warning-subtle text-warning-emphasis border-warning-subtle" style="font-size: 0.65rem;">{{ $currCode }}</span>
+                            </div>
+                        @empty
+                            <h4 class="mb-0 fw-bolder text-warning-emphasis">Rp 0</h4>
+                        @endforelse
                         <div class="mt-1 small text-muted">{{ $summary['count_unpaid'] ?? 0 }} Tagihan belum lunas</div>
                     </div>
                     <div class="p-3 rounded-circle bg-warning-subtle text-warning-emphasis">
@@ -60,6 +89,7 @@
             </div>
         </div>
 
+        {{-- CARD 3: LEWAT JATUH TEMPO (OVERDUE) --}}
         <div class="col-md-4">
             <a href="{{ route('bills.index', array_merge(request()->query(), ['overdue' => request('overdue') == '1' ? null : '1'])) }}" class="text-decoration-none">
                 <div class="border-0 border-4 shadow-sm card rounded-4 border-start border-danger kpi-card h-100 {{ request('overdue') == '1' ? 'bg-danger-subtle' : '' }}">
@@ -69,7 +99,16 @@
                                 Lewat Jatuh Tempo (Overdue)
                                 <span class="badge bg-danger ms-1">{{ request('overdue') == '1' ? 'Filter Aktif' : 'Klik Filter' }}</span>
                             </div>
-                            <h4 class="mb-0 fw-bolder text-danger">Rp {{ number_format($summary['total_overdue'] ?? 0, 0, ',', '.') }}</h4>
+                            @forelse($summary['overdue_by_curr'] ?? [] as $currCode => $nominal)
+                                <div class="d-flex align-items-baseline gap-1 {{ !$loop->first ? 'mt-1' : '' }}">
+                                    <h4 class="mb-0 fw-bolder text-danger {{ !$loop->first ? 'fs-5' : '' }}">
+                                        {{ $formatMoney($nominal, $currCode) }}
+                                    </h4>
+                                    <span class="border badge bg-danger-subtle text-danger border-danger-subtle" style="font-size: 0.65rem;">{{ $currCode }}</span>
+                                </div>
+                            @empty
+                                <h4 class="mb-0 fw-bolder text-danger">Rp 0</h4>
+                            @endforelse
                             <div class="mt-1 small text-danger-emphasis">{{ $summary['count_overdue'] ?? 0 }} Tagihan terlambat bayar</div>
                         </div>
                         <div class="p-3 text-white rounded-circle bg-danger">
@@ -96,7 +135,7 @@
             </li>
         </ul>
 
-        @if(request()->anyFilled(['company_id', 'vendor', 'status', 'search', 'month', 'year', 'start_date', 'end_date', 'overdue', 'bill_type']))
+        @if(request()->anyFilled(['company_id', 'currency', 'vendor', 'status', 'search', 'month', 'year', 'start_date', 'end_date', 'overdue', 'bill_type']))
             <a href="{{ route('bills.index', ['tab' => request('tab')]) }}" class="px-3 shadow-sm btn btn-sm btn-outline-danger rounded-pill fw-bold">
                 <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Semua Filter
             </a>
@@ -147,18 +186,28 @@
                         </select>
                     </div>
 
+                    <div class="col-md-1">
+                        <label class="mb-1 small fw-bold text-muted" style="font-size: 0.7rem;">VALAS</label>
+                        <select name="currency" class="border-0 shadow-sm form-select form-select-sm fw-semibold">
+                            <option value="">Semua</option>
+                            @foreach($availableCurrencies ?? [] as $curr)
+                                <option value="{{ $curr }}" {{ strtoupper(request('currency')) === $curr ? 'selected' : '' }}>{{ $curr }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+
                     <div class="col-md-2">
                         <label class="mb-1 small fw-bold text-muted" style="font-size: 0.7rem;">VENDOR / SUPPLIER</label>
                         <input type="text" name="vendor" class="border-0 shadow-sm form-control form-control-sm"
                                placeholder="Nama vendor..." value="{{ request('vendor') }}">
                     </div>
 
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="mb-1 small fw-bold text-muted" style="font-size: 0.7rem;">PENCARIAN CEPAT</label>
                         <div class="rounded shadow-sm input-group input-group-sm">
                             <span class="bg-white border-0 input-group-text text-muted"><i class="bi bi-search"></i></span>
                             <input type="text" name="search" class="border-0 form-control ps-0"
-                                   placeholder="No Tagihan / Judul..." value="{{ request('search') }}">
+                                   placeholder="No / Judul..." value="{{ request('search') }}">
                         </div>
                     </div>
                 </div>
@@ -228,7 +277,7 @@
                     <tr>
                         <th class="px-4 py-3 text-secondary small text-uppercase fw-bold" width="18%">No. Dokumen</th>
                         <th class="py-3 text-secondary small text-uppercase fw-bold" width="22%">Judul Tagihan</th>
-                        <th class="py-3 text-secondary small text-uppercase fw-bold" width="18%">Vendor & PT</th>
+                        <th class="py-3 text-secondary small text-uppercase fw-bold" width="18%">Vendor &amp; PT</th>
                         <th class="py-3 text-secondary small text-uppercase fw-bold text-end" width="13%">Nominal</th>
                         <th class="py-3 text-center text-secondary small text-uppercase fw-bold" width="13%">Jatuh Tempo</th>
                         <th class="py-3 text-center text-secondary small text-uppercase fw-bold" width="10%">Status</th>
@@ -248,7 +297,6 @@
                         $isOverdue = $dueDate && $dueDate->lt($today) && $isUnpaid;
                         $daysDiff = $dueDate ? $today->diffInDays($dueDate, false) : null;
 
-                        // Deteksi apakah tagihan ini adalah anak/turunan dari Induk Berulang
                         $billSig = strtolower(trim(($bill->title ?? '') . '|' . ($bill->vendor_name ?? '') . '|' . ($bill->company_id ?? '')));
                         $isAutoChild = !$bill->is_recurring && (
                             !empty($bill->parent_id)
@@ -258,10 +306,13 @@
                             || str_contains(strtolower($bill->description ?? ''), 'otomatis')
                             || (isset($recurringSignatures) && in_array($billSig, $recurringSignatures))
                         );
+
+                        $bCurr = strtoupper($bill->currency ?: 'IDR');
+                        $bDec  = in_array($bCurr, ['IDR', 'JPY']) ? 0 : 2;
                     @endphp
                     <tr class="{{ $isOverdue ? 'overdue-row bg-danger bg-opacity-10' : 'normal-row' }}">
 
-                        {{-- KOLOM 1: NOMOR & IDENTITAS JENIS TAGIHAN --}}
+                        {{-- KOLOM 1 --}}
                         <td class="px-4 py-3">
                             <a href="{{ route('bills.show', $bill->bill_number) }}" class="mb-1 fw-bold text-decoration-none text-primary d-block">
                                 {{ $bill->bill_number }}
@@ -285,7 +336,7 @@
                             @endif
                         </td>
 
-                        {{-- KOLOM 2: JUDUL & DESKRIPSI --}}
+                        {{-- KOLOM 2 --}}
                         <td class="py-3">
                             <div class="mb-1 fw-bold text-dark text-wrap" style="max-width: 250px;" title="{{ $bill->title }}">
                                 {{ str_ireplace('Tagihan Opex - ', '', $bill->title ?? '-') }}
@@ -295,7 +346,7 @@
                             </div>
                         </td>
 
-                        {{-- KOLOM 3: VENDOR & PT --}}
+                        {{-- KOLOM 3 --}}
                         <td class="py-3">
                             <div class="mb-1 fw-bold text-dark text-truncate" style="max-width: 200px;" title="{{ $bill->vendor_name }}">
                                 <i class="bi bi-shop text-warning me-1"></i> {{ $bill->vendor_name }}
@@ -306,13 +357,13 @@
                         </td>
 
                         {{-- KOLOM 4: NOMINAL --}}
-                        <td class="py-3 text-end">
+                        <td class="py-3 text-end text-nowrap">
                             <div class="fw-bold text-dark fs-6">
-                                {{ $bill->currency }} {{ number_format($bill->amount, 0, ',', '.') }}
+                                {{ $bCurr }} {{ number_format($bill->amount, $bDec, ',', '.') }}
                             </div>
                         </td>
 
-                        {{-- KOLOM 5: JATUH TEMPO & HITUNG MUNDUR --}}
+                        {{-- KOLOM 5: JATUH TEMPO --}}
                         <td class="py-3 text-center">
                             <div class="small fw-semibold {{ $isOverdue ? 'text-danger' : 'text-dark' }}">
                                 {{ $dueDate ? $dueDate->format('d M Y') : '-' }}

@@ -68,9 +68,10 @@ class BillRequestController extends Controller
     }
 
 
-   
 
 
+
+    // --- 1. MENAMPILKAN LIST & TAB LANGGANAN (DENGAN STRICT PRIVACY & FILTER LENGKAP) ---
     // --- 1. MENAMPILKAN LIST & TAB LANGGANAN (DENGAN STRICT PRIVACY & FILTER LENGKAP) ---
     public function index(Request $request)
     {
@@ -83,7 +84,7 @@ class BillRequestController extends Controller
         $query = \App\Models\BillRequest::with(['company', 'user', 'status'])->latest('invoice_date')->latest('id');
 
         // ========================================================
-        // 🔥 KUNCI VISIBILITAS (STRICT PRIVACY - MANUAL JOIN) 🔥
+        // KUNCI VISIBILITAS (STRICT PRIVACY - MANUAL JOIN)
         // ========================================================
         if (!$isSuperAdmin) {
             $query->where(function ($q) use ($user, $userRoleIds) {
@@ -126,6 +127,10 @@ class BillRequestController extends Controller
 
         if ($request->filled('company_id')) {
             $query->where('company_id', $request->company_id);
+        }
+
+        if ($request->filled('currency')) {
+            $query->where('currency', strtoupper($request->currency));
         }
 
         if ($request->filled('vendor')) {
@@ -206,30 +211,59 @@ class BillRequestController extends Controller
         }
 
         // ========================================================
-        // KALKULASI KPI SUMMARY (SESUAI FILTER YANG AKTIF)
+        // KALKULASI KPI SUMMARY TERPISAH PER MATA UANG
         // ========================================================
+        $currencySymbols = [
+            'IDR' => 'Rp',
+            'USD' => '$',
+            'SGD' => 'S$',
+            'EUR' => '€',
+            'JPY' => '¥',
+            'CNY' => '¥',
+            'MYR' => 'RM',
+        ];
+        $masterSymbols = Currency::pluck('symbol', 'code')->toArray();
+        $currencySymbols = array_merge($currencySymbols, $masterSymbols);
+
         $summaryQuery = clone $query;
         $allFilteredBills = $summaryQuery->with('status')->get();
 
-        $totalNominal = $allFilteredBills->whereNotIn('status.slug', ['rejected', 'cancelled'])->sum('amount');
+        // Helper untuk mengelompokkan nominal per mata uang (IDR di urutan pertama)
+        $groupByCurrency = function ($collection) {
+            return $collection->groupBy(fn($b) => strtoupper($b->currency ?: 'IDR'))
+                ->map(fn($items) => (float) $items->sum('amount'))
+                ->sortBy(fn($val, $code) => $code === 'IDR' ? '0_IDR' : '1_' . $code)
+                ->toArray();
+        };
 
-        $unpaidBills = $allFilteredBills->filter(function($b) {
+        $validBills = $allFilteredBills->filter(function ($b) {
+            return !in_array(optional($b->status)->slug, ['rejected', 'cancelled']);
+        });
+
+        $unpaidBills = $allFilteredBills->filter(function ($b) {
             return in_array(optional($b->status)->slug, ['approved', 'partial', 'pending']);
         });
 
-        $overdueBills = $allFilteredBills->filter(function($b) {
+        $overdueBills = $allFilteredBills->filter(function ($b) {
             $slug = optional($b->status)->slug;
             return $b->due_date && \Carbon\Carbon::parse($b->due_date)->isPast() && !in_array($slug, ['paid', 'rejected', 'cancelled']);
         });
 
         $summary = [
-            'total_nominal' => $totalNominal,
-            'total_count'   => $allFilteredBills->count(),
-            'total_unpaid'  => $unpaidBills->sum('amount'),
-            'count_unpaid'  => $unpaidBills->count(),
-            'total_overdue' => $overdueBills->sum('amount'),
-            'count_overdue' => $overdueBills->count(),
+            'total_by_curr'   => $groupByCurrency($validBills),
+            'total_count'     => $allFilteredBills->count(),
+            'unpaid_by_curr'  => $groupByCurrency($unpaidBills),
+            'count_unpaid'    => $unpaidBills->count(),
+            'overdue_by_curr' => $groupByCurrency($overdueBills),
+            'count_overdue'   => $overdueBills->count(),
         ];
+
+        $availableCurrencies = \App\Models\BillRequest::selectRaw("DISTINCT COALESCE(NULLIF(currency, ''), 'IDR') as curr")
+            ->pluck('curr')
+            ->map(fn($c) => strtoupper(trim($c)))
+            ->unique()
+            ->sortBy(fn($c) => $c === 'IDR' ? '0_IDR' : '1_' . $c)
+            ->values();
 
         $availableYears = \App\Models\BillRequest::selectRaw('YEAR(invoice_date) as year')
             ->whereNotNull('invoice_date')
@@ -241,7 +275,6 @@ class BillRequestController extends Controller
             $availableYears = collect([date('Y')]);
         }
 
-        // Ambil daftar judul/vendor dari tagihan induk yang aktif untuk deteksi anak otomatis jika parent_id tidak terisi
         $recurringSignatures = \App\Models\BillRequest::where('is_recurring', true)
             ->get(['title', 'vendor_name', 'company_id'])
             ->map(function($item) {
@@ -250,7 +283,15 @@ class BillRequestController extends Controller
 
         $bills = $query->paginate(15)->withQueryString();
 
-        return view('bills.index', compact('bills', 'companies', 'summary', 'availableYears', 'recurringSignatures'));
+        return view('bills.index', compact(
+            'bills',
+            'companies',
+            'summary',
+            'availableYears',
+            'availableCurrencies',
+            'currencySymbols',
+            'recurringSignatures'
+        ));
     }
 
 
@@ -563,9 +604,28 @@ class BillRequestController extends Controller
             $company = \App\Models\Company::find($request->paid_by_company_id);
             $companyName = $company ? $company->name : '-';
 
-            // Tangkap Period Offset & label periode
+            // Tangkap Period Mode, Offset & label periode (Bulanan, Tahunan, atau Rentang)
             $periodOffset = (int) $request->input('period_offset', 0);
-            $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
+            $periodMode   = $request->input('period_mode', 'month');
+
+            if ($periodMode === 'year' && $request->filled('period_year')) {
+                $periodeTagihan = 'Tahun ' . $request->input('period_year');
+            } elseif ($periodMode === 'range' && $request->filled('period_start') && $request->filled('period_end')) {
+                $startLabel     = \Carbon\Carbon::parse($request->input('period_start') . '-01')->translatedFormat('M Y');
+                $endLabel       = \Carbon\Carbon::parse($request->input('period_end') . '-01')->translatedFormat('M Y');
+                $periodeTagihan = "{$startLabel} s/d {$endLabel}";
+            } elseif ($periodMode === 'month' && $request->filled('period_month')) {
+                $periodeTagihan = \Carbon\Carbon::parse($request->input('period_month') . '-01')->translatedFormat('F Y');
+            } else {
+                $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
+            }
+
+            // Simpan penanda periode di description agar terbaca kembali saat halaman Edit dibuka
+            $rawNote = trim((string) $request->note);
+            $cleanNote = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawNote));
+            $savedDescription = $cleanNote !== ''
+                ? "{$cleanNote} [Periode: {$periodeTagihan}]"
+                : "[Periode: {$periodeTagihan}]";
 
             // Generate nomor tagihan OPEX via DocumentNumberService (Contoh: BILL-OPX-PND-20261130-0001)
             $billNumber = \App\Services\DocumentNumberService::billOpex(
@@ -593,7 +653,7 @@ class BillRequestController extends Controller
                 'vendor_name'           => $request->vendor_name,
                 'vendor_invoice_number' => $request->vendor_invoice_number,
                 'account_number'        => $request->account_number,
-                'description'           => $request->note,
+                'description'           => $savedDescription,
                 'invoice_date'          => $request->bill_date,
                 'period_offset'         => $periodOffset,
                 'due_date'              => $request->due_date,
@@ -606,7 +666,7 @@ class BillRequestController extends Controller
                 'next_generation_date'  => $nextGenDate,
             ]);
 
-            // 🔥 KERANJANG UNTUK BARIS ANAK (CHILD ROWS) GOOGLE SHEET 🔥
+            // KERANJANG UNTUK BARIS ANAK (CHILD ROWS) GOOGLE SHEET
             $childRows = [];
 
             // 1. PROSES ITEM UTAMA (CHILD)
@@ -780,9 +840,9 @@ class BillRequestController extends Controller
                 'amount'         => $grandTotal
             ]);
 
-            // 🔥 MEMBUAT BARIS INDUK (PARENT ROW) GOOGLE SHEET 🔥
+            // MEMBUAT BARIS INDUK (PARENT ROW) GOOGLE SHEET
             $judulParent = "⭐ GRAND TOTAL" . $globalTaxLabel . $globalDiscLabel;
-            $catatanParent = trim(($request->note ?? '') . " (Periode: " . $periodeTagihan . ")");
+            $catatanParent = trim(($cleanNote !== '' ? $cleanNote . ' ' : '') . "(Periode: " . $periodeTagihan . ")");
 
             $parentRow = [
                 \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'),
@@ -819,10 +879,10 @@ class BillRequestController extends Controller
                 }
             }
 
-            $this->logHistory($bill, 'CREATED', "Membuat tagihan baru No: {$billNumber}");
+            $this->logHistory($bill, 'CREATED', "Membuat tagihan baru No: {$billNumber} (Periode: {$periodeTagihan})");
 
             // ==========================================
-            // 🔥 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI) 🔥
+            // 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI)
             // ==========================================
             $customWorkflowId = $request->input('custom_workflow_id');
             $needsApproval = false;
@@ -1057,9 +1117,27 @@ class BillRequestController extends Controller
             $company = \App\Models\Company::find($request->paid_by_company_id);
             $companyName = $company ? $company->name : '-';
 
-            // 🔥 TANGKAP PERIOD OFFSET DARI FORM 🔥
+            // Tangkap Period Mode, Offset & label periode (Bulanan, Tahunan, atau Rentang)
             $periodOffset = (int) $request->input('period_offset', 0);
-            $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
+            $periodMode   = $request->input('period_mode', 'month');
+
+            if ($periodMode === 'year' && $request->filled('period_year')) {
+                $periodeTagihan = 'Tahun ' . $request->input('period_year');
+            } elseif ($periodMode === 'range' && $request->filled('period_start') && $request->filled('period_end')) {
+                $startLabel     = \Carbon\Carbon::parse($request->input('period_start') . '-01')->translatedFormat('M Y');
+                $endLabel       = \Carbon\Carbon::parse($request->input('period_end') . '-01')->translatedFormat('M Y');
+                $periodeTagihan = "{$startLabel} s/d {$endLabel}";
+            } elseif ($periodMode === 'month' && $request->filled('period_month')) {
+                $periodeTagihan = \Carbon\Carbon::parse($request->input('period_month') . '-01')->translatedFormat('F Y');
+            } else {
+                $periodeTagihan = \Carbon\Carbon::parse($request->bill_date)->addMonths($periodOffset)->translatedFormat('F Y');
+            }
+
+            $rawNote = trim((string) $request->note);
+            $cleanNote = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawNote));
+            $savedDescription = $cleanNote !== ''
+                ? "{$cleanNote} [Periode: {$periodeTagihan}]"
+                : "[Periode: {$periodeTagihan}]";
 
             // Hitung ulang jadwal perulangan berikutnya berdasarkan bill_date yang baru
             $isRecurring = $request->is_recurring == '1';
@@ -1075,7 +1153,7 @@ class BillRequestController extends Controller
                 'vendor_name'           => $request->vendor_name,
                 'vendor_invoice_number' => $request->vendor_invoice_number,
                 'account_number'        => $request->account_number,
-                'description'           => $request->note,
+                'description'           => $savedDescription,
                 'invoice_date'          => $request->bill_date,
                 'due_date'              => $request->due_date,
                 'period_offset'         => $periodOffset,
@@ -1185,7 +1263,7 @@ class BillRequestController extends Controller
                     \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'),
                     $companyName,
                     $request->vendor_name,
-                    "  ↳ [Item] " . $namaItemCustom . $infoTambahan,
+                    "  ↳ [Item] " . $namaItemCustom . " (Periode: " . $periodeTagihan . ")" . $infoTambahan,
                     $categoryName,
                     $dppSheet,
                     $savedItem->tax_amount,
@@ -1279,7 +1357,7 @@ class BillRequestController extends Controller
             // ==========================================
             $grandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
 
-            // 🔥 Cek Pajak & Diskon Global dari Form
+            // Cek Pajak & Diskon Global dari Form
             $globalTaxValue = (float)$request->input('global_tax_value', 0);
             $globalTaxType = $request->input('global_tax_type', 'PERCENT');
             $globalTaxLabel = "";
@@ -1330,7 +1408,7 @@ class BillRequestController extends Controller
             // 6. MEMBUAT BARIS INDUK GOOGLE SHEET (PARENT)
             // ==========================================
             $judulParent = "⭐ GRAND TOTAL" . $globalTaxLabel . $globalDiscLabel;
-            $catatanParent = trim(($request->note ?? '') . " (Periode: " . $periodeTagihan . ")");
+            $catatanParent = trim(($cleanNote !== '' ? $cleanNote . ' ' : '') . "(Periode: " . $periodeTagihan . ")");
 
             $parentRow = [
                 \Carbon\Carbon::parse($request->bill_date)->format('d-M-Y'),
@@ -1386,9 +1464,9 @@ class BillRequestController extends Controller
             }
 
             // ==========================================
-            // 🔥 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI) 🔥
+            // 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI)
             // ==========================================
-            $this->logHistory($bill, 'UPDATED', "Merevisi dokumen Opex. Total Baru: {$currency} " . number_format($grandTotal, 0, ',', '.'));
+            $this->logHistory($bill, 'UPDATED', "Merevisi dokumen Opex (Periode: {$periodeTagihan}). Total Baru: {$currency} " . number_format($grandTotal, 0, ',', '.'));
 
             // Hapus workflow lama
             \App\Models\DocumentApproval::where('document_id', $bill->id)->whereIn('document_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])->delete();
@@ -1448,9 +1526,6 @@ class BillRequestController extends Controller
             // ==========================================
             // 10. PICU GENERATOR JIKA BACKDATE & RECURRING
             // ==========================================
-            // if ($isRecurring && $nextGenDate && \Carbon\Carbon::parse($nextGenDate)->lte(now()->startOfDay())) {
-            //     \Artisan::call('bills:generate-recurring');
-            // }
             if ($isRecurring && $nextGenDate && \Carbon\Carbon::parse($nextGenDate)->lte(now()->startOfDay())) {
                 \Artisan::queue('bills:generate-recurring');
             }
@@ -2109,7 +2184,7 @@ class BillRequestController extends Controller
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('bills.pdf_bpr_manual', compact('bill'))->setPaper('a4', 'portrait');
         return $pdf->stream('BPR_Manual_' . str_replace('/', '_', $bill->bill_number) . '.pdf');
     }
-    
+
 
     public function printBprDigital($slug) {
         $bill = \App\Models\BillRequest::with(['items.item', 'user.department', 'company', 'documentApprovals.role', 'documentApprovals.user'])

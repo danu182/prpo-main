@@ -89,6 +89,9 @@ class BprPrintService
     /**
      * Mapper 1: Dari Tagihan OPEX (BillRequest)
      */
+    /**
+     * Mapper 1: Dari Tagihan OPEX (BillRequest)
+     */
     private static function mapFromOpex(string $billNumber): array
     {
         $bill = BillRequest::with([
@@ -162,15 +165,28 @@ class BprPrintService
             'amount' => (float) $d->amount,
         ])->toArray();
 
+        // Ekstrak label periode dari description [Periode: ...] dan bersihkan catatan
+        $rawDesc     = (string) ($bill->description ?? '');
+        $periodLabel = null;
+
+        if (preg_match('/\[Periode:\s*([^\]]+)\]/i', $rawDesc, $matches)) {
+            $periodLabel = trim($matches[1]);
+        } elseif ($bill->invoice_date) {
+            // Fallback untuk data tagihan lama
+            $periodLabel = \Carbon\Carbon::parse($bill->invoice_date)
+                ->addMonths($bill->period_offset ?? 0)
+                ->translatedFormat('F Y');
+        }
+
+        $cleanNotes = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawDesc));
+
         return [
             'module_label'     => 'OPERATIONAL EXPENSE (OPEX)',
             'doc_number'       => $bill->bill_number,
             'doc_date'         => $bill->invoice_date,
             'due_date'         => $bill->due_date,
             'created_at'       => $bill->created_at,
-            'period_label'     => $bill->invoice_date
-                ? \Carbon\Carbon::parse($bill->invoice_date)->addMonths($bill->period_offset ?? 0)->translatedFormat('F Y')
-                : null,
+            'period_label'     => $periodLabel,
             'vendor_invoice'   => $bill->vendor_invoice_number,
             'account_number'   => $bill->account_number,
             'company'          => $bill->company,
@@ -178,7 +194,7 @@ class BprPrintService
             'vendor_sub_name'  => null,
             'currency'         => $bill->currency ?? 'IDR',
             'title'            => $bill->title,
-            'notes'            => $bill->description,
+            'notes'            => $cleanNotes !== '' ? $cleanNotes : null,
             'creator'          => $bill->user,
             'status_name'      => optional($bill->status)->name ?? 'PENDING',
             'status_slug'      => strtolower(optional($bill->status)->slug ?? 'pending'),
