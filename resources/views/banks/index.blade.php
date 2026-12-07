@@ -98,7 +98,6 @@
                     </tr>
                 </thead>
                 <tbody>
-
                     @forelse($banks as $bank)
                     @php
                         $totalPayments = ($bank->vendor_payments_count ?? 0) + ($bank->bill_payments_count ?? 0);
@@ -121,43 +120,36 @@
                                 <span class="text-muted small fst-italic">Belum digunakan</span>
                             @endif
                         </td>
+                        <td class="py-3 text-center">
+                            @if($bank->is_active)
+                                <span class="px-3 border badge bg-success-subtle text-success border-success-subtle rounded-pill">Aktif</span>
+                            @else
+                                <span class="px-3 border badge bg-secondary-subtle text-secondary border-secondary-subtle rounded-pill">Non-Aktif</span>
+                            @endif
+                        </td>
+                        <td class="py-3 pe-4 text-end text-nowrap">
+                            <button type="button" class="px-3 shadow-sm btn btn-sm btn-outline-primary rounded-pill fw-bold me-1" data-bs-toggle="modal" data-bs-target="#modalEditBank{{ $bank->id }}">
+                                <i class="bi bi-pencil-fill me-1"></i> Edit
+                            </button>
 
-                    {{-- MODAL EDIT BANK --}}
-                    <div class="modal fade" id="modalEditBank{{ $bank->id }}" tabindex="-1">
-                        <div class="modal-dialog modal-dialog-centered">
-                            <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
-                                <form action="{{ route('banks.update', $bank->id) }}" method="POST">
-                                    @csrf
-                                    @method('PUT')
-                                    <div class="py-3 text-white border-0 modal-header bg-primary">
-                                        <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Edit Data Bank</h5>
-                                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                                    </div>
-                                    <div class="p-4 modal-body bg-light text-start">
-                                        <div class="mb-3">
-                                            <label class="form-label fw-bold small text-muted">Kode Bank <span class="text-danger">*</span></label>
-                                            <input type="text" name="code" class="shadow-sm form-control text-uppercase fw-bold" maxlength="20" value="{{ $bank->code }}" required>
-                                        </div>
-                                        <div class="mb-3">
-                                            <label class="form-label fw-bold small text-muted">Nama Lengkap Bank <span class="text-danger">*</span></label>
-                                            <input type="text" name="name" class="shadow-sm form-control fw-semibold" value="{{ $bank->name }}" required>
-                                        </div>
-                                        <div class="mb-0">
-                                            <label class="form-label fw-bold small text-muted">Status</label>
-                                            <select name="is_active" class="shadow-sm form-select">
-                                                <option value="1" {{ $bank->is_active ? 'selected' : '' }}>🟢 Aktif</option>
-                                                <option value="0" {{ !$bank->is_active ? 'selected' : '' }}>🔴 Non-Aktif</option>
-                                            </select>
-                                        </div>
-                                    </div>
-                                    <div class="p-3 bg-white modal-footer border-top">
-                                        <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
-                                        <button type="submit" class="px-4 text-white shadow-sm btn btn-primary rounded-pill fw-bold">Simpan Perubahan</button>
-                                    </div>
-                                </form>
-                            </div>
-                        </div>
-                    </div>
+                            @if($isUsed)
+                                <button type="button"
+                                    class="px-3 border btn btn-sm btn-light text-muted rounded-pill fw-bold"
+                                    disabled
+                                    title="Tidak dapat dihapus karena sudah digunakan pada {{ $totalPayments }} pembayaran">
+                                    <i class="bi bi-lock-fill"></i>
+                                </button>
+                            @else
+                                <button type="button"
+                                    class="px-3 shadow-sm btn btn-sm btn-outline-danger rounded-pill fw-bold btn-delete-bank"
+                                    data-url="{{ route('banks.destroy', $bank->id) }}"
+                                    data-bankname="{{ $bank->code }} - {{ $bank->name }}"
+                                    title="Hapus Bank">
+                                    <i class="bi bi-trash-fill"></i>
+                                </button>
+                            @endif
+                        </td>
+                    </tr>
                     @empty
                     <tr>
                         <td colspan="5" class="py-5 text-center text-muted">
@@ -182,6 +174,45 @@
         @endif
     </div>
 </div>
+
+{{-- MODAL EDIT BANK (Diletakkan di luar <table> agar struktur HTML valid) --}}
+@foreach($banks as $bank)
+<div class="modal fade" id="modalEditBank{{ $bank->id }}" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
+            <form action="{{ route('banks.update', $bank->id) }}" method="POST">
+                @csrf
+                @method('PUT')
+                <div class="py-3 text-white border-0 modal-header bg-primary">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Edit Data Bank</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="p-4 modal-body bg-light text-start">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-muted">Kode Bank <span class="text-danger">*</span></label>
+                        <input type="text" name="code" class="shadow-sm form-control text-uppercase fw-bold" maxlength="20" value="{{ $bank->code }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-muted">Nama Lengkap Bank <span class="text-danger">*</span></label>
+                        <input type="text" name="name" class="shadow-sm form-control fw-semibold" value="{{ $bank->name }}" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label fw-bold small text-muted">Status</label>
+                        <select name="is_active" class="shadow-sm form-select">
+                            <option value="1" {{ $bank->is_active ? 'selected' : '' }}>🟢 Aktif</option>
+                            <option value="0" {{ !$bank->is_active ? 'selected' : '' }}>🔴 Non-Aktif</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="p-3 bg-white modal-footer border-top">
+                    <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 text-white shadow-sm btn btn-primary rounded-pill fw-bold">Simpan Perubahan</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endforeach
 
 {{-- MODAL TAMBAH BANK BARU --}}
 <div class="modal fade" id="modalAddBank" tabindex="-1">

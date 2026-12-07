@@ -663,5 +663,25 @@ Route::prefix('admin/backups')->name('admin.backups.')->middleware(['auth'])->gr
 Route::resource('banks', \App\Http\Controllers\BankController::class)->except(['create', 'show', 'edit']);
 
 
+Route::resource('payment-methods', \App\Http\Controllers\PaymentMethodController::class)->except(['create', 'show', 'edit']);
+
+Route::resource('payment-terms', \App\Http\Controllers\PaymentTermController::class)->except(['create', 'show', 'edit']);
+
+
+Route::resource('currencies', \App\Http\Controllers\CurrencyController::class)->except(['create', 'show', 'edit']);
+Route::resource('taxes', \App\Http\Controllers\TaxController::class)->except(['create', 'show', 'edit']);
+
+Route::resource('charge-types', \App\Http\Controllers\ChargeTypeController::class)->except(['create', 'show', 'edit']);
+Route::resource('discount-types', \App\Http\Controllers\DiscountTypeController::class)->except(['create', 'show', 'edit']);
+Route::resource('job-titles', \App\Http\Controllers\JobTitleController::class)->except(['create', 'show', 'edit']);
+Route::resource('acquisition-types', \App\Http\Controllers\AcquisitionTypeController::class)->except(['create', 'show', 'edit']);
+
+Route::resource('item-types', \App\Http\Controllers\ItemTypeController::class)->except(['create', 'show', 'edit']);
+Route::resource('item-conditions', \App\Http\Controllers\ItemConditionController::class)->except(['create', 'show', 'edit']);
+Route::resource('return-reasons', \App\Http\Controllers\ReturnReasonController::class)->except(['create', 'show', 'edit']);
+
+Route::resource('system-settings', \App\Http\Controllers\SystemSettingController::class)->except(['create', 'show', 'edit']);
+Route::resource('statuses', \App\Http\Controllers\StatusController::class)->except(['create', 'show', 'edit']);
+
 // Load Route Authentication (Login, Register, Logout)
 require __DIR__.'/auth.php';

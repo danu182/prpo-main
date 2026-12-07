@@ -12,6 +12,10 @@ class Status extends Model
 
     protected $fillable = ['type', 'name', 'slug', 'color', 'sequence'];
 
+    protected $casts = [
+        'sequence' => 'integer',
+    ];
+
     // Scope untuk mempermudah pemanggilan
     public function scopePo($query)
     {

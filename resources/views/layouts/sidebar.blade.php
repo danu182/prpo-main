@@ -14,53 +14,129 @@
             <i class="bi bi-grid-1x2-fill menu-icon text-primary"></i> <span class="menu-text">Overview</span>
         </a>
 
-        {{-- 2. MASTER DATA --}}
+        {{-- 2. MASTER DATA (TERKELOMPOK & RINGKAS) --}}
         @can('menu_master_data')
+        @php
+            $itemLogistikRoutes = ['items.*', 'item-types.*', 'categories.*', 'uoms.*', 'warehouses.*', 'item-conditions.*', 'return-reasons.*'];
+            $asetOrgRoutes      = ['asset-categories.*', 'acquisition-types.*', 'companies.*', 'departments.*', 'job-titles.*'];
+            $keuanganRoutes     = ['vendors.*', 'banks.*', 'payment-methods.*', 'payment-terms.*', 'currencies.*', 'taxes.*', 'charge-types.*', 'discount-types.*'];
+
+            $isItemLogistikActive = request()->routeIs(...$itemLogistikRoutes) || request()->is('categories*');
+            $isAsetOrgActive      = request()->routeIs(...$asetOrgRoutes);
+            $isKeuanganActive     = request()->routeIs(...$keuanganRoutes);
+            $isMasterActive       = $isItemLogistikActive || $isAsetOrgActive || $isKeuanganActive;
+        @endphp
+
+        <style>
+            /* Merapikan jarak sub-menu agar lebih padat & enak dipindai */
+            #menuMaster .master-group-btn {
+                font-size: 0.82rem;
+                font-weight: 700;
+                color: #475569;
+                padding: 7px 14px 7px 26px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                text-decoration: none;
+                border-radius: 8px;
+                margin: 2px 8px;
+                transition: all 0.15s ease;
+            }
+            #menuMaster .master-group-btn:hover,
+            #menuMaster .master-group-btn.active-group {
+                background-color: rgba(13, 110, 253, 0.08);
+                color: #0d6efd;
+            }
+            #menuMaster .master-sub-item {
+                padding: 5px 14px 5px 40px !important;
+                font-size: 0.82rem !important;
+                line-height: 1.35;
+            }
+        </style>
+
         <div class="sidebar-dropdown">
-            <a href="#menuMaster" class="sidebar-link {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'true' : 'false' }}">
+            <a href="#menuMaster" class="sidebar-link {{ $isMasterActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isMasterActive ? 'true' : 'false' }}">
                 <i class="bi bi-database-fill menu-icon text-info"></i> <span class="menu-text">Master Data</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('companies.*', 'vendors.*', 'warehouses.*', 'items.*', 'categories.*', 'uoms.*', 'asset-categories.*', 'departments.*', 'banks.*') ? 'show' : '' }}" id="menuMaster">
 
-                @can('view_items')
-                    <a href="{{ route('items.index') }}" class="sidebar-sublink {{ request()->routeIs('items.*') ? 'active' : '' }}">Master Barang & Jasa</a>
-                    <a href="{{ url('/categories') }}" class="sidebar-sublink {{ request()->is('categories*') ? 'active' : '' }}">Master Kategori</a>
-                @endcan
+            <div class="collapse {{ $isMasterActive ? 'show' : '' }}" id="menuMaster">
 
-                @can('view_inventory')
-                    <a href="{{ route('uoms.index') }}" class="sidebar-sublink {{ request()->routeIs('uoms.*') ? 'active' : '' }}">Master Satuan (UOM)</a>
-                    <a href="{{ route('warehouses.index') }}" class="sidebar-sublink {{ request()->routeIs('warehouses.*') ? 'active' : '' }}">Master Gudang</a>
-                @endcan
-
-                @can('view_assets_master')
-                    <a href="{{ route('asset-categories.index') }}" class="sidebar-sublink {{ request()->routeIs('asset-categories.*') ? 'active' : '' }}">Master Kategori Aset</a>
-                @endcan
-
-                @can('view_companies')
-                    <a href="{{ route('companies.index') }}" class="sidebar-sublink {{ request()->routeIs('companies.*') ? 'active' : '' }}">Master Perusahaan (PT)</a>
-                    <a href="{{ route('departments.index') }}" class="sidebar-sublink {{ request()->routeIs('departments.*') ? 'active' : '' }}">Master Departemen</a>
-                @endcan
-
-                @can('view_vendors')
-                    <a href="{{ route('vendors.index') }}" class="sidebar-sublink {{ request()->routeIs('vendors.*') ? 'active' : '' }}">Master Vendor / Supplier</a>
-                @endcan
-
-                @canany(['view_vendors', 'view_payments', 'view_companies'])
-                    <a href="{{ route('banks.index') }}" class="sidebar-sublink {{ request()->routeIs('banks.*') ? 'active' : '' }}">Master Bank</a>
+                {{-- GRUP 1: BARANG & GUDANG --}}
+                @canany(['view_items', 'view_inventory'])
+                    <a href="#subMasterBarang" class="master-group-btn {{ $isItemLogistikActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isItemLogistikActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-box-seam me-2 text-primary"></i>Barang &amp; Gudang</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isItemLogistikActive ? 'show' : '' }}" id="subMasterBarang">
+                        @can('view_items')
+                            <a href="{{ route('items.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('items.*') ? 'active' : '' }}">Barang &amp; Jasa</a>
+                            <a href="{{ route('item-types.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('item-types.*') ? 'active' : '' }}">Tipe Item</a>
+                            <a href="{{ url('/categories') }}" class="sidebar-sublink master-sub-item {{ request()->is('categories*') ? 'active' : '' }}">Kategori Barang</a>
+                        @endcan
+                        @can('view_inventory')
+                            <a href="{{ route('uoms.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('uoms.*') ? 'active' : '' }}">Satuan (UOM)</a>
+                            <a href="{{ route('warehouses.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('warehouses.*') ? 'active' : '' }}">Gudang</a>
+                            <a href="{{ route('item-conditions.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('item-conditions.*') ? 'active' : '' }}">Kondisi Barang</a>
+                            <a href="{{ route('return-reasons.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('return-reasons.*') ? 'active' : '' }}">Alasan Retur</a>
+                        @endcan
+                    </div>
                 @endcanany
+
+                {{-- GRUP 2: ASET & ORGANISASI --}}
+                @canany(['view_assets_master', 'view_companies'])
+                    <a href="#subMasterOrg" class="master-group-btn {{ $isAsetOrgActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isAsetOrgActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-building me-2 text-success"></i>Aset &amp; Organisasi</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isAsetOrgActive ? 'show' : '' }}" id="subMasterOrg">
+                        @can('view_assets_master')
+                            <a href="{{ route('asset-categories.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('asset-categories.*') ? 'active' : '' }}">Kategori Aset</a>
+                            <a href="{{ route('acquisition-types.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('acquisition-types.*') ? 'active' : '' }}">Perolehan Aset</a>
+                        @endcan
+                        @can('view_companies')
+                            <a href="{{ route('companies.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('companies.*') ? 'active' : '' }}">Perusahaan (PT)</a>
+                            <a href="{{ route('departments.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('departments.*') ? 'active' : '' }}">Departemen</a>
+                            <a href="{{ route('job-titles.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('job-titles.*') ? 'active' : '' }}">Jabatan</a>
+                        @endcan
+                    </div>
+                @endcanany
+
+                {{-- GRUP 3: VENDOR & KEUANGAN --}}
+                @canany(['view_vendors', 'view_payments', 'view_companies'])
+                    <a href="#subMasterFinance" class="master-group-btn {{ $isKeuanganActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isKeuanganActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-cash-coin me-2 text-warning"></i>Vendor &amp; Keuangan</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isKeuanganActive ? 'show' : '' }}" id="subMasterFinance">
+                        @can('view_vendors')
+                            <a href="{{ route('vendors.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('vendors.*') ? 'active' : '' }}">Vendor / Supplier</a>
+                        @endcan
+                        <a href="{{ route('banks.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('banks.*') ? 'active' : '' }}">Bank</a>
+                        <a href="{{ route('payment-methods.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('payment-methods.*') ? 'active' : '' }}">Metode Bayar</a>
+                        <a href="{{ route('payment-terms.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('payment-terms.*') ? 'active' : '' }}">Termin (TOP)</a>
+                        <a href="{{ route('currencies.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('currencies.*') ? 'active' : '' }}">Mata Uang</a>
+                        <a href="{{ route('taxes.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('taxes.*') ? 'active' : '' }}">Tarif Pajak</a>
+                        <a href="{{ route('charge-types.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('charge-types.*') ? 'active' : '' }}">Jenis Biaya</a>
+                        <a href="{{ route('discount-types.index') }}" class="sidebar-sublink master-sub-item {{ request()->routeIs('discount-types.*') ? 'active' : '' }}">Jenis Potongan</a>
+                    </div>
+                @endcanany
+
             </div>
         </div>
         @endcan
 
-        <div class="sidebar-heading">Procurement & Logistik</div>
+        <div class="sidebar-heading">Procurement &amp; Logistik</div>
 
         {{-- 3. PURCHASING --}}
         @can('menu_purchasing')
+        @php
+            $isPurchasingActive = request()->routeIs('pr.*', 'po.*', 'inventory.purchase-history', 'inventory.price-analysis');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuPurchasing" class="sidebar-link {{ request()->routeIs('pr.*', 'po.*', 'inventory.purchase-history', 'inventory.price-analysis') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('pr.*', 'po.*', 'inventory.purchase-history', 'inventory.price-analysis') ? 'true' : 'false' }}">
+            <a href="#menuPurchasing" class="sidebar-link {{ $isPurchasingActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isPurchasingActive ? 'true' : 'false' }}">
                 <i class="bi bi-cart-fill menu-icon text-success"></i> <span class="menu-text">Purchasing</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('pr.*', 'po.*', 'inventory.purchase-history', 'inventory.price-analysis') ? 'show' : '' }}" id="menuPurchasing">
+            <div class="collapse {{ $isPurchasingActive ? 'show' : '' }}" id="menuPurchasing">
                 @can('view_pr')
                     <a href="{{ route('pr.index') }}" class="sidebar-sublink {{ request()->routeIs('pr.*') ? 'active' : '' }}">Purchase Requisitions</a>
                 @endcan
@@ -84,11 +160,14 @@
 
         {{-- 5. WAREHOUSE & INVENTORY --}}
         @can('menu_warehouse')
+        @php
+            $isWarehouseActive = request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of', 'rtv.*');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuWarehouse" class="sidebar-link {{ request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of', 'rtv.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of', 'rtv.*') ? 'true' : 'false' }}">
+            <a href="#menuWarehouse" class="sidebar-link {{ $isWarehouseActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isWarehouseActive ? 'true' : 'false' }}">
                 <i class="bi bi-houses-fill menu-icon text-warning"></i> <span class="menu-text">Warehouse</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of', 'rtv.*') ? 'show' : '' }}" id="menuWarehouse">
+            <div class="collapse {{ $isWarehouseActive ? 'show' : '' }}" id="menuWarehouse">
                 @can('view_inventory')
                     <a href="{{ route('inventory.index') }}" class="sidebar-sublink {{ request()->routeIs('inventory.index') ? 'active' : '' }}">Ringkasan Stok Barang</a>
                     <a href="{{ route('inventory.stock-as-of') }}" class="sidebar-sublink {{ request()->routeIs('inventory.stock-as-of') ? 'active' : '' }}">Laporan Mutasi Stok (Qty)</a>
@@ -100,7 +179,7 @@
                     <a href="{{ route('rtv.index') }}" class="sidebar-sublink {{ request()->routeIs('rtv.*') ? 'active' : '' }}">Retur ke Vendor (RTV)</a>
                     <a href="{{ route('employee-inventories.index') }}" class="sidebar-sublink {{ request()->routeIs('employee-inventories.*') ? 'active' : '' }}">Inventaris Karyawan</a>
                     <a href="{{ route('stock-adjustments.index') }}" class="sidebar-sublink {{ request()->routeIs('stock-adjustments.*') ? 'active' : '' }}">Penyesuaian Stok</a>
-                    <a href="{{ route('stock-opnames.index') }}" class="sidebar-sublink {{ request()->routeIs('stock-opnames.*') ? 'active' : '' }}">Audit & Stock Opname</a>
+                    <a href="{{ route('stock-opnames.index') }}" class="sidebar-sublink {{ request()->routeIs('stock-opnames.*') ? 'active' : '' }}">Audit &amp; Stock Opname</a>
                 @endcan
             </div>
         </div>
@@ -108,35 +187,41 @@
 
         {{-- 6. FIXED ASSETS --}}
         @can('menu_assets')
+        @php
+            $isAssetsActive = request()->routeIs('fixed-assets.*', 'asset-capitalizations.*', 'assets.*');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuAssets" class="sidebar-link {{ request()->routeIs('fixed-assets.*', 'asset-capitalizations.*', 'assets.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('fixed-assets.*', 'asset-capitalizations.*', 'assets.*') ? 'true' : 'false' }}">
+            <a href="#menuAssets" class="sidebar-link {{ $isAssetsActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isAssetsActive ? 'true' : 'false' }}">
                 <i class="bi bi-building-fill-gear menu-icon text-danger"></i> <span class="menu-text">Fixed Assets</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('fixed-assets.*', 'asset-capitalizations.*', 'assets.*') ? 'show' : '' }}" id="menuAssets">
+            <div class="collapse {{ $isAssetsActive ? 'show' : '' }}" id="menuAssets">
                 @can('view_assets')
                     <a href="{{ route('fixed-assets.analytics') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.analytics') ? 'active' : '' }}">Dashboard Analisa Aset</a>
                     <a href="{{ route('fixed-assets.master_list') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.master_list') ? 'active' : '' }}">Master Data Aset Aktif</a>
                     <a href="{{ route('fixed-assets.employee_matrix') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.employee_matrix') ? 'active' : '' }}">Matriks Aset Karyawan</a>
-                    <a href="{{ route('fixed-assets.transactions') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.transactions') ? 'active' : '' }}">Transaksi & Retur Aset</a>
-                    <a href="{{ route('fixed-assets.upgrades.index') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.upgrades.*') ? 'active' : '' }}">Upgrade & Part Aset</a>
+                    <a href="{{ route('fixed-assets.transactions') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.transactions') ? 'active' : '' }}">Transaksi &amp; Retur Aset</a>
+                    <a href="{{ route('fixed-assets.upgrades.index') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.upgrades.*') ? 'active' : '' }}">Upgrade &amp; Part Aset</a>
                     <a href="{{ route('asset-capitalizations.index') }}" class="sidebar-sublink {{ request()->routeIs('asset-capitalizations.*') ? 'active' : '' }}">Pengakuan Aset</a>
                     <a href="{{ route('fixed-assets.index') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.index') ? 'active' : '' }}">Registrasi / Import Aset</a>
-                    <a href="{{ route('fixed-assets.import_history') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.import_history') ? 'active' : '' }}">Riwayat Import & Label QR</a>
+                    <a href="{{ route('fixed-assets.import_history') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.import_history') ? 'active' : '' }}">Riwayat Import &amp; Label QR</a>
                     <a href="{{ route('fixed-assets.hibah_history') }}" class="sidebar-sublink {{ request()->routeIs('fixed-assets.hibah_history') ? 'active' : '' }}">Riwayat Hibah Aset</a>
                 @endcan
             </div>
         </div>
         @endcan
 
-        <div class="sidebar-heading">Keuangan & Sistem</div>
+        <div class="sidebar-heading">Keuangan &amp; Sistem</div>
 
         {{-- 7. FINANCE --}}
         @can('menu_finance')
+        @php
+            $isFinanceActive = request()->routeIs('payments.*', 'vendor-invoices.*', 'bills.*', 'inventory.valuation');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuFinance" class="sidebar-link {{ request()->routeIs('payments.*', 'vendor-invoices.*', 'bills.*', 'inventory.valuation') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('payments.*', 'vendor-invoices.*', 'bills.*', 'inventory.valuation') ? 'true' : 'false' }}">
+            <a href="#menuFinance" class="sidebar-link {{ $isFinanceActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isFinanceActive ? 'true' : 'false' }}">
                 <i class="bi bi-wallet-fill menu-icon text-success"></i> <span class="menu-text">Finance</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('payments.*', 'vendor-invoices.*', 'bills.*', 'inventory.valuation') ? 'show' : '' }}" id="menuFinance">
+            <div class="collapse {{ $isFinanceActive ? 'show' : '' }}" id="menuFinance">
                 @can('view_invoices')
                     <a href="{{ route('vendor-invoices.index') }}" class="sidebar-sublink {{ request()->routeIs('vendor-invoices.*') ? 'active' : '' }}">Tagihan Vendor (A/P)</a>
                 @endcan
@@ -148,7 +233,7 @@
                     <a href="{{ route('payments.index') }}" class="sidebar-sublink {{ request()->routeIs('payments.*') ? 'active' : '' }}">Proses Pembayaran</a>
                 @endcan
                 @can('view_inventory_valuation')
-                    <a href="{{ route('inventory.valuation') }}" class="sidebar-sublink {{ request()->routeIs('inventory.valuation') ? 'active' : '' }}">Valuasi Stok (Qty & Rp)</a>
+                    <a href="{{ route('inventory.valuation') }}" class="sidebar-sublink {{ request()->routeIs('inventory.valuation') ? 'active' : '' }}">Valuasi Stok (Qty &amp; Rp)</a>
                 @endcan
             </div>
         </div>
@@ -156,11 +241,14 @@
 
         {{-- 8. REPORT CENTER --}}
         @can('menu_reports')
+        @php
+            $isReportActive = request()->routeIs('reports.*');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuReport" class="sidebar-link {{ request()->routeIs('reports.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('reports.*') ? 'true' : 'false' }}">
+            <a href="#menuReport" class="sidebar-link {{ $isReportActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isReportActive ? 'true' : 'false' }}">
                 <i class="bi bi-pie-chart-fill menu-icon text-primary"></i> <span class="menu-text">Laporan</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('reports.*') ? 'show' : '' }}" id="menuReport">
+            <div class="collapse {{ $isReportActive ? 'show' : '' }}" id="menuReport">
                 @can('view_reports')
                     <a href="{{ route('reports.finance') }}" class="sidebar-sublink {{ request()->routeIs('reports.finance') ? 'active' : '' }}">Laporan Keuangan</a>
                     <a href="{{ route('reports.inventory-valuation') }}" class="sidebar-sublink {{ request()->routeIs('reports.inventory-valuation') ? 'active' : '' }}">Valuasi Rata-Rata (WACC)</a>
@@ -172,20 +260,26 @@
 
         {{-- 9. SETTINGS --}}
         @can('menu_settings')
+        @php
+            $isSettingsActive = request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'statuses.*', 'system-settings.*', 'admin.backups.*');
+        @endphp
         <div class="sidebar-dropdown">
-            <a href="#menuSettings" class="sidebar-link {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'true' : 'false' }}">
+            <a href="#menuSettings" class="sidebar-link {{ $isSettingsActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isSettingsActive ? 'true' : 'false' }}">
                 <i class="bi bi-gear-fill menu-icon text-secondary"></i> <span class="menu-text">Pengaturan</span> <i class="bi bi-chevron-down dropdown-chevron"></i>
             </a>
-            <div class="collapse {{ request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'admin.backups.*') ? 'show' : '' }}" id="menuSettings">
+            <div class="collapse {{ $isSettingsActive ? 'show' : '' }}" id="menuSettings">
                 @can('manage_roles')
                     <a href="{{ route('users.index') }}" class="sidebar-sublink {{ request()->routeIs('users.*') ? 'active' : '' }}">User Management</a>
-                    <a href="{{ route('roles.index') }}" class="sidebar-sublink {{ request()->routeIs('roles.*') ? 'active' : '' }}">Role & Permissions</a>
+                    <a href="{{ route('roles.index') }}" class="sidebar-sublink {{ request()->routeIs('roles.*') ? 'active' : '' }}">Role &amp; Permissions</a>
                     <a href="{{ route('workflows.index') }}" class="sidebar-sublink {{ request()->routeIs('workflows.*') ? 'active' : '' }}">Workflows Approval</a>
                     <a href="{{ route('document-types.index') }}" class="sidebar-sublink {{ request()->routeIs('document-types.*') ? 'active' : '' }}">Document Types</a>
+                    <a href="{{ route('statuses.index') }}" class="sidebar-sublink {{ request()->routeIs('statuses.*') ? 'active' : '' }}">Master Status Dokumen</a>
+                    <a href="{{ route('system-settings.index') }}" class="sidebar-sublink {{ request()->routeIs('system-settings.*') ? 'active' : '' }}">System Settings</a>
                     <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">Monitoring Backup</a>
                 @endcan
             </div>
         </div>
         @endcan
+
     </div>
 </aside>
