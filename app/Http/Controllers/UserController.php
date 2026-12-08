@@ -406,11 +406,11 @@ class UserController extends Controller
                     'department_id'           => !empty($row['department_id']) ? $row['department_id'] : null,
                     'job_title'               => !empty($row['job_title']) ? $row['job_title'] : 'Staff',
                     'is_active'               => 1,
-                    'email_notif_enabled'     => true,
+                    'email_notif_enabled'     => false,
                     'email_notif_preferences' => [
-                        'notify_as_approver'  => true,
-                        'notify_as_requester' => true,
-                        'modules'             => $defaultModules,
+                        'notify_as_approver'  => false,
+                        'notify_as_requester' => false,
+                        'modules'             => [],
                     ],
                 ]);
 

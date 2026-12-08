@@ -4,28 +4,27 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 
-use App\Models\Department as ModelsDepartment;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-// use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Spatie\Permission\Traits\HasRoles; // PENTING: Import Spatie
-
+use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable, HasRoles; // PENTING: Pakai Trait HasRoles
+    use HasFactory, Notifiable, HasRoles;
 
     protected $fillable = [
         'name',
         'email',
         'password',
-        'company_id', // Pastikan company_id ada di sini
+        'company_id',
         'job_title',
         'is_active',
         'department_id',
-        'avatar',      // <--- Tambahkan
-        'signature',   // <--- Tambahkan
+        'avatar',
+        'signature',
+        'email_notif_enabled',
+        'email_notif_preferences',
     ];
 
     protected $hidden = [
@@ -36,8 +35,11 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
-            'email_verified_at' => 'datetime',
-            'password' => 'hashed',
+            'email_verified_at'       => 'datetime',
+            'password'                => 'hashed',
+            'is_active'               => 'boolean',
+            'email_notif_enabled'     => 'boolean',
+            'email_notif_preferences' => 'array',
         ];
     }
 
@@ -47,7 +49,6 @@ class User extends Authenticatable
         return $this->belongsTo(Company::class);
     }
 
-
     /**
      * Relasi: Satu User memiliki/berada di satu Departemen (Divisi)
      */
@@ -55,7 +56,6 @@ class User extends Authenticatable
     {
         return $this->belongsTo(Department::class, 'department_id');
     }
-
 
     // 1. Relasi ke Gudang
     public function warehouses()
@@ -66,56 +66,41 @@ class User extends Authenticatable
     // 2. Fungsi Filter Akses Gudang (SUPER HELPER)
     public function getAccessibleWarehouseIds()
     {
-        // Daftar Role "Dewa" yang boleh akses SEMUA gudang (Bisa Anda sesuaikan)
         $superRoles = ['Super Admin', 'Finance', 'Manager', 'Direktur', 'Supervisor'];
 
         if ($this->hasAnyRole($superRoles)) {
-            // Jika dia Bos/Finance, berikan SEMUA ID Gudang yang ada di database
             return \App\Models\Warehouse::pluck('id')->toArray();
         }
 
-        // Jika dia Staff biasa / Orang Gudang, berikan HANYA ID Gudang yang di-assign kepadanya
         return $this->warehouses()->pluck('warehouses.id')->toArray();
     }
-
-
-    // Tambahkan di $casts pada User.php:
-    // 'email_notif_enabled'     => 'boolean',
-    // 'email_notif_preferences' => 'array',
 
     /**
      * Cek apakah user mengizinkan pengiriman email untuk modul & peran tertentu
      *
-     * @param string $documentClass (contoh: App\Models\BillRequest)
-     * @param string $roleContext   ('approver' atau 'requester')
+     * @param string $modelClass (contoh: App\Models\BillRequest)
+     * @param string $role       ('approver' atau 'requester')
      */
-    public function wantsEmailNotification(string $documentClass, string $roleContext = 'approver'): bool
+    public function wantsEmailNotification(string $modelClass, string $role): bool
     {
-        if (empty($this->email) || !$this->email_notif_enabled) {
+        if (!$this->is_active || !$this->email_notif_enabled || empty($this->email)) {
             return false;
         }
 
-        $prefs = $this->email_notif_preferences;
-
-        // Jika user belum pernah mengatur preferensi, default-nya aktif untuk semua modul
-        if (empty($prefs) || !is_array($prefs)) {
-            return true;
-        }
-
-        if ($roleContext === 'approver' && isset($prefs['notify_as_approver']) && !$prefs['notify_as_approver']) {
+        // Lewati email dummy bawaan seeder
+        if (str_ends_with(strtolower($this->email), '@app.com') || str_ends_with(strtolower($this->email), '@example.com')) {
             return false;
         }
 
-        if ($roleContext === 'requester' && isset($prefs['notify_as_requester']) && !$prefs['notify_as_requester']) {
+        $prefs = is_array($this->email_notif_preferences) ? $this->email_notif_preferences : [];
+        $roleKey = $role === 'approver' ? 'notify_as_approver' : 'notify_as_requester';
+
+        // Default false jika belum dicentang
+        if (empty($prefs[$roleKey])) {
             return false;
         }
 
-        if (isset($prefs['modules']) && is_array($prefs['modules'])) {
-            return in_array($documentClass, $prefs['modules']);
-        }
-
-        return true;
+        $modules = $prefs['modules'] ?? [];
+        return in_array($modelClass, $modules);
     }
-
-
 }

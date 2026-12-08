@@ -134,7 +134,7 @@
     </div>
 
     {{-- TABEL USER --}}
-    <div class="overflow-hidden border-0 border-4 shadow-sm card border-top border-primary rounded-4">
+    <div class="overflow-hidden border-0 border-4 shadow-sm border-top border-primary card rounded-4">
         <div class="px-4 py-3 bg-white card-header border-bottom d-flex justify-content-between align-items-center">
             <span class="fw-bold text-dark">Daftar Pengguna Sistem</span>
             <span class="px-3 py-1 border badge bg-light text-secondary rounded-pill" id="userCountBadge">
@@ -387,7 +387,7 @@
                                         {{-- PREFERENSI NOTIFIKASI EMAIL --}}
                                         @php
                                             $uPrefs = $user->email_notif_preferences ?? [];
-                                            $selectedModules = $uPrefs['modules'] ?? $allDocClasses;
+                                            $selectedModules = $uPrefs['modules'] ?? [];
                                         @endphp
                                         <div class="p-3 bg-white border rounded shadow-sm border-primary-subtle">
                                             <div class="mb-2 d-flex justify-content-between align-items-center">
@@ -408,7 +408,7 @@
                                                     <div class="p-2 border rounded-3 bg-light">
                                                         <div class="mb-0 form-check">
                                                             <input class="form-check-input" type="checkbox" name="notify_as_approver" value="1" id="prefApprover_{{ $user->id }}"
-                                                                {{ ($uPrefs['notify_as_approver'] ?? true) ? 'checked' : '' }}>
+                                                                {{ ($uPrefs['notify_as_approver'] ?? false) ? 'checked' : '' }}>
                                                             <label class="form-check-label fw-bold text-dark small" for="prefApprover_{{ $user->id }}">
                                                                 Sebagai Approver
                                                             </label>
@@ -420,7 +420,7 @@
                                                     <div class="p-2 border rounded-3 bg-light">
                                                         <div class="mb-0 form-check">
                                                             <input class="form-check-input" type="checkbox" name="notify_as_requester" value="1" id="prefRequester_{{ $user->id }}"
-                                                                {{ ($uPrefs['notify_as_requester'] ?? true) ? 'checked' : '' }}>
+                                                                {{ ($uPrefs['notify_as_requester'] ?? false) ? 'checked' : '' }}>
                                                             <label class="form-check-label fw-bold text-dark small" for="prefRequester_{{ $user->id }}">
                                                                 Sebagai Pembuat Pengajuan
                                                             </label>

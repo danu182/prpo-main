@@ -256,6 +256,8 @@ class DepartmentAndUserSeeder extends Seeder
             if (in_array('sub_department', $userCols)) $userData['sub_department'] = ($subDept !== '-') ? $subDept : null;
             if (in_array('work_group', $userCols))     $userData['work_group']     = $grup;
             if (in_array('position', $userCols))       $userData['position']       = $generatedTitleName;
+            if (in_array('email_notif_enabled', $userCols))     $userData['email_notif_enabled']     = false;
+            if (in_array('email_notif_preferences', $userCols)) $userData['email_notif_preferences'] = null;
 
             // 5. Cari apakah user sudah pernah ada (agar tidak duplikat dan relasi aset tetap utuh)
             $existingUser = null;
