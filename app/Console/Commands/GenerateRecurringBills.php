@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Services\GoogleSheetService;
 use App\Services\DocumentNumberService;
+use App\Services\RoundingService;
 
 class GenerateRecurringBills extends Command
 {
@@ -18,20 +19,19 @@ class GenerateRecurringBills extends Command
     public function handle()
     {
         $startDate = $this->option('start');
-        $endDate = $this->option('end');
-        $today = Carbon::today()->toDateString();
+        $endDate   = $this->option('end');
+        $today     = Carbon::today()->toDateString();
 
-        // 🔥 LOGIKA TARGET TARIKH MAKSIMAL 🔥
+        // LOGIKA TARGET TARIKH MAKSIMAL
         if ($endDate) {
             $limitDate = Carbon::parse($endDate)->endOfDay();
         } elseif ($startDate) {
-            // Jika hanya start date diberikan, pastikan limit tidak mundur dari hari ini
             $limitDate = Carbon::parse(max($today, $startDate))->endOfDay();
         } else {
             $limitDate = Carbon::parse($today)->endOfDay();
         }
 
-        // Asas Query (Ambil semua tagihan induk yang aktif)
+        // Ambil semua tagihan induk yang aktif
         $query = BillRequest::with(['items.item', 'charges.chargeType', 'discounts.discountType', 'company', 'user'])
                     ->where('is_recurring', true)
                     ->whereNotNull('next_generation_date');
@@ -57,13 +57,12 @@ class GenerateRecurringBills extends Command
             return;
         }
 
-        $countSuccess = 0;
+        $countSuccess   = 0;
+        $roundingConfig = RoundingService::getConfig();
 
         foreach ($recurringBills as $masterBill) {
-            $loopCount = 0; // Pengaman agar tidak terjadi infinity loop jika interval rusak (max 60 bulan/5 tahun sekaligus)
+            $loopCount = 0; // Pengaman max 60 siklus sekaligus
 
-            // 🔥 KUNCI UTAMA: LOOPING "WHILE" 🔥
-            // Selagi tanggal tagihan berikutnya masih di bawah atau sama dengan Limit Date, terus Generate!
             while (Carbon::parse($masterBill->next_generation_date)->lte($limitDate) && $loopCount < 60) {
 
                 DB::beginTransaction();
@@ -74,28 +73,37 @@ class GenerateRecurringBills extends Command
                         $masterBill->next_generation_date
                     );
 
+                    // Warisi rounding_mode dari tagihan induk, atau fallback ke default system_settings
+                    $roundingMode = $masterBill->rounding_mode ?: $roundingConfig['default_mode'];
+
                     $newBill = $masterBill->replicate();
-                    $newBill->bill_number = $newBillNumber;
-                    $newBill->invoice_date = $masterBill->next_generation_date;
+                    $newBill->bill_number            = $newBillNumber;
+                    $newBill->invoice_date           = $masterBill->next_generation_date;
+                    $newBill->rounding_mode          = $roundingMode;
 
                     $daysToDue = Carbon::parse($masterBill->invoice_date)->diffInDays(Carbon::parse($masterBill->due_date));
                     $newBill->due_date = Carbon::parse($masterBill->next_generation_date)->addDays($daysToDue);
 
-                    $newBill->is_recurring = false;
-                    $newBill->recurring_interval = null;
-                    $newBill->recurring_period = null;
-                    $newBill->next_generation_date = null;
+                    $newBill->is_recurring           = false;
+                    $newBill->recurring_interval     = null;
+                    $newBill->recurring_period       = null;
+                    $newBill->next_generation_date   = null;
                     $newBill->current_approval_level = 0;
-                    $newBill->rejection_reason = null;
+                    $newBill->rejection_reason       = null;
 
-                    // 🔥 GANTI LOGIKA REPLACE BULAN PADA CATATAN GLOBAL 🔥
-                    // Gunakan period_offset untuk mencari nama bulan lama dan membuat nama bulan baru
-                    $oldMonthYear = Carbon::parse($masterBill->invoice_date)->addMonths((int)$masterBill->period_offset)->translatedFormat('F Y');
-                    $periodeBaru = Carbon::parse($newBill->invoice_date)->addMonths((int)$newBill->period_offset)->translatedFormat('F Y');
+                    // Perbarui label [Periode: ...] secara akurat untuk siklus baru
+                    $periodeBaru = Carbon::parse($newBill->invoice_date)
+                        ->addMonths((int) $masterBill->period_offset)
+                        ->translatedFormat('F Y');
 
-                    if (!empty($masterBill->description)) {
-                        $newBill->description = str_ireplace($oldMonthYear, $periodeBaru, $masterBill->description);
-                    }
+                    $cleanDesc = trim((string) preg_replace('/\[Periode:\s*[^\]]+\]/i', '', (string) ($masterBill->description ?? '')));
+                    $newBill->description = $cleanDesc !== ''
+                        ? "{$cleanDesc} [Periode: {$periodeBaru}]"
+                        : "[Periode: {$periodeBaru}]";
+
+                    // Hitung ulang grand total menggunakan RoundingService (mengikuti kelipatan step di database)
+                    $rawTotal = max(0, ((float) $masterBill->subtotal - (float) $masterBill->total_discount) + (float) $masterBill->total_tax + (float) $masterBill->total_charge);
+                    $newBill->amount = RoundingService::calculate($rawTotal, $roundingMode);
 
                     $newBill->save();
 
@@ -107,27 +115,35 @@ class GenerateRecurringBills extends Command
                         $newItem->save();
 
                         $infoTambahan = "";
-                        if ($newItem->discount_amount > 0) $infoTambahan .= (strtoupper($newItem->discount_type) === 'PERCENT') ? " (-Disc {$newItem->discount_value}%)" : " (-Diskon Rp" . number_format($newItem->discount_amount, 0, ',', '.') . ")";
-                        if ($newItem->tax_amount > 0) $infoTambahan .= (strtoupper($newItem->tax_type) === 'PERCENT') ? " (+PPN {$newItem->tax_value}%)" : " (+Pajak Rp" . number_format($newItem->tax_amount, 0, ',', '.') . ")";
+                        if ($newItem->discount_amount > 0) {
+                            $infoTambahan .= (strtoupper($newItem->discount_type) === 'PERCENT')
+                                ? " (-Disc {$newItem->discount_value}%)"
+                                : " (-Diskon Rp" . number_format($newItem->discount_amount, 0, ',', '.') . ")";
+                        }
+                        if ($newItem->tax_amount > 0) {
+                            $infoTambahan .= (strtoupper($newItem->tax_type) === 'PERCENT')
+                                ? " (+PPN {$newItem->tax_value}%)"
+                                : " (+Pajak Rp" . number_format($newItem->tax_amount, 0, ',', '.') . ")";
+                        }
 
-                        $dppSheet = $newItem->subtotal - $newItem->discount_amount;
+                        $dppSheet     = $newItem->subtotal - $newItem->discount_amount;
                         $categoryName = optional(optional($newItem->item)->category)->name ?? 'Lainnya';
 
                         $childRows[] = [
-                            \Carbon\Carbon::parse($newBill->invoice_date)->format('d-M-Y'), // A
-                            $companyName, // B
-                            $newBill->vendor_name, // C
-                            "  ↳ [Item] " . $newItem->name . $infoTambahan, // D
-                            $categoryName, // E
-                            $dppSheet, // F
-                            $newItem->tax_amount, // G
-                            $newItem->amount, // H
-                            $newBill->vendor_invoice_number ?? '-', // I
-                            $newBill->account_number ?? '-', // J
-                            $newBillNumber, // K
-                            $masterBill->user->name ?? 'System', // L
-                            '-',                          // 🔥 M: Keterangan BPR (Diberi strip)
-                            $newItem->description ?? '-'  // 🔥 N: Spesifikasi Detail
+                            Carbon::parse($newBill->invoice_date)->format('d-M-Y'),
+                            $companyName,
+                            $newBill->vendor_name,
+                            "  ↳ [Item] " . $newItem->name . " (Periode: " . $periodeBaru . ")" . $infoTambahan,
+                            $categoryName,
+                            $dppSheet,
+                            $newItem->tax_amount,
+                            $newItem->amount,
+                            $newBill->vendor_invoice_number ?? '-',
+                            $newBill->account_number ?? '-',
+                            $newBillNumber,
+                            $masterBill->user->name ?? 'System',
+                            '-',
+                            $newItem->description ?? '-'
                         ];
                     }
 
@@ -137,23 +153,23 @@ class GenerateRecurringBills extends Command
                         $newCharge->save();
 
                         $chargeName = optional($newCharge->chargeType)->name ?? 'Biaya Tambahan';
-                        $note = !empty($newCharge->note) ? ' (' . $newCharge->note . ')' : '';
+                        $note       = !empty($newCharge->note) ? ' (' . $newCharge->note . ')' : '';
 
                         $childRows[] = [
-                            \Carbon\Carbon::parse($newBill->invoice_date)->format('d-M-Y'), // A
-                            $companyName, // B
-                            $newBill->vendor_name, // C
-                            "  ↳ [+] " . $chargeName . $note, // D
-                            'Biaya Tambahan', // E
-                            $newCharge->amount, // F
-                            0, // G
-                            $newCharge->amount, // H
-                            $newBill->vendor_invoice_number ?? '-', // I
-                            $newBill->account_number ?? '-', // J
-                            $newBillNumber, // K
-                            $masterBill->user->name ?? 'System', // L
-                            '-', // M: Keterangan BPR
-                            $newCharge->note ?? '-' // N: Spesifikasi/Catatan Extra
+                            Carbon::parse($newBill->invoice_date)->format('d-M-Y'),
+                            $companyName,
+                            $newBill->vendor_name,
+                            "  ↳ [+] " . $chargeName . $note,
+                            'Biaya Tambahan',
+                            $newCharge->amount,
+                            0,
+                            $newCharge->amount,
+                            $newBill->vendor_invoice_number ?? '-',
+                            $newBill->account_number ?? '-',
+                            $newBillNumber,
+                            $masterBill->user->name ?? 'System',
+                            '-',
+                            $newCharge->note ?? '-'
                         ];
                     }
 
@@ -163,58 +179,89 @@ class GenerateRecurringBills extends Command
                         $newDiscount->save();
 
                         $discName = optional($newDiscount->discountType)->name ?? 'Potongan';
-                        $note = !empty($newDiscount->note) ? ' (' . $newDiscount->note . ')' : '';
+                        $note     = !empty($newDiscount->note) ? ' (' . $newDiscount->note . ')' : '';
 
                         $childRows[] = [
-                            \Carbon\Carbon::parse($newBill->invoice_date)->format('d-M-Y'), // A
-                            $companyName, // B
-                            $newBill->vendor_name, // C
-                            "  ↳ [-] " . $discName . $note, // D
-                            'Potongan / Diskon', // E
-                            -abs($newDiscount->amount), // F
-                            0, // G
-                            -abs($newDiscount->amount), // H
-                            $newBill->vendor_invoice_number ?? '-', // I
-                            $newBill->account_number ?? '-', // J
-                            $newBillNumber, // K
-                            $masterBill->user->name ?? 'System', // L
-                            '-', // M: Keterangan BPR
-                            $newDiscount->note ?? '-' // N: Spesifikasi/Catatan Extra
+                            Carbon::parse($newBill->invoice_date)->format('d-M-Y'),
+                            $companyName,
+                            $newBill->vendor_name,
+                            "  ↳ [-] " . $discName . $note,
+                            'Potongan / Diskon',
+                            -abs($newDiscount->amount),
+                            0,
+                            -abs($newDiscount->amount),
+                            $newBill->vendor_invoice_number ?? '-',
+                            $newBill->account_number ?? '-',
+                            $newBillNumber,
+                            $masterBill->user->name ?? 'System',
+                            '-',
+                            $newDiscount->note ?? '-'
                         ];
                     }
 
-                    // COPY WORKFLOW
-                    $historyLog = \App\Models\History::where('record_id', $masterBill->id)->where('record_type', get_class($masterBill))
-                        ->where('action', 'SYSTEM')->where('note', 'like', 'Menggunakan Rute Persetujuan Khusus:%')->orderBy('id', 'desc')->first();
+                    // COPY WORKFLOW (SEQUENTIAL: STEP 1 = PENDING, STEP BERIKUTNYA = WAITING)
+                    $historyLog = \App\Models\History::where('record_id', $masterBill->id)
+                        ->whereIn('record_type', [get_class($masterBill), 'App\Models\BillRequest', 'OPEX'])
+                        ->where('action', 'SYSTEM')
+                        ->where('note', 'like', '%Rute Persetujuan Khusus:%')
+                        ->orderBy('id', 'desc')
+                        ->first();
 
                     $needsApproval = false;
                     if ($historyLog) {
-                        $workflowName = trim(str_replace('Menggunakan Rute Persetujuan Khusus:', '', $historyLog->note));
-                        $workflow = \App\Models\ApprovalWorkflow::with('steps')->where('name', $workflowName)->where('is_active', true)->first();
+                        $parts        = explode('Rute Persetujuan Khusus:', $historyLog->note);
+                        $workflowName = trim($parts[1] ?? '');
+                        $workflow     = \App\Models\ApprovalWorkflow::with('steps')
+                            ->where('name', $workflowName)
+                            ->where('is_active', true)
+                            ->first();
+
                         if ($workflow && $workflow->steps->count() > 0) {
-                            foreach ($workflow->steps as $step) {
+                            $isFirstStep = true;
+                            foreach ($workflow->steps->sortBy('step_order') as $step) {
                                 \App\Models\DocumentApproval::create([
-                                    'document_id' => $newBill->id,
-                                    'document_type' => get_class($newBill),
-                                    'role_id' => $step->role_id,
-
-                                    // 🔥 INI PENYELAMATNYA: Copy ID User Spesifik ke Tagihan Baru 🔥
-                                    'user_id' => $step->user_id ?? $step->specific_user_id ?? null,
-
+                                    'document_id'          => $newBill->id,
+                                    'document_type'        => get_class($newBill),
+                                    'role_id'              => $step->role_id,
+                                    'user_id'              => $step->user_id ?? $step->specific_user_id ?? $step->approver_id ?? null,
                                     'target_department_id' => $step->target_department_id ?? $step->department_id ?? null,
-                                    'step_order' => $step->step_order,
-                                    'status' => 'PENDING'
+                                    'step_order'           => $step->step_order,
+                                    'status'               => $isFirstStep ? 'PENDING' : 'WAITING'
                                 ]);
+                                $isFirstStep = false;
                             }
                             $needsApproval = true;
-                            \App\Models\History::create(['user_id' => $masterBill->user_id, 'record_type' => \App\Models\BillRequest::class, 'record_id' => $newBill->id, 'action' => 'SYSTEM', 'note' => "Menggunakan Rute Persetujuan Khusus TERBARU: " . $workflow->name]);
+                            \App\Models\History::create([
+                                'user_id'     => $masterBill->user_id,
+                                'record_type' => BillRequest::class,
+                                'record_id'   => $newBill->id,
+                                'action'      => 'SYSTEM',
+                                'note'        => "Menggunakan Rute Persetujuan Khusus: " . $workflow->name
+                            ]);
                         }
                     }
 
                     if (!$needsApproval) {
                         $needsApproval = \App\Services\ApprovalService::generateWorkflow($newBill);
                         if ($needsApproval) {
-                            \App\Models\History::create(['user_id' => $masterBill->user_id, 'record_type' => \App\Models\BillRequest::class, 'record_id' => $newBill->id, 'action' => 'SYSTEM', 'note' => "Menggunakan Rute Persetujuan Departemen Standar yang berlaku saat ini."]);
+                            $allAppr = \App\Models\DocumentApproval::where('document_id', $newBill->id)
+                                ->whereIn('document_type', [get_class($newBill), 'OPEX', 'BillRequest'])
+                                ->orderBy('step_order', 'asc')
+                                ->get();
+
+                            $isFirstStep = true;
+                            foreach ($allAppr as $ap) {
+                                $ap->update(['status' => $isFirstStep ? 'PENDING' : 'WAITING']);
+                                $isFirstStep = false;
+                            }
+
+                            \App\Models\History::create([
+                                'user_id'     => $masterBill->user_id,
+                                'record_type' => BillRequest::class,
+                                'record_id'   => $newBill->id,
+                                'action'      => 'SYSTEM',
+                                'note'        => "Menggunakan Rute Persetujuan Departemen Standar yang berlaku saat ini."
+                            ]);
                         }
                     }
 
@@ -224,43 +271,61 @@ class GenerateRecurringBills extends Command
                     } else {
                         $statusApproved = \App\Models\Status::where('type', 'OPEX')->where('slug', 'approved')->first();
                         $newBill->update(['status_id' => $statusApproved ? $statusApproved->id : 3]);
-                        \App\Models\History::create(['user_id' => $masterBill->user_id, 'record_type' => \App\Models\BillRequest::class, 'record_id' => $newBill->id, 'action' => 'AUTO-APPROVED', 'note' => "Tagihan langsung disetujui karena tidak ada aturan batas persetujuan yang aktif."]);
+                        \App\Models\History::create([
+                            'user_id'     => $masterBill->user_id,
+                            'record_type' => BillRequest::class,
+                            'record_id'   => $newBill->id,
+                            'action'      => 'AUTO-APPROVED',
+                            'note'        => "Tagihan langsung disetujui karena tidak ada aturan batas persetujuan yang aktif."
+                        ]);
                     }
 
-                    // 🔥 MAJUKAN TANGGAL INDUK UNTUK PUTARAN BERIKUTNYA 🔥
+                    // MAJUKAN TANGGAL INDUK UNTUK PUTARAN BERIKUTNYA
                     $interval = $masterBill->recurring_interval ?? 1;
-                    $period = $masterBill->recurring_period ?? 'months';
+                    $period   = $masterBill->recurring_period ?? 'months';
                     $masterBill->next_generation_date = Carbon::parse($masterBill->next_generation_date)->add($interval, $period);
                     $masterBill->save();
 
-                    \App\Models\History::create(['user_id' => $masterBill->user_id, 'record_type' => \App\Models\BillRequest::class, 'record_id' => $masterBill->id, 'action' => 'AUTO-GENERATE', 'note' => "Sistem berhasil membuat tagihan periode ini secara otomatis. (Ref Baru: {$newBillNumber})"]);
-                    \App\Models\History::create(['user_id' => $masterBill->user_id, 'record_type' => \App\Models\BillRequest::class, 'record_id' => $newBill->id, 'action' => 'CREATED', 'note' => "Tagihan dibuat otomatis (Recurring dari: {$masterBill->bill_number})."]);
+                    \App\Models\History::create([
+                        'user_id'     => $masterBill->user_id,
+                        'record_type' => BillRequest::class,
+                        'record_id'   => $masterBill->id,
+                        'action'      => 'AUTO-GENERATE',
+                        'note'        => "Sistem berhasil membuat tagihan periode ini secara otomatis. (Ref Baru: {$newBillNumber})"
+                    ]);
+                    \App\Models\History::create([
+                        'user_id'     => $masterBill->user_id,
+                        'record_type' => BillRequest::class,
+                        'record_id'   => $newBill->id,
+                        'action'      => 'CREATED',
+                        'note'        => "Tagihan dibuat otomatis (Recurring dari: {$masterBill->bill_number})."
+                    ]);
 
-                    // 🔥 FORMAT PARENT SHEET 🔥
-                    $catatanParent = trim(($newBill->description ?? '') . " (Periode: " . $periodeBaru . ")");
+                    // FORMAT PARENT SHEET
+                    $catatanParent = trim(($cleanDesc !== '' ? $cleanDesc . ' ' : '') . "(Periode: " . $periodeBaru . ")");
 
                     $parentRow = [
-                        \Carbon\Carbon::parse($newBill->invoice_date)->format('d-M-Y'), // A
-                        $companyName, // B
-                        $newBill->vendor_name, // C
-                        "⭐ GRAND TOTAL", // D
-                        "SUMMARY", // E
-                        ($newBill->subtotal - ($newBill->items->sum('discount_amount') ?? 0) + $newBill->total_charge - $newBill->discounts->sum('amount')), // F
-                        $newBill->total_tax, // G
-                        $newBill->amount, // H
-                        $newBill->vendor_invoice_number ?? '-', // I
-                        $newBill->account_number ?? '-', // J
-                        $newBillNumber, // K
-                        $masterBill->user->name ?? 'System', // L
-                        $catatanParent, // 🔥 M: Kolom Keterangan BPR
-                        '-'             // 🔥 N: Kolom Spesifikasi (Kosong)
+                        Carbon::parse($newBill->invoice_date)->format('d-M-Y'),
+                        $companyName,
+                        $newBill->vendor_name,
+                        "⭐ GRAND TOTAL",
+                        "SUMMARY",
+                        ($newBill->subtotal - ($newBill->items->sum('discount_amount') ?? 0) + $newBill->total_charge - $newBill->discounts->sum('amount')),
+                        $newBill->total_tax,
+                        $newBill->amount,
+                        $newBill->vendor_invoice_number ?? '-',
+                        $newBill->account_number ?? '-',
+                        $newBillNumber,
+                        $masterBill->user->name ?? 'System',
+                        $catatanParent,
+                        '-'
                     ];
 
                     $googleSheetRows = array_merge([$parentRow], $childRows);
 
                     try {
                         $sheetService = new GoogleSheetService();
-                        $tabName = env('GOOGLE_SHEET_OPEX_TAB_NAME', 'Sheet1');
+                        $tabName      = env('GOOGLE_SHEET_OPEX_TAB_NAME', 'Sheet1');
                         foreach ($googleSheetRows as $rowData) {
                             $sheetService->appendRow($tabName, $rowData);
                         }
@@ -270,16 +335,16 @@ class GenerateRecurringBills extends Command
 
                     DB::commit();
                     $countSuccess++;
-                    $loopCount++; // Tambah angka putaran
+                    $loopCount++;
 
                     $this->info("Berhasil meng-generate tagihan & sync Sheet: {$newBillNumber}");
 
                 } catch (\Exception $e) {
                     DB::rollBack();
                     $this->error("Gagal memproses master bill {$masterBill->bill_number}: " . $e->getMessage());
-                    break; // Jika ada error pada iterasi ini, hentikan perulangan untuk Master Bill ini
+                    break;
                 }
-            } // <-- END OF WHILE LOOP
+            }
         }
 
         $this->info("Selesai! Total tagihan yang berhasil di-generate: {$countSuccess}");

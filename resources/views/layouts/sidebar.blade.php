@@ -29,7 +29,8 @@
 
         <style>
             /* Merapikan jarak sub-menu agar lebih padat & enak dipindai */
-            #menuMaster .master-group-btn {
+            #menuMaster .master-group-btn,
+            #menuSettings .settings-group-btn {
                 font-size: 0.82rem;
                 font-weight: 700;
                 color: #475569;
@@ -43,14 +44,24 @@
                 transition: all 0.15s ease;
             }
             #menuMaster .master-group-btn:hover,
-            #menuMaster .master-group-btn.active-group {
+            #menuMaster .master-group-btn.active-group,
+            #menuSettings .settings-group-btn:hover,
+            #menuSettings .settings-group-btn.active-group {
                 background-color: rgba(13, 110, 253, 0.08);
                 color: #0d6efd;
             }
-            #menuMaster .master-sub-item {
+            #menuMaster .master-sub-item,
+            #menuSettings .settings-sub-item {
                 padding: 5px 14px 5px 40px !important;
                 font-size: 0.82rem !important;
                 line-height: 1.35;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            #menuSettings .settings-sub-item i {
+                font-size: 0.85rem;
+                opacity: 0.85;
             }
         </style>
 
@@ -258,10 +269,17 @@
         </div>
         @endcan
 
-        {{-- 9. SETTINGS --}}
+        {{-- 9. SETTINGS (TERKELOMPOK & RINGKAS) --}}
         @can('menu_settings')
         @php
-            $isSettingsActive = request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'statuses.*', 'system-settings.*', 'settings.mail.*', 'admin.backups.*');
+            $accessSettingsRoutes   = ['users.*', 'roles.*'];
+            $workflowSettingsRoutes = ['workflows.*', 'document-types.*', 'statuses.*'];
+            $systemSettingsRoutes   = ['system-settings.*', 'settings.mail.*', 'admin.backups.*'];
+
+            $isAccessSettingsActive   = request()->routeIs(...$accessSettingsRoutes);
+            $isWorkflowSettingsActive = request()->routeIs(...$workflowSettingsRoutes);
+            $isSystemSettingsActive   = request()->routeIs(...$systemSettingsRoutes);
+            $isSettingsActive         = $isAccessSettingsActive || $isWorkflowSettingsActive || $isSystemSettingsActive;
         @endphp
         <div class="sidebar-dropdown">
             <a href="#menuSettings" class="sidebar-link {{ $isSettingsActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isSettingsActive ? 'true' : 'false' }}">
@@ -269,14 +287,55 @@
             </a>
             <div class="collapse {{ $isSettingsActive ? 'show' : '' }}" id="menuSettings">
                 @can('manage_roles')
-                    <a href="{{ route('users.index') }}" class="sidebar-sublink {{ request()->routeIs('users.*') ? 'active' : '' }}">User Management</a>
-                    <a href="{{ route('roles.index') }}" class="sidebar-sublink {{ request()->routeIs('roles.*') ? 'active' : '' }}">Role &amp; Permissions</a>
-                    <a href="{{ route('workflows.index') }}" class="sidebar-sublink {{ request()->routeIs('workflows.*') ? 'active' : '' }}">Workflows Approval</a>
-                    <a href="{{ route('document-types.index') }}" class="sidebar-sublink {{ request()->routeIs('document-types.*') ? 'active' : '' }}">Document Types</a>
-                    <a href="{{ route('statuses.index') }}" class="sidebar-sublink {{ request()->routeIs('statuses.*') ? 'active' : '' }}">Master Status Dokumen</a>
-                    <a href="{{ route('system-settings.index') }}" class="sidebar-sublink {{ request()->routeIs('system-settings.*') ? 'active' : '' }}">System Settings</a>
-                    <a href="{{ route('settings.mail.edit') }}" class="sidebar-sublink {{ request()->routeIs('settings.mail.*') ? 'active' : '' }}">Pengaturan Email (SMTP)</a>
-                    <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">Monitoring Backup</a>
+
+                    {{-- GRUP 1: PENGGUNA & HAK AKSES --}}
+                    <a href="#subSettingsAccess" class="settings-group-btn {{ $isAccessSettingsActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isAccessSettingsActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-person-badge me-2 text-primary"></i>Pengguna &amp; Akses</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isAccessSettingsActive ? 'show' : '' }}" id="subSettingsAccess">
+                        <a href="{{ route('users.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('users.*') ? 'active' : '' }}">
+                            <i class="bi bi-people"></i><span>User Management</span>
+                        </a>
+                        <a href="{{ route('roles.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('roles.*') ? 'active' : '' }}">
+                            <i class="bi bi-shield-lock"></i><span>Role &amp; Permissions</span>
+                        </a>
+                    </div>
+
+                    {{-- GRUP 2: ALUR & DOKUMEN --}}
+                    <a href="#subSettingsWorkflow" class="settings-group-btn {{ $isWorkflowSettingsActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isWorkflowSettingsActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-diagram-3 me-2 text-success"></i>Alur &amp; Dokumen</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isWorkflowSettingsActive ? 'show' : '' }}" id="subSettingsWorkflow">
+                        <a href="{{ route('workflows.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('workflows.*') ? 'active' : '' }}">
+                            <i class="bi bi-signpost-split"></i><span>Workflows Approval</span>
+                        </a>
+                        <a href="{{ route('document-types.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('document-types.*') ? 'active' : '' }}">
+                            <i class="bi bi-file-earmark-text"></i><span>Document Types</span>
+                        </a>
+                        <a href="{{ route('statuses.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('statuses.*') ? 'active' : '' }}">
+                            <i class="bi bi-tags"></i><span>Master Status Dokumen</span>
+                        </a>
+                    </div>
+
+                    {{-- GRUP 3: SISTEM & EMAIL --}}
+                    <a href="#subSettingsSystem" class="settings-group-btn {{ $isSystemSettingsActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isSystemSettingsActive ? 'true' : 'false' }}">
+                        <span><i class="bi bi-sliders me-2 text-warning"></i>Sistem &amp; Email</span>
+                        <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <div class="collapse {{ $isSystemSettingsActive ? 'show' : '' }}" id="subSettingsSystem">
+                        <a href="{{ route('system-settings.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('system-settings.*') ? 'active' : '' }}">
+                            <i class="bi bi-cpu"></i><span>System Settings</span>
+                        </a>
+                        <a href="{{ route('settings.mail.edit') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('settings.mail.*') ? 'active' : '' }}">
+                            <i class="bi bi-envelope-at"></i><span>Pengaturan Email (SMTP)</span>
+                        </a>
+                        <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
+                            <i class="bi bi-hdd-stack"></i><span>Monitoring Backup</span>
+                        </a>
+                    </div>
+
                 @endcan
             </div>
         </div>

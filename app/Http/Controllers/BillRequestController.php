@@ -296,167 +296,6 @@ class BillRequestController extends Controller
 
 
 
-    // --- 1. MENAMPILKAN LIST & TAB LANGGANAN (DENGAN STRICT PRIVACY, FILTER TANGGAL & KPI SUMMARY) ---
-    // public function index(Request $request)
-    // {
-    //     $companies = \App\Models\Company::orderBy('name')->get();
-
-    //     $user = auth()->user();
-    //     $userRoleIds = $user->roles->pluck('id')->toArray();
-    //     $isSuperAdmin = $user->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']) || $user->id === 1;
-
-    //     $query = \App\Models\BillRequest::with(['company', 'user', 'status'])->latest('invoice_date')->latest('id');
-
-    //     // ========================================================
-    //     // 🔥 KUNCI VISIBILITAS (STRICT PRIVACY - MANUAL JOIN) 🔥
-    //     // ========================================================
-    //     if (!$isSuperAdmin) {
-    //         $query->where(function ($q) use ($user, $userRoleIds) {
-    //             $q->where('bill_requests.user_id', $user->id);
-
-    //             $q->orWhereExists(function ($subQuery) use ($user, $userRoleIds) {
-    //                 $subQuery->select(\DB::raw(1))
-    //                          ->from('document_approvals')
-    //                          ->leftJoin('users as pembuat', 'pembuat.id', '=', 'bill_requests.user_id')
-    //                          ->whereColumn('document_approvals.document_id', 'bill_requests.id')
-    //                          ->whereIn('document_approvals.document_type', [\App\Models\BillRequest::class, 'OPEX', 'BillRequest'])
-    //                          ->whereIn('document_approvals.status', ['PENDING', 'APPROVED', 'REJECTED'])
-    //                          ->where(function ($apprQ) use ($user, $userRoleIds) {
-    //                              $apprQ->where('document_approvals.user_id', $user->id)
-    //                                    ->orWhere('document_approvals.approved_by', $user->id);
-
-    //                              if (!empty($userRoleIds)) {
-    //                                  $apprQ->orWhere(function($roleQ) use ($user, $userRoleIds) {
-    //                                      $roleQ->whereNull('document_approvals.user_id')
-    //                                            ->whereIn('document_approvals.role_id', $userRoleIds)
-    //                                            ->where(function($qDept) use ($user) {
-    //                                                $qDept->where('document_approvals.target_department_id', $user->department_id)
-    //                                                      ->orWhere('document_approvals.target_department_id', 'all')
-    //                                                      ->orWhereNull('document_approvals.target_department_id')
-    //                                                      ->orWhere('document_approvals.target_department_id', '');
-    //                                            });
-    //                                  });
-    //                              }
-    //                          });
-    //             });
-    //         });
-    //     }
-
-    //     // ========================================================
-    //     // FILTER PARAMETER DASAR
-    //     // ========================================================
-    //     if ($request->get('tab') == 'recurring') {
-    //         $query->where('is_recurring', true);
-    //     }
-
-    //     if ($request->filled('company_id')) {
-    //         $query->where('company_id', $request->company_id);
-    //     }
-
-    //     if ($request->filled('vendor')) {
-    //         $query->where('vendor_name', 'like', '%' . $request->vendor . '%');
-    //     }
-
-    //     if ($request->filled('status')) {
-    //         $slug = strtolower($request->status);
-    //         $statusId = $this->getStatusId($slug);
-    //         if ($statusId) {
-    //             $query->where('status_id', $statusId);
-    //         }
-    //     }
-
-    //     // Filter Khusus Overdue (Lewat Jatuh Tempo & Belum Lunas)
-    //     if ($request->get('overdue') == '1') {
-    //         $query->whereDate('due_date', '<', now()->toDateString())
-    //               ->whereHas('status', function($q) {
-    //                   $q->whereNotIn('slug', ['paid', 'rejected', 'cancelled']);
-    //               });
-    //     }
-
-    //     if ($request->filled('search')) {
-    //         $search = $request->search;
-    //         $query->where(function($q) use ($search) {
-    //             $q->where('bill_number', 'like', "%$search%")
-    //               ->orWhere('description', 'like', "%$search%")
-    //               ->orWhere('title', 'like', "%$search%")
-    //               ->orWhere('vendor_name', 'like', "%$search%");
-    //         });
-    //     }
-
-    //     // ========================================================
-    //     // 🔥 FILTER WAKTU (BULAN, TAHUN, & RENTANG TANGGAL) 🔥
-    //     // ========================================================
-    //     $dateColumn = $request->input('date_type', 'invoice_date'); // Default: invoice_date, opsi lain: due_date
-    //     if (!in_array($dateColumn, ['invoice_date', 'due_date'])) {
-    //         $dateColumn = 'invoice_date';
-    //     }
-
-    //     // 1. Jika user mengisi Rentang Tanggal (Dari - Sampai), prioritaskan rentang tanggal
-    //     if ($request->filled('start_date') && $request->filled('end_date')) {
-    //         $query->whereBetween($dateColumn, [$request->start_date, $request->end_date]);
-    //     } elseif ($request->filled('start_date')) {
-    //         $query->whereDate($dateColumn, '>=', $request->start_date);
-    //     } elseif ($request->filled('end_date')) {
-    //         $query->whereDate($dateColumn, '<=', $request->end_date);
-    //     } else {
-    //         // 2. Jika tidak pakai rentang tanggal, cek Filter Bulan & Tahun
-    //         if ($request->filled('month')) {
-    //             $query->whereMonth($dateColumn, $request->month);
-    //         }
-    //         if ($request->filled('year')) {
-    //             $query->whereYear($dateColumn, $request->year);
-    //         }
-    //     }
-
-    //     // ========================================================
-    //     // 🔥 KALKULASI KPI SUMMARY (SESUAI FILTER YANG AKTIF) 🔥
-    //     // ========================================================
-    //     $summaryQuery = clone $query;
-    //     $allFilteredBills = $summaryQuery->with('status')->get();
-
-    //     $totalNominal = $allFilteredBills->whereNotIn('status.slug', ['rejected', 'cancelled'])->sum('amount');
-
-    //     $unpaidBills = $allFilteredBills->filter(function($b) {
-    //         return in_array(optional($b->status)->slug, ['approved', 'partial', 'pending']);
-    //     });
-    //     $totalUnpaid = $unpaidBills->sum('amount');
-    //     $countUnpaid = $unpaidBills->count();
-
-    //     $overdueBills = $allFilteredBills->filter(function($b) {
-    //         $slug = optional($b->status)->slug;
-    //         return $b->due_date && \Carbon\Carbon::parse($b->due_date)->isPast() && !in_array($slug, ['paid', 'rejected', 'cancelled']);
-    //     });
-    //     $totalOverdue = $overdueBills->sum('amount');
-    //     $countOverdue = $overdueBills->count();
-
-    //     $summary = [
-    //         'total_nominal' => $totalNominal,
-    //         'total_count'   => $allFilteredBills->count(),
-    //         'total_unpaid'  => $totalUnpaid,
-    //         'count_unpaid'  => $countUnpaid,
-    //         'total_overdue' => $totalOverdue,
-    //         'count_overdue' => $countOverdue,
-    //     ];
-
-    //     // Daftar Tahun untuk Dropdown Filter
-    //     $availableYears = \App\Models\BillRequest::selectRaw('YEAR(invoice_date) as year')
-    //         ->whereNotNull('invoice_date')
-    //         ->distinct()
-    //         ->orderBy('year', 'desc')
-    //         ->pluck('year');
-
-    //     if ($availableYears->isEmpty()) {
-    //         $availableYears = collect([date('Y')]);
-    //     }
-
-    //     $bills = $query->paginate(15)->withQueryString();
-
-    //     return view('bills.index', compact('bills', 'companies', 'summary', 'availableYears'));
-    // }
-
-
-
-
     public function create()
     {
         $companies  = \App\Models\Company::all();
@@ -581,6 +420,47 @@ class BillRequestController extends Controller
         }
     }
 
+
+
+    // =========================================================================
+    // HELPER: PEMBULATAN TAGIHAN DINAMIS DARI SYSTEM_SETTINGS
+    // =========================================================================
+    private function getRoundingConfig(): array
+    {
+        if (class_exists(\App\Services\RoundingService::class)) {
+            return \App\Services\RoundingService::getConfig();
+        }
+
+        $settings = \DB::table('system_settings')
+            ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+            ->pluck('setting_value', 'setting_key');
+
+        return [
+            'default_mode' => $settings['rounding_default_mode'] ?? 'none',
+            'up_step'      => max(0.01, (float) ($settings['rounding_up_step'] ?? 1)),
+            'down_step'    => max(0.01, (float) ($settings['rounding_down_step'] ?? 1)),
+        ];
+    }
+
+    private function applyBillRounding(float $amount, ?string $mode = null): float
+    {
+        if (class_exists(\App\Services\RoundingService::class)) {
+            return \App\Services\RoundingService::calculate($amount, $mode);
+        }
+
+        $config      = $this->getRoundingConfig();
+        $activeMode  = $mode ?: $config['default_mode'];
+        $cleanAmount = round($amount, 4);
+
+        return match ($activeMode) {
+            'up'      => (float) (ceil($cleanAmount / $config['up_step']) * $config['up_step']),
+            'down'    => (float) (floor($cleanAmount / $config['down_step']) * $config['down_step']),
+            'nearest' => (float) (round($cleanAmount / $config['up_step']) * $config['up_step']),
+            default   => round($cleanAmount, 2),
+        };
+    }
+
+
     // =========================================================================
     // 3. STORE (SIMPAN DATA BARU + PARENT-CHILD GOOGLE SHEET & SEQUENTIAL APPROVAL)
     // =========================================================================
@@ -594,6 +474,7 @@ class BillRequestController extends Controller
             'vendor_name'           => 'required|string|max:255',
             'vendor_invoice_number' => 'nullable|string|max:255',
             'account_number'        => 'nullable|string|max:255',
+            'rounding_mode'         => 'nullable|in:none,up,down,nearest',
             'items'                 => 'required|array|min:1',
             'items.*.qty'           => 'required|numeric|min:1',
             'items.*.price'         => 'required|numeric|min:0',
@@ -627,12 +508,14 @@ class BillRequestController extends Controller
                 ? "{$cleanNote} [Periode: {$periodeTagihan}]"
                 : "[Periode: {$periodeTagihan}]";
 
-            // Generate nomor tagihan OPEX via DocumentNumberService (Contoh: BILL-OPX-PND-20261130-0001)
+            // Generate nomor tagihan OPEX via DocumentNumberService
             $billNumber = \App\Services\DocumentNumberService::billOpex(
                 $request->paid_by_company_id,
                 $request->bill_date
             );
-            $currency = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
+            $currency       = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
+            $roundingConfig = $this->getRoundingConfig();
+            $roundingMode   = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
 
             $totalSubtotal = 0; $totalItemDisc = 0; $totalTax = 0; $totalCharge = 0; $totalExtDisc = 0;
 
@@ -658,6 +541,7 @@ class BillRequestController extends Controller
                 'period_offset'         => $periodOffset,
                 'due_date'              => $request->due_date,
                 'currency'              => $currency,
+                'rounding_mode'         => $roundingMode,
                 'status_id'             => $this->getStatusId('pending') ?? 1,
                 'subtotal'              => 0, 'total_discount' => 0, 'total_tax' => 0, 'total_charge' => 0, 'amount' => 0,
                 'is_recurring'          => $isRecurring,
@@ -796,7 +680,7 @@ class BillRequestController extends Controller
             }
 
             // 4. KALKULASI GRAND TOTAL
-            $grandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
+            $rawGrandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
 
             // 5. PAJAK GLOBAL
             $globalTaxValue = (float)$request->input('global_tax_value', 0);
@@ -812,7 +696,8 @@ class BillRequestController extends Controller
                     $globalTaxAmount = $globalTaxValue;
                     $globalTaxLabel = " (+Pajak Global Rp" . number_format($globalTaxAmount, 0, ',', '.') . ")";
                 }
-                $grandTotal += $globalTaxAmount; $totalTax += $globalTaxAmount;
+                $rawGrandTotal += $globalTaxAmount;
+                $totalTax += $globalTaxAmount;
             }
 
             // 6. DISKON GLOBAL
@@ -829,14 +714,19 @@ class BillRequestController extends Controller
                     $globalDiscAmount = $globalDiscValue;
                     $globalDiscLabel = " (-Disc Global Rp" . number_format($globalDiscAmount, 0, ',', '.') . ")";
                 }
-                $grandTotal -= $globalDiscAmount; $totalItemDisc += $globalDiscAmount;
+                $rawGrandTotal = max(0, $rawGrandTotal - $globalDiscAmount);
+                $totalItemDisc += $globalDiscAmount;
             }
+
+            // TERAPKAN PEMBULATAN DINAMIS SESUAI PILIHAN USER & SYSTEM_SETTINGS
+            $grandTotal = $this->applyBillRounding($rawGrandTotal, $roundingMode);
 
             $bill->update([
                 'subtotal'       => $totalSubtotal,
                 'total_discount' => $totalItemDisc + $totalExtDisc,
                 'total_tax'      => $totalTax,
                 'total_charge'   => $totalCharge,
+                'rounding_mode'  => $roundingMode,
                 'amount'         => $grandTotal
             ]);
 
@@ -947,11 +837,6 @@ class BillRequestController extends Controller
     }
 
 
-
-
-
-
-
     // =========================================================================
     // 5. EDIT (FORM EDIT BERBASIS SLUG)
     // =========================================================================
@@ -963,14 +848,15 @@ class BillRequestController extends Controller
             return back()->with('error', 'Tagihan yang sudah disetujui atau diproses tidak dapat diedit!');
         }
 
-        $companies     = \App\Models\Company::all();
-        $taxes         = \App\Models\Tax::where('is_active', true)->orderBy('name')->get();
-        $currencies    = \App\Models\Currency::where('is_active', true)->orderBy('name')->get();
-        $vendors       = \App\Models\Vendor::orderBy('name')->get();
-        $chargeTypes   = \App\Models\ChargeType::where('is_active', true)->orderBy('name')->get();
-        $discountTypes = \App\Models\DiscountType::where('is_active', true)->orderBy('name')->get();
+        $companies      = \App\Models\Company::all();
+        $taxes          = \App\Models\Tax::where('is_active', true)->orderBy('name')->get();
+        $currencies     = \App\Models\Currency::where('is_active', true)->orderBy('name')->get();
+        $vendors        = \App\Models\Vendor::orderBy('name')->get();
+        $chargeTypes    = \App\Models\ChargeType::where('is_active', true)->orderBy('name')->get();
+        $discountTypes  = \App\Models\DiscountType::where('is_active', true)->orderBy('name')->get();
+        $roundingConfig = $this->getRoundingConfig();
 
-        $opexItems     = \App\Models\Item::whereNotIn('item_type_code', ['AST', 'STK'])->orWhereNull('item_type_code')->orderBy('name')->get();
+        $opexItems      = \App\Models\Item::whereNotIn('item_type_code', ['AST', 'STK'])->orWhereNull('item_type_code')->orderBy('name')->get();
 
         $attachments = \DB::table('bill_attachments')->where('bill_request_id', $bill->id)->get();
 
@@ -986,21 +872,21 @@ class BillRequestController extends Controller
                       ->orWhere('document_type', 'like', '%bill%');
                 })->get();
 
-            // 🔥 1. CARI LOG CUSTOM WORKFLOW TERBARU (Mencakup Buat Baru & Revisi) 🔥
+            // 1. CARI LOG CUSTOM WORKFLOW TERBARU (Mencakup Buat Baru & Revisi)
             $customLog = \App\Models\History::where('record_id', $bill->id)
                 ->whereIn('record_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])
                 ->where('action', 'SYSTEM')
                 ->where('note', 'like', '%Rute Persetujuan Khusus:%')
                 ->orderBy('id', 'desc')->first();
 
-            // 🔥 2. CARI LOG STANDARD WORKFLOW TERBARU 🔥
+            // 2. CARI LOG STANDARD WORKFLOW TERBARU
             $standardLog = \App\Models\History::where('record_id', $bill->id)
                 ->whereIn('record_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])
                 ->where('action', 'SYSTEM')
                 ->where('note', 'like', '%Standar%')
                 ->orderBy('id', 'desc')->first();
 
-            // 🔥 3. TENTUKAN MANA YANG LEBIH BARU 🔥
+            // 3. TENTUKAN MANA YANG LEBIH BARU
             $activeLog = null;
             if ($customLog && $standardLog) {
                 $activeLog = ($customLog->id > $standardLog->id) ? $customLog : null;
@@ -1008,7 +894,7 @@ class BillRequestController extends Controller
                 $activeLog = $customLog;
             }
 
-            // 🔥 4. JIKA TIDAK ADA LOG DI TAGIHAN INI, CEK APAKAH INI TAGIHAN RECURRING (ANAK) 🔥
+            // 4. JIKA TIDAK ADA LOG DI TAGIHAN INI, CEK APAKAH INI TAGIHAN RECURRING (ANAK)
             if (!$activeLog && !$standardLog) {
                 $recurringLog = \App\Models\History::where('record_id', $bill->id)
                     ->whereIn('record_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])
@@ -1042,7 +928,7 @@ class BillRequestController extends Controller
                 }
             }
 
-            // 🔥 5. JIKA KETEMU LOG CUSTOM, EKSTRAK NAMANYA 🔥
+            // 5. JIKA KETEMU LOG CUSTOM, EKSTRAK NAMANYA
             if ($activeLog) {
                 $parts = explode('Rute Persetujuan Khusus:', $activeLog->note);
                 if (count($parts) > 1) {
@@ -1054,7 +940,7 @@ class BillRequestController extends Controller
                 }
             }
 
-            // 🔥 6. FALLBACK PENCARIAN BERDASARKAN ROLE JIKA LOG TIDAK TERBACA 🔥
+            // 6. FALLBACK PENCARIAN BERDASARKAN ROLE JIKA LOG TIDAK TERBACA
             if (!$selectedWorkflowId && !$standardLog) {
                 $currentApprovals = \App\Models\DocumentApproval::where('document_id', $bill->id)
                     ->whereIn('document_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])
@@ -1082,7 +968,7 @@ class BillRequestController extends Controller
         return view('bills.edit', compact(
             'bill', 'companies', 'taxes', 'currencies', 'vendors',
             'opexItems', 'chargeTypes', 'discountTypes', 'attachments',
-            'customWorkflows', 'selectedWorkflowId'
+            'customWorkflows', 'selectedWorkflowId', 'roundingConfig'
         ));
     }
 
@@ -1100,6 +986,7 @@ class BillRequestController extends Controller
             'vendor_name'           => 'required|string|max:255',
             'vendor_invoice_number' => 'nullable|string|max:255',
             'account_number'        => 'nullable|string|max:255',
+            'rounding_mode'         => 'nullable|in:none,up,down,nearest',
             'items'                 => 'required|array|min:1',
         ]);
 
@@ -1113,9 +1000,11 @@ class BillRequestController extends Controller
             }
 
             // 2. Siapkan Variabel Pendukung & Offset
-            $currency = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
-            $company = \App\Models\Company::find($request->paid_by_company_id);
-            $companyName = $company ? $company->name : '-';
+            $currency       = \App\Models\Currency::find($request->currency_id)->code ?? 'IDR';
+            $roundingConfig = $this->getRoundingConfig();
+            $roundingMode   = $request->input('rounding_mode') ?: ($bill->rounding_mode ?? $roundingConfig['default_mode']);
+            $company        = \App\Models\Company::find($request->paid_by_company_id);
+            $companyName    = $company ? $company->name : '-';
 
             // Tangkap Period Mode, Offset & label periode (Bulanan, Tahunan, atau Rentang)
             $periodOffset = (int) $request->input('period_offset', 0);
@@ -1158,6 +1047,7 @@ class BillRequestController extends Controller
                 'due_date'              => $request->due_date,
                 'period_offset'         => $periodOffset,
                 'currency'              => $currency,
+                'rounding_mode'         => $roundingMode,
                 'is_recurring'          => $isRecurring,
                 'recurring_interval'    => $recInterval,
                 'recurring_period'      => $recPeriod,
@@ -1355,7 +1245,7 @@ class BillRequestController extends Controller
             // ==========================================
             // 5. KALKULASI GRAND TOTAL
             // ==========================================
-            $grandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
+            $rawGrandTotal = max(0, ($totalSubtotal - $totalItemDisc) + $totalTax + $totalCharge - $totalExtDisc);
 
             // Cek Pajak & Diskon Global dari Form
             $globalTaxValue = (float)$request->input('global_tax_value', 0);
@@ -1373,7 +1263,7 @@ class BillRequestController extends Controller
                     $globalTaxLabel = " (+Pajak Global Rp" . number_format($globalTaxAmount, 0, ',', '.') . ")";
                 }
 
-                $grandTotal += $globalTaxAmount;
+                $rawGrandTotal += $globalTaxAmount;
                 $totalTax += $globalTaxAmount;
             }
 
@@ -1392,15 +1282,19 @@ class BillRequestController extends Controller
                     $globalDiscLabel = " (-Disc Global Rp" . number_format($globalDiscAmount, 0, ',', '.') . ")";
                 }
 
-                $grandTotal -= $globalDiscAmount;
+                $rawGrandTotal = max(0, $rawGrandTotal - $globalDiscAmount);
                 $totalItemDisc += $globalDiscAmount;
             }
+
+            // TERAPKAN PEMBULATAN DINAMIS SESUAI PILIHAN USER & SYSTEM_SETTINGS
+            $grandTotal = $this->applyBillRounding($rawGrandTotal, $roundingMode);
 
             $bill->update([
                 'subtotal'       => $totalSubtotal,
                 'total_discount' => $totalItemDisc + $totalExtDisc,
                 'total_tax'      => $totalTax,
                 'total_charge'   => $totalCharge,
+                'rounding_mode'  => $roundingMode,
                 'amount'         => $grandTotal
             ]);
 
@@ -1466,7 +1360,11 @@ class BillRequestController extends Controller
             // ==========================================
             // 8. LOG HISTORY & WORKFLOW APPROVAL (SEQUENTIAL MURNI)
             // ==========================================
-            $this->logHistory($bill, 'UPDATED', "Merevisi dokumen Opex (Periode: {$periodeTagihan}). Total Baru: {$currency} " . number_format($grandTotal, 0, ',', '.'));
+            $formattedTotalLog = ($roundingMode === 'none' && floor($grandTotal) != $grandTotal)
+                ? number_format($grandTotal, 2, ',', '.')
+                : number_format($grandTotal, 0, ',', '.');
+
+            $this->logHistory($bill, 'UPDATED', "Merevisi dokumen Opex (Periode: {$periodeTagihan}). Total Baru: {$currency} {$formattedTotalLog}");
 
             // Hapus workflow lama
             \App\Models\DocumentApproval::where('document_id', $bill->id)->whereIn('document_type', [get_class($bill), 'App\Models\BillRequest', 'OPEX'])->delete();
@@ -2553,6 +2451,9 @@ class BillRequestController extends Controller
             return back()->with('error', 'Gagal mengunggah lampiran: ' . $e->getMessage());
         }
     }
+
+
+
 
 
 }

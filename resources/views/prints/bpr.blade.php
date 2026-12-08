@@ -38,6 +38,9 @@
         .curr-txt { text-align: left; width: 1%; padding-right: 5px !important; white-space: nowrap; }
         .num-txt { text-align: right; white-space: nowrap; }
 
+        .row-subtotal td { background-color: #f8fafc; }
+        .row-grandtotal td { background-color: #f1f5f9; }
+
         footer {
             position: fixed;
             bottom: -30px;
@@ -82,23 +85,109 @@
 
         $creator      = $bpr['creator'];
         $creatorDept  = optional(optional($creator)->department)->name ?? 'Umum';
+
+        // Gabungkan nama vendor dengan sub-nama vendor / toko (misal: TOKOPEDIA - ATK Online)
+        $vendorFullName = trim((string) ($bpr['vendor_name'] ?? '-'));
+        $storeName      = trim((string) ($bpr['vendor_sub_name'] ?? $bpr['store_name'] ?? ''));
+
+        // Fallback otomatis: ambil vendor_sub_name dari purchase_orders jika belum dikirim controller
+        if ($storeName === '' && !empty($bpr['doc_number']) && str_starts_with(strtoupper($bpr['doc_number']), 'PO-')) {
+            $poRecord = \App\Models\PurchaseOrder::where('po_number', $bpr['doc_number'])->first();
+            if ($poRecord && !empty($poRecord->vendor_sub_name)) {
+                $storeName = trim((string) $poRecord->vendor_sub_name);
+            }
+        }
+
+        if ($storeName !== '' && !str_contains(strtolower($vendorFullName), strtolower($storeName))) {
+            $vendorFullName .= ' - ' . $storeName;
+        }
+
         $titleDisplay = $cleanNotes !== ''
-            ? $cleanNotes . ' - ' . $bpr['vendor_name']
+            ? $cleanNotes . ' - ' . $vendorFullName
             : str_ireplace('Tagihan Opex - ', '', $bpr['title'] ?? '-');
 
         $items        = $bpr['items'] ?? [];
-        $charges      = ($format === 'detail') ? ($bpr['charges'] ?? []) : [];
-        $discounts    = ($format === 'detail') ? ($bpr['discounts'] ?? []) : [];
-        $hasExtraTax  = ($format === 'detail' && ($bpr['total_tax'] ?? 0) > 0);
-        $hasItemDisc  = ($format === 'detail' && collect($items)->sum('discount_amount') > 0);
+        $isDetail     = ($format === 'detail');
+
+        // Rincian penambah/pengurang
+        $charges      = $bpr['charges'] ?? [];
+        $discounts    = $bpr['discounts'] ?? [];
+        $sumItemDisc  = (float) collect($items)->sum('discount_amount');
+        $totalTax     = (float) ($bpr['total_tax'] ?? 0);
+        $totalCharges = (float) collect($charges)->sum('amount');
+        $totalDisc    = (float) collect($discounts)->sum('amount');
+
+        // Deteksi apakah controller mengirim item['total'] yang sudah termasuk pajak (netto)
+        $rawSumItemTotal = (float) collect($items)->sum(fn($i) => (float) ($i['total'] ?? 0));
+        $grandTotalVal   = (float) ($bpr['grand_total'] ?? 0);
+        $hasExplicitSub  = collect($items)->contains(fn($i) => isset($i['subtotal']) || isset($i['gross']));
+        $itemTotalIncludesTax = (!$hasExplicitSub && $totalTax > 0 && abs(($rawSumItemTotal + $totalCharges - $totalDisc) - $grandTotalVal) < 2);
+
+        // Normalisasi nilai gross & dpp (sebelum pajak) per item agar tidak double count dengan baris PPN
+        $normalizedItems = collect($items)->map(function ($item) use ($itemTotalIncludesTax, $rawSumItemTotal, $totalTax) {
+            $itemDisc = (float) ($item['discount_amount'] ?? 0);
+
+            if (isset($item['gross'])) {
+                $gross = (float) $item['gross'];
+                $dpp   = $gross - $itemDisc;
+            } elseif (isset($item['subtotal'])) {
+                $gross = (float) $item['subtotal'];
+                $dpp   = $gross - $itemDisc;
+            } else {
+                $netOrDpp = (float) ($item['total'] ?? 0);
+                if ($itemTotalIncludesTax && $rawSumItemTotal > 0) {
+                    $itemTaxShare = isset($item['tax_amount'])
+                        ? (float) $item['tax_amount']
+                        : ($totalTax * ($netOrDpp / $rawSumItemTotal));
+                    $dpp   = max(0, $netOrDpp - $itemTaxShare);
+                    $gross = $dpp + $itemDisc;
+                } else {
+                    $dpp   = $netOrDpp;
+                    $gross = $dpp + $itemDisc;
+                }
+            }
+
+            $item['_gross'] = $gross;
+            $item['_dpp']   = $dpp;
+            return $item;
+        })->values()->all();
+
+        $hasItemDisc  = ($sumItemDisc > 0);
+        $hasExtraTax  = ($totalTax > 0);
+
+        // Hitung subtotal item sebelum adjustment
+        $itemsSubtotal = collect($normalizedItems)->sum(function ($item) use ($isDetail) {
+            return $isDetail ? $item['_gross'] : $item['_dpp'];
+        });
+
+        // Cek selisih pembulatan (rounding) — hanya tampilkan jika selisihnya >= 1 satuan pada mata uang tanpa desimal (IDR/JPY)
+        $dppTotalForGrand = collect($normalizedItems)->sum('_dpp');
+        $rawComputedGrand = $dppTotalForGrand + $totalTax + $totalCharges - $totalDisc;
+        $roundingDiff     = round($grandTotalVal - $rawComputedGrand, 2);
+        $minVisibleDiff   = ($decimals === 0) ? 0.5 : 0.01;
+        $hasRoundingDiff  = (abs($roundingDiff) >= $minVisibleDiff && abs($roundingDiff) <= 10000);
+
+        $hasAdjustments = ($hasItemDisc || $hasExtraTax || count($charges) > 0 || count($discounts) > 0 || $hasRoundingDiff);
+
+        // Tentukan jumlah baris tambahan sesuai mode cetak
+        if ($isDetail) {
+            $extraRowsCount = ($hasAdjustments ? 1 : 0) // Baris Subtotal
+                + ($hasItemDisc ? 1 : 0)
+                + ($hasExtraTax ? 1 : 0)
+                + count($charges)
+                + count($discounts)
+                + ($hasRoundingDiff ? 1 : 0);
+        } else {
+            // Mode ringkas: tampilkan ringkasan Pajak / Biaya Tambahan / Potongan / Pembulatan
+            $extraRowsCount = ($hasAdjustments ? 1 : 0) // Baris Subtotal
+                + ($hasExtraTax ? 1 : 0)
+                + ($totalCharges > 0 ? 1 : 0)
+                + (($sumItemDisc + $totalDisc) > 0 ? 1 : 0)
+                + ($hasRoundingDiff ? 1 : 0);
+        }
 
         // Hitung total baris untuk rowspan Account No
-        $totalDataRows = count($items)
-            + ($hasItemDisc ? 1 : 0)
-            + ($hasExtraTax ? 1 : 0)
-            + count($charges)
-            + count($discounts)
-            + 1; // +1 baris GRAND TOTAL
+        $totalDataRows = count($normalizedItems) + $extraRowsCount + 1; // +1 baris GRAND TOTAL
     @endphp
 
     <div class="company-name">{{ $companyName }}</div>
@@ -149,9 +238,9 @@
             </tr>
         </thead>
         <tbody>
-            @foreach($items as $index => $item)
+            @foreach($normalizedItems as $index => $item)
                 @php
-                    $rowAmount = ($format === 'detail') ? ($item['gross'] ?? $item['total']) : ($item['total'] ?? 0);
+                    $rowAmount = $isDetail ? $item['_gross'] : $item['_dpp'];
                 @endphp
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
@@ -191,70 +280,146 @@
                 </tr>
             @endforeach
 
-            {{-- RINCIAN TAMBAHAN SAAT FORMAT = DETAIL --}}
-            @if($hasItemDisc)
-                @php $sumItemDisc = collect($items)->sum('discount_amount'); @endphp
-                <tr>
-                    <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">Diskon Item</td>
-                    <td style="padding: 4px 6px; color: #b91c1c;">
-                        <table class="amount-box">
+            {{-- SUBTOTAL (Tampil bila ada Pajak / Biaya / Potongan agar perhitungan jelas) --}}
+            @if($hasAdjustments)
+                <tr class="row-subtotal">
+                    <td colspan="4" class="fw-bold" style="text-align: right; padding-right: 15px;">Subtotal</td>
+                    <td style="padding: 4px 6px;">
+                        <table class="amount-box fw-bold">
                             <tr>
-                                <td class="curr-txt">- {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($sumItemDisc, $decimals, ',', '.') }}</td>
+                                <td class="curr-txt">{{ $currency }}</td>
+                                <td class="num-txt">{{ number_format($itemsSubtotal, $decimals, ',', '.') }}</td>
                             </tr>
                         </table>
                     </td>
                 </tr>
             @endif
 
-            @if($hasExtraTax)
+            @if($isDetail)
+                {{-- RINCIAN LENGKAP SAAT FORMAT = DETAIL --}}
+                @if($hasItemDisc)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">Diskon Item</td>
+                        <td style="padding: 4px 6px; color: #b91c1c;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">({{ number_format($sumItemDisc, $decimals, ',', '.') }})</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endif
+
+                @if($hasExtraTax)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px;">Total Pajak (PPN)</td>
+                        <td style="padding: 4px 6px;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">{{ number_format($totalTax, $decimals, ',', '.') }}</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endif
+
+                @foreach($charges as $chg)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px;">
+                            Biaya Tambahan: {{ $chg['name'] }} {{ !empty($chg['note']) ? "({$chg['note']})" : '' }}
+                        </td>
+                        <td style="padding: 4px 6px;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">{{ number_format($chg['amount'], $decimals, ',', '.') }}</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endforeach
+
+                @foreach($discounts as $dsc)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">
+                            Potongan: {{ $dsc['name'] }} {{ !empty($dsc['note']) ? "({$dsc['note']})" : '' }}
+                        </td>
+                        <td style="padding: 4px 6px; color: #b91c1c;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">({{ number_format($dsc['amount'], $decimals, ',', '.') }})</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endforeach
+            @else
+                {{-- RINGKASAN PENAMBAH / PENGURANG SAAT FORMAT = SUMMARY / RINGKAS --}}
+                @if($hasExtraTax)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px;">Total Pajak (PPN)</td>
+                        <td style="padding: 4px 6px;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">{{ number_format($totalTax, $decimals, ',', '.') }}</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endif
+
+                @if($totalCharges > 0)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px;">Total Biaya Tambahan</td>
+                        <td style="padding: 4px 6px;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">{{ number_format($totalCharges, $decimals, ',', '.') }}</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endif
+
+                @if(($sumItemDisc + $totalDisc) > 0)
+                    <tr>
+                        <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">Total Potongan / Diskon</td>
+                        <td style="padding: 4px 6px; color: #b91c1c;">
+                            <table class="amount-box">
+                                <tr>
+                                    <td class="curr-txt">{{ $currency }}</td>
+                                    <td class="num-txt">({{ number_format($sumItemDisc + $totalDisc, $decimals, ',', '.') }})</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                @endif
+            @endif
+
+            {{-- BARIS SELISIH PEMBULATAN (Tampil jika ada selisih pembulatan) --}}
+            @if($hasRoundingDiff)
                 <tr>
-                    <td colspan="4" style="text-align: right; padding-right: 15px;">Total Pajak (PPN)</td>
-                    <td style="padding: 4px 6px;">
+                    <td colspan="4" style="text-align: right; padding-right: 15px; color: #475569;">Pembulatan (Rounding)</td>
+                    <td style="padding: 4px 6px; color: #475569;">
                         <table class="amount-box">
                             <tr>
-                                <td class="curr-txt">+ {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($bpr['total_tax'], $decimals, ',', '.') }}</td>
+                                <td class="curr-txt">{{ $currency }}</td>
+                                <td class="num-txt">
+                                    {{ $roundingDiff < 0 ? '(' . number_format(abs($roundingDiff), $decimals, ',', '.') . ')' : number_format($roundingDiff, $decimals, ',', '.') }}
+                                </td>
                             </tr>
                         </table>
                     </td>
                 </tr>
             @endif
-
-            @foreach($charges as $chg)
-                <tr>
-                    <td colspan="4" style="text-align: right; padding-right: 15px;">
-                        Biaya Tambahan: {{ $chg['name'] }} {{ !empty($chg['note']) ? "({$chg['note']})" : '' }}
-                    </td>
-                    <td style="padding: 4px 6px;">
-                        <table class="amount-box">
-                            <tr>
-                                <td class="curr-txt">+ {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($chg['amount'], $decimals, ',', '.') }}</td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
-            @endforeach
-
-            @foreach($discounts as $dsc)
-                <tr>
-                    <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">
-                        Potongan: {{ $dsc['name'] }} {{ !empty($dsc['note']) ? "({$dsc['note']})" : '' }}
-                    </td>
-                    <td style="padding: 4px 6px; color: #b91c1c;">
-                        <table class="amount-box">
-                            <tr>
-                                <td class="curr-txt">- {{ $currency }}</td>
-                                <td class="num-txt">{{ number_format($dsc['amount'], $decimals, ',', '.') }}</td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
-            @endforeach
 
             {{-- BARIS GRAND TOTAL --}}
-            <tr>
+            <tr class="row-grandtotal">
                 <td colspan="4" class="fw-bold" style="text-align: right; padding-right: 15px;">GRAND TOTAL</td>
                 <td style="padding: 4px 6px;">
                     <table class="amount-box fw-bold">
@@ -364,8 +529,6 @@
                             <span style="font-size: 7pt; color: #555;">
                                 {{ \Carbon\Carbon::parse($approval->approved_at)->locale('id')->translatedFormat('d M Y H:i') }}
                             </span>
-                        @elseif(!empty($jabatanLengkap))
-                            <span style="font-size: 7pt; color: #555;">{{ $jabatanLengkap }}</span>
                         @else
                             <span style="font-size: 7pt; color: transparent;">-</span>
                         @endif

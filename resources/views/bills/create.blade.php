@@ -42,6 +42,21 @@
 
 @php
     $taxes = $taxes ?? \App\Models\Tax::where('is_active', 1)->orderBy('percent')->get();
+
+    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
+        ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+        ->pluck('setting_value', 'setting_key');
+
+    $rConfig = $roundingConfig ?? [
+        'default_mode' => $rSettings['rounding_default_mode'] ?? 'none',
+        'up_step'      => max(0.01, (float) ($rSettings['rounding_up_step'] ?? 1)),
+        'down_step'    => max(0.01, (float) ($rSettings['rounding_down_step'] ?? 1)),
+    ];
+
+    $activeRoundingMode = old('rounding_mode', $rConfig['default_mode']);
+    $upStepFormatted    = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
+    $downStepFormatted  = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
 @endphp
 
 <div class="py-4 container-fluid">
@@ -124,14 +139,14 @@
                                         <option value="range" {{ old('period_mode') === 'range' ? 'selected' : '' }}>Rentang</option>
                                     </select>
 
-                                    {{-- MODE 1: BULANAN (Default mengikuti Tgl Tagihan, bebas pilih bulan & tahun) --}}
+                                    {{-- MODE 1: BULANAN --}}
                                     <input type="month"
                                         id="period_month_input"
                                         name="period_month"
                                         class="form-control fw-semibold {{ old('period_mode', 'month') !== 'month' ? 'd-none' : '' }}"
                                         value="{{ old('period_month', date('Y-m')) }}">
 
-                                    {{-- MODE 2: TAHUNAN (Tahun kemarin, tahun ini, tahun depan, dst.) --}}
+                                    {{-- MODE 2: TAHUNAN --}}
                                     <select id="period_year_input" name="period_year" class="form-select fw-semibold {{ old('period_mode') !== 'year' ? 'd-none' : '' }}">
                                         @php
                                             $baseYear = (int) date('Y');
@@ -145,7 +160,7 @@
                                     </select>
                                 </div>
 
-                                {{-- MODE 3: RENTANG BULAN (Misal: Jan 2026 s/d Des 2026 atau Jul 2026 s/d Jun 2027) --}}
+                                {{-- MODE 3: RENTANG BULAN --}}
                                 <div id="period_range_box" class="gap-1 mt-1 {{ old('period_mode') === 'range' ? 'd-flex' : 'd-none' }} align-items-center">
                                     <input type="month" id="period_start_input" name="period_start" class="form-control form-control-sm"
                                         value="{{ old('period_start', date('Y-m')) }}">
@@ -154,7 +169,7 @@
                                         value="{{ old('period_end', date('Y-m', strtotime('+11 months'))) }}">
                                 </div>
 
-                                {{-- Pintasan Cepat 1-Klik (-1 Bln / Bln Tagihan / +1 Bln) --}}
+                                {{-- Pintasan Cepat 1-Klik --}}
                                 <div id="period_quick_buttons" class="flex-wrap gap-1 mt-1 d-flex">
                                     <button type="button" class="px-2 py-0 border btn btn-light btn-sm rounded-pill text-muted quick-period-btn" data-offset="-1" title="Mundur 1 Bulan dari Tgl Tagihan">
                                         -1 Bln (Post-paid)
@@ -167,7 +182,7 @@
                                     </button>
                                 </div>
 
-                                {{-- Hidden period_offset agar tetap kompatibel dengan logic recurring yang sudah ada --}}
+                                {{-- Hidden period_offset --}}
                                 <input type="hidden" name="period_offset" id="period_offset_hidden" value="{{ old('period_offset', 0) }}">
 
                                 <div class="mt-1 form-text text-primary fw-semibold" id="period_preview_text" style="font-size: 0.72rem;">
@@ -181,7 +196,7 @@
                 {{-- CARD 2: DETAIL PEMBAYARAN --}}
                 <div class="modern-card">
                     <div class="modern-card-header">
-                        <h5 class="section-title"><i class="bi bi-wallet2"></i> 2. Detail Pembayaran & Workflow</h5>
+                        <h5 class="section-title"><i class="bi bi-wallet2"></i> 2. Detail Pembayaran &amp; Workflow</h5>
                     </div>
                     <div class="p-4 card-body">
                         <div class="row g-4">
@@ -257,7 +272,7 @@
                 {{-- CARD 4: RINCIAN ITEM --}}
                 <div class="modern-card">
                     <div class="flex-wrap gap-2 modern-card-header d-flex justify-content-between align-items-center">
-                        <h5 class="mb-0 section-title"><i class="bi bi-list-check"></i> 3. Rincian Barang & Jasa</h5>
+                        <h5 class="mb-0 section-title"><i class="bi bi-list-check"></i> 3. Rincian Barang &amp; Jasa</h5>
 
                         {{-- Tool Pajak Global --}}
                         <div class="w-auto shadow-sm input-group input-group-sm">
@@ -281,9 +296,9 @@
                         <table class="table align-middle table-items" id="itemTable">
                             <thead>
                                 <tr>
-                                    <th width="40%">Item & Spesifikasi</th>
-                                    <th width="25%">Kuantitas & Harga</th>
-                                    <th width="30%">Pajak & Diskon Item</th>
+                                    <th width="40%">Item &amp; Spesifikasi</th>
+                                    <th width="25%">Kuantitas &amp; Harga</th>
+                                    <th width="30%">Pajak &amp; Diskon Item</th>
                                     <th width="5%" class="text-center">Aksi</th>
                                 </tr>
                             </thead>
@@ -312,7 +327,7 @@
                                     <td>
                                         <div class="item-box">
                                             <label class="text-xs form-label fw-bold text-muted">Jumlah (Qty) <span class="text-danger">*</span></label>
-                                            <input type="number" name="items[0][qty]" class="mb-3 text-center form-control form-control-sm qty fw-bold" value="1" min="1">
+                                            <input type="number" name="items[0][qty]" class="mb-3 text-center form-control form-control-sm qty fw-bold" value="1" min="1" step="any">
 
                                             <label class="text-xs form-label fw-bold text-muted">Harga Satuan <span class="text-danger">*</span></label>
                                             <div class="input-group input-group-sm">
@@ -373,7 +388,7 @@
                     <div class="col-md-7">
                         <div class="mb-0 modern-card h-100">
                             <div class="p-4 card-body">
-                                <h6 class="mb-4 fw-bold text-dark"><i class="bi bi-calculator me-2 text-warning"></i>Biaya Ekstra & Potongan Global</h6>
+                                <h6 class="mb-4 fw-bold text-dark"><i class="bi bi-calculator me-2 text-warning"></i>Biaya Ekstra &amp; Potongan Global</h6>
 
                                 <div class="p-3 mb-3 border rounded-3 bg-light border-warning-subtle">
                                     <div id="chargeContainer"></div>
@@ -441,6 +456,36 @@
                             <span class="fw-bold text-danger">- <span class="curr-symbol-display">Rp</span> <span id="display_extra_discounts">0</span></span>
                         </div>
 
+                        {{-- PENGATURAN PEMBULATAN DINAMIS DARI DATABASE --}}
+                        <div class="pt-2 mb-3 border-top">
+                            <label for="rounding_mode" class="mb-1 form-label small fw-bold text-muted">
+                                <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan Tagihan
+                            </label>
+                            <select name="rounding_mode"
+                                    id="rounding_mode"
+                                    class="form-select form-select-sm fw-semibold"
+                                    data-up-step="{{ $rConfig['up_step'] }}"
+                                    data-down-step="{{ $rConfig['down_step'] }}">
+                                <option value="none" {{ $activeRoundingMode === 'none' ? 'selected' : '' }}>
+                                    Tanpa Pembulatan (Murni)
+                                </option>
+                                <option value="up" {{ $activeRoundingMode === 'up' ? 'selected' : '' }}>
+                                    Pembulatan Ke Atas (Kelipatan {{ $upStepFormatted }})
+                                </option>
+                                <option value="down" {{ $activeRoundingMode === 'down' ? 'selected' : '' }}>
+                                    Pembulatan Ke Bawah (Kelipatan {{ $downStepFormatted }})
+                                </option>
+                                <option value="nearest" {{ $activeRoundingMode === 'nearest' ? 'selected' : '' }}>
+                                    Pembulatan Terdekat (Kelipatan {{ $upStepFormatted }})
+                                </option>
+                            </select>
+
+                            <div class="mt-1 d-flex justify-content-between align-items-center text-muted" style="font-size: 0.72rem;">
+                                <span>Total Sebelum Pembulatan:</span>
+                                <span class="fw-semibold"><span class="curr-symbol-display">Rp</span> <span id="display_raw_total">0</span></span>
+                            </div>
+                        </div>
+
                         <div class="total-box">
                             <div class="mb-2 text-muted fw-bold text-uppercase" style="font-size: 0.75rem; letter-spacing: 1px;">TOTAL DIBAYARKAN</div>
                             <h2 class="mb-0 fw-bolder text-primary"><span class="curr-symbol-display fs-5">Rp</span> <span id="display_grand_total">0</span></h2>
@@ -449,7 +494,7 @@
                         <button type="button" id="btnSubmitForm" class="py-3 mt-4 shadow-sm btn btn-primary w-100 rounded-pill fw-bold d-flex align-items-center justify-content-center" style="font-size: 1.05rem;">
                             <i class="bi bi-save2 fs-5 me-2"></i> Simpan Tagihan
                         </button>
-                        <a href="{{ route('bills.index') }}" class="py-2 mt-2 border-0 btn btn-light w-100 rounded-pill fw-bold text-muted">Batal & Kembali</a>
+                        <a href="{{ route('bills.index') }}" class="py-2 mt-2 border-0 btn btn-light w-100 rounded-pill fw-bold text-muted">Batal &amp; Kembali</a>
                     </div>
                 </div>
             </div>
@@ -602,34 +647,10 @@ document.addEventListener('DOMContentLoaded', function () {
     updatePeriodUI();
 });
 
-document.addEventListener('DOMContentLoaded', function() {
-    const billForm = document.getElementById('billForm');
-
-    if (billForm) {
-        billForm.addEventListener('submit', function(e) {
-            if (e.defaultPrevented) return;
-
-            const submitBtn = this.querySelector('button[type="submit"]');
-            if (submitBtn) {
-                if (submitBtn.disabled) {
-                    e.preventDefault();
-                    return;
-                }
-                submitBtn.disabled = true;
-                submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
-            }
-        });
-    }
-});
-
 // Buka kembali tombol jika user menekan tombol Back di browser
 window.addEventListener('pageshow', function(event) {
     if (event.persisted) {
-        const submitBtn = document.querySelector('#billForm button[type="submit"]');
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="bi bi-save me-1"></i> Simpan Tagihan';
-        }
+        $('#btnSubmitForm').prop('disabled', false).html('<i class="bi bi-save2 fs-5 me-2"></i> Simpan Tagihan');
     }
 });
 
@@ -642,22 +663,58 @@ $(document).ready(function() {
     }
     initSelect2();
 
-    function formatNumber(num) { return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
-    function unformatNumber(str) { return parseInt(str.toString().replace(/[^0-9]/g, '')) || 0; }
+    // Format angka mendukung bilangan bulat maupun desimal (misal: 665.470,53 atau 665.471)
+    function formatNumber(num) {
+        if (isNaN(num) || num === null) return '0';
+        const rounded = Math.round(num * 100) / 100;
+        const parts = rounded.toString().split('.');
+        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+        if (parts[1]) {
+            parts[1] = parts[1].replace(/0+$/, '');
+            return parts[1].length > 0 ? parts.join(',') : parts[0];
+        }
+        return parts[0];
+    }
+
+    function unformatNumber(str) {
+        if (typeof str === 'number') return str;
+        const cleaned = str.toString().replace(/\./g, '').replace(',', '.').replace(/[^0-9.]/g, '');
+        return parseFloat(cleaned) || 0;
+    }
+
+    // Fungsi Pembulatan Dinamis dari atribut data-up-step & data-down-step
+    function applyRounding(amount, mode) {
+        const cleanAmount = Math.round(amount * 10000) / 10000;
+        const selectEl    = document.getElementById('rounding_mode');
+        const upStep      = parseFloat(selectEl?.dataset.upStep) || 1;
+        const downStep    = parseFloat(selectEl?.dataset.downStep) || 1;
+
+        switch (mode) {
+            case 'up':
+                return Math.ceil(cleanAmount / upStep) * upStep;
+            case 'down':
+                return Math.floor(cleanAmount / downStep) * downStep;
+            case 'nearest':
+                return Math.round(cleanAmount / upStep) * upStep;
+            case 'none':
+            default:
+                return Math.round(cleanAmount * 100) / 100;
+        }
+    }
 
     $(document).on('keyup', '.price-display, .disc-val-display, .tax-val-display, .charge-display, .ext-disc-display, #global_tax_val', function() {
         let isPercent = false;
 
-        if($(this).hasClass('disc-val-display')) {
+        if ($(this).hasClass('disc-val-display')) {
             isPercent = $(this).closest('.input-group').find('.disc-type').val() === 'percent';
-        } else if($(this).hasClass('tax-val-display')) {
+        } else if ($(this).hasClass('tax-val-display')) {
             isPercent = $(this).closest('.input-group').find('.tax-type').val() === 'percent';
-        } else if($(this).attr('id') === 'global_tax_val') {
+        } else if ($(this).attr('id') === 'global_tax_val') {
             isPercent = $('#global_tax_type').val() === 'percent';
         }
 
         let val = unformatNumber($(this).val());
-        if(isPercent && val > 100) val = 100;
+        if (isPercent && val > 100) val = 100;
 
         $(this).val(isPercent ? val : formatNumber(val));
 
@@ -670,7 +727,8 @@ $(document).ready(function() {
     $(document).on('change', '.disc-type', function() {
         let displayInput = $(this).closest('.input-group').find('input[type="text"]');
         let hiddenInput = $(this).closest('.input-group').find('input[type="hidden"]');
-        displayInput.val(0); hiddenInput.val(0);
+        displayInput.val(0);
+        hiddenInput.val(0);
         calculate();
     });
 
@@ -729,7 +787,7 @@ $(document).ready(function() {
 
         if ($(this).val() === 'percent') {
             masterSelect.removeClass('d-none');
-            if(masterSelect.val() === 'MANUAL_PERCENT') {
+            if (masterSelect.val() === 'MANUAL_PERCENT') {
                 valDisplay.removeClass('d-none');
             } else {
                 valDisplay.addClass('d-none');
@@ -758,7 +816,7 @@ $(document).ready(function() {
         let manualValDisplay = $('#global_tax_val').val();
         let manualValReal = unformatNumber(manualValDisplay);
 
-        if($('.item-row').length === 0) return;
+        if ($('.item-row').length === 0) return;
 
         $('.item-row').each(function() {
             let rowType = $(this).find('.tax-type');
@@ -819,7 +877,7 @@ $(document).ready(function() {
             <td>
                 <div class="item-box">
                     <label class="text-xs form-label fw-bold text-muted">Jumlah (Qty) <span class="text-danger">*</span></label>
-                    <input type="number" name="items[${index}][qty]" class="mb-3 text-center form-control form-control-sm qty fw-bold" value="1" min="1">
+                    <input type="number" name="items[${index}][qty]" class="mb-3 text-center form-control form-control-sm qty fw-bold" value="1" min="1" step="any">
 
                     <label class="text-xs form-label fw-bold text-muted">Harga Satuan <span class="text-danger">*</span></label>
                     <div class="input-group input-group-sm">
@@ -917,20 +975,28 @@ $(document).ready(function() {
     });
 
     $(document).on('click', '.remove-item', function() {
-        if ($('.item-row').length > 1) {$(this).closest('.item-row').remove(); calculate(); }
-        else { Swal.fire('Oops!', 'Minimal harus ada 1 barang/jasa.', 'warning'); }
+        if ($('.item-row').length > 1) {
+            $(this).closest('.item-row').remove();
+            calculate();
+        } else {
+            Swal.fire('Oops!', 'Minimal harus ada 1 barang/jasa.', 'warning');
+        }
     });
-    $(document).on('click', '.remove-extra', function() {$(this).closest('.charge-row, .discount-row').remove(); calculate(); });
+    $(document).on('click', '.remove-extra', function() {
+        $(this).closest('.charge-row, .discount-row').remove();
+        calculate();
+    });
 
     $('#addFile').click(function() {
         $('#attachmentContainer').append(`<div class="mb-2 input-group"><input type="file" name="attachments[]" class="form-control" accept=".pdf,.jpg,.jpeg,.png"><button class="border btn btn-light remove-file text-danger" type="button"><i class="bi bi-x-lg"></i></button></div>`);
     });
-    $(document).on('click', '.remove-file', function() {$(this).closest('.input-group').remove(); });
+    $(document).on('click', '.remove-file', function() { $(this).closest('.input-group').remove(); });
 
     $('#currency_select').change(updateSymbols);
     function updateSymbols() {
-        const symbol = $('#currency_select option:selected').data('symbol');
-        $('.curr-symbol').text(symbol); $('.curr-symbol-display').text(symbol);
+        const symbol = $('#currency_select option:selected').data('symbol') || 'Rp';
+        $('.curr-symbol').text(symbol);
+        $('.curr-symbol-display').text(symbol);
         $('.disc-type option[value="fixed"], .tax-type option[value="fixed"], #global_tax_type option[value="fixed"]').text(symbol);
     }
 
@@ -956,25 +1022,33 @@ $(document).ready(function() {
             const taxType = $(this).find('.tax-type').val();
             const itemTax = (taxType === 'fixed') ? taxVal : (dpp * taxVal / 100);
 
-            totalGross += gross; totalItemDisc += itemDisc; totalTax += itemTax;
+            totalGross += gross;
+            totalItemDisc += itemDisc;
+            totalTax += itemTax;
         });
 
         $('.charge-row').each(function() { totalCharge += parseFloat($(this).find('.charge-real').val()) || 0; });
         $('.discount-row').each(function() { totalExtDiscount += parseFloat($(this).find('.ext-disc-real').val()) || 0; });
 
         const subtotal = totalGross - totalItemDisc + totalTax;
-        let grandTotal = subtotal + totalCharge - totalExtDiscount;
-        if(grandTotal < 0) grandTotal = 0;
+        let rawGrandTotal = subtotal + totalCharge - totalExtDiscount;
+        if (rawGrandTotal < 0) rawGrandTotal = 0;
+
+        // Terapkan mode pembulatan pilihan user berdasarkan kelipatan di system_settings
+        const roundingMode = $('#rounding_mode').val() || 'none';
+        const grandTotal = applyRounding(rawGrandTotal, roundingMode);
 
         $('#display_subtotal').text(formatNumber(totalGross));
         $('#display_item_discount').text(formatNumber(totalItemDisc));
         $('#display_tax').text(formatNumber(totalTax));
         $('#display_charges').text(formatNumber(totalCharge));
         $('#display_extra_discounts').text(formatNumber(totalExtDiscount));
+        $('#display_raw_total').text(formatNumber(rawGrandTotal));
         $('#display_grand_total').text(formatNumber(grandTotal));
     }
 
     $(document).on('input', '.qty', calculate);
+    $(document).on('change', '#rounding_mode', calculate);
 
     $('#btnSubmitForm').click(function() {
         const form = document.getElementById('billForm');
@@ -999,34 +1073,31 @@ $(document).ready(function() {
         });
     });
 
-    // Pengaman: Kembalikan tombol seperti semula jika user menekan tombol Back di Chrome
-    window.addEventListener('pageshow', function(event) {
-        if (event.persisted) {
-            $('#btnSubmitForm').prop('disabled', false).html('<i class="bi bi-save me-1"></i> Simpan Tagihan');
-        }
-    });
-
     // ==========================================
     // AUTO FILL NAMA CUSTOM DARI MASTER
     // ==========================================
     window.onOpexItemSelect = function(selectObj, index) {
-        if(!selectObj.options || selectObj.selectedIndex < 0) return;
+        if (!selectObj.options || selectObj.selectedIndex < 0) return;
         let selectedOption = selectObj.options[selectObj.selectedIndex];
         let itemNameRaw = selectedOption.text;
 
         let itemNameSplit = itemNameRaw.split(' - ');
         let cleanName = itemNameSplit.length > 1 ? itemNameSplit.slice(1).join(' - ') : itemNameRaw;
 
-        if(selectObj.value !== "") {
-            document.getElementById('name_override_' + index).value = cleanName;
+        const targetInput = document.getElementById('name_override_' + index);
+        if (!targetInput) return;
+
+        if (selectObj.value !== "") {
+            targetInput.value = cleanName;
         } else {
-            document.getElementById('name_override_' + index).value = "";
+            targetInput.value = "";
         }
     };
 
     $('.select2-item').first().on('change', function() { onOpexItemSelect(this, 0); });
 
     updateSymbols();
+    calculate();
 });
 </script>
 @endpush
