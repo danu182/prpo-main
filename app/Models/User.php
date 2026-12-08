@@ -79,4 +79,43 @@ class User extends Authenticatable
     }
 
 
+    // Tambahkan di $casts pada User.php:
+    // 'email_notif_enabled'     => 'boolean',
+    // 'email_notif_preferences' => 'array',
+
+    /**
+     * Cek apakah user mengizinkan pengiriman email untuk modul & peran tertentu
+     *
+     * @param string $documentClass (contoh: App\Models\BillRequest)
+     * @param string $roleContext   ('approver' atau 'requester')
+     */
+    public function wantsEmailNotification(string $documentClass, string $roleContext = 'approver'): bool
+    {
+        if (empty($this->email) || !$this->email_notif_enabled) {
+            return false;
+        }
+
+        $prefs = $this->email_notif_preferences;
+
+        // Jika user belum pernah mengatur preferensi, default-nya aktif untuk semua modul
+        if (empty($prefs) || !is_array($prefs)) {
+            return true;
+        }
+
+        if ($roleContext === 'approver' && isset($prefs['notify_as_approver']) && !$prefs['notify_as_approver']) {
+            return false;
+        }
+
+        if ($roleContext === 'requester' && isset($prefs['notify_as_requester']) && !$prefs['notify_as_requester']) {
+            return false;
+        }
+
+        if (isset($prefs['modules']) && is_array($prefs['modules'])) {
+            return in_array($documentClass, $prefs['modules']);
+        }
+
+        return true;
+    }
+
+
 }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\DocumentType;
 use App\Models\Warehouse;
 use App\Models\User;
 use App\Models\JobTitle;
@@ -18,56 +19,59 @@ use App\Exports\UsersExport;
 
 class UserController extends Controller
 {
-
-
     // 1. TAMPILKAN DAFTAR PENGGUNA
     public function index(Request $request)
     {
-        $search       = trim((string)$request->input('search'));
-        $companyId    =$request->input('company_id');
-        $departmentId =$request->input('department_id');
-        $roleName     =$request->input('role');
-        $status       =$request->input('status');
+        $search       = trim((string) $request->input('search'));
+        $companyId    = $request->input('company_id');
+        $departmentId = $request->input('department_id');
+        $roleName     = $request->input('role');
+        $status       = $request->input('status');
 
         $users = User::with(['company', 'department', 'roles', 'warehouses'])
-            ->when($search !== '', function ($query) use ($search) {$query->where(function ($q) use ($search) {
-                    $q->where('name', 'like', "\%{$search}%")
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', "%{$search}%")
                       ->orWhere('email', 'like', "%{$search}%")
                       ->orWhere('job_title', 'like', "%{$search}%");
                 });
             })
             ->when($companyId, function ($query) use ($companyId) {
-                if ($companyId === 'none') {$query->whereNull('company_id');
+                if ($companyId === 'none') {
+                    $query->whereNull('company_id');
                 } else {
-                    $query->where('company_id',$companyId);
+                    $query->where('company_id', $companyId);
                 }
             })
             ->when($departmentId, function ($query) use ($departmentId) {
-                if ($departmentId === 'none') {$query->whereNull('department_id');
+                if ($departmentId === 'none') {
+                    $query->whereNull('department_id');
                 } else {
-                    $query->where('department_id',$departmentId);
+                    $query->where('department_id', $departmentId);
                 }
             })
             ->when($roleName, function ($query) use ($roleName) {
-                if ($roleName === 'none') {$query->doesntHave('roles');
+                if ($roleName === 'none') {
+                    $query->doesntHave('roles');
                 } else {
-                    $query->whereHas('roles', fn($r) => $r->where('name',$roleName));
+                    $query->whereHas('roles', fn($r) => $r->where('name', $roleName));
                 }
             })
-            ->when($status !== null &&$status !== '', function ($query) use ($status) {
-                $query->where('is_active',$status === '1');
+            ->when($status !== null && $status !== '', function ($query) use ($status) {
+                $query->where('is_active', $status === '1');
             })
             ->orderBy('name', 'asc')
             ->paginate(10)
             ->withQueryString();
 
         $companies   = Company::orderBy('name', 'asc')->get();
-        $departments = Department::orderBy('name', 'asc')->get();$roles       = Role::orderBy('name', 'asc')->get();
-        $warehouses  = Warehouse::orderBy('name', 'asc')->get();$jobTitles   = JobTitle::where('is_active', true)->orderBy('name', 'asc')->get();
+        $departments = Department::orderBy('name', 'asc')->get();
+        $roles       = Role::orderBy('name', 'asc')->get();
+        $warehouses  = Warehouse::orderBy('name', 'asc')->get();
+        $jobTitles   = JobTitle::where('is_active', true)->orderBy('name', 'asc')->get();
 
         return view('users.index', compact('users', 'search', 'companies', 'departments', 'roles', 'warehouses', 'jobTitles'));
     }
-
 
     // 2. SIMPAN PENGGUNA BARU
     public function store(Request $request)
@@ -81,6 +85,7 @@ class UserController extends Controller
             'job_title'     => 'required|string|max:255',
             'roles'         => 'nullable|array',
             'warehouse_ids' => 'nullable|array',
+            'notif_modules' => 'nullable|array',
             'avatar'        => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
             'signature'     => 'nullable|image|mimes:png,jpg,jpeg|max:2048',
         ]);
@@ -88,13 +93,19 @@ class UserController extends Controller
         DB::beginTransaction();
         try {
             $user = User::create([
-                'name'          => $request->name,
-                'email'         => $request->email,
-                'password'      => Hash::make($request->password),
-                'company_id'    => $request->company_id,
-                'department_id' => $request->department_id,
-                'job_title'     => $request->job_title,
-                'is_active'     => 1,
+                'name'                    => $request->name,
+                'email'                   => $request->email,
+                'password'                => Hash::make($request->password),
+                'company_id'              => $request->company_id,
+                'department_id'           => $request->department_id,
+                'job_title'               => $request->job_title,
+                'is_active'               => 1,
+                'email_notif_enabled'     => $request->boolean('email_notif_enabled'),
+                'email_notif_preferences' => [
+                    'notify_as_approver'  => $request->boolean('notify_as_approver'),
+                    'notify_as_requester' => $request->boolean('notify_as_requester'),
+                    'modules'             => $request->input('notif_modules', []),
+                ],
             ]);
 
             $needsUpdate = false;
@@ -142,6 +153,7 @@ class UserController extends Controller
             'is_active'     => 'required|boolean',
             'roles'         => 'nullable|array',
             'warehouse_ids' => 'nullable|array',
+            'notif_modules' => 'nullable|array',
             'avatar'        => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
             'signature'     => 'nullable|image|mimes:png,jpg,jpeg|max:2048',
         ];
@@ -154,12 +166,18 @@ class UserController extends Controller
 
         DB::beginTransaction();
         try {
-            $user->name          = $request->name;
-            $user->email         = $request->email;
-            $user->company_id    = $request->company_id;
-            $user->department_id = $request->department_id;
-            $user->job_title     = $request->job_title;
-            $user->is_active     = $request->is_active;
+            $user->name                    = $request->name;
+            $user->email                   = $request->email;
+            $user->company_id              = $request->company_id;
+            $user->department_id           = $request->department_id;
+            $user->job_title               = $request->job_title;
+            $user->is_active               = $request->is_active;
+            $user->email_notif_enabled     = $request->boolean('email_notif_enabled');
+            $user->email_notif_preferences = [
+                'notify_as_approver'  => $request->boolean('notify_as_approver'),
+                'notify_as_requester' => $request->boolean('notify_as_requester'),
+                'modules'             => $request->input('notif_modules', []),
+            ];
 
             if ($request->filled('password')) {
                 $user->password = Hash::make($request->password);
@@ -184,7 +202,7 @@ class UserController extends Controller
             $user->warehouses()->sync($request->warehouse_ids ?? []);
 
             DB::commit();
-            return back()->with('success', 'Data & Hak Akses (' . $user->name . ') berhasil diperbarui!');
+            return back()->with('success', 'Data, Hak Akses & Preferensi Notifikasi (' . $user->name . ') berhasil diperbarui!');
         } catch (\Exception $e) {
             DB::rollBack();
             return back()->withInput()->with('error', 'Gagal memperbarui user: ' . $e->getMessage());
@@ -244,8 +262,8 @@ class UserController extends Controller
             $seenEmails  = [];
 
             // Peta ID => Nama untuk Perusahaan & Departemen
-            $companiesMap = Company::pluck('name', 'id')->toArray();    // [6 => 'PT PANDU DEWANATA', ...]
-            $deptsMap     = Department::pluck('name', 'id')->toArray(); // [4 => 'EDITORIAL', ...]
+            $companiesMap = Company::pluck('name', 'id')->toArray();
+            $deptsMap     = Department::pluck('name', 'id')->toArray();
 
             // Peta role case-insensitive: ['staff' => 'Staff', ...]
             $validRoles = Role::pluck('name')->mapWithKeys(fn($r) => [strtolower(trim($r)) => $r])->toArray();
@@ -370,6 +388,8 @@ class UserController extends Controller
             return redirect()->route('users.import_form')->with('error', 'Sesi habis. Upload ulang file Anda.');
         }
 
+        $defaultModules = DocumentType::where('is_active', true)->pluck('model_class')->toArray();
+
         DB::beginTransaction();
         try {
             $countSuccess = 0;
@@ -379,13 +399,19 @@ class UserController extends Controller
                 }
 
                 $user = User::create([
-                    'name'          => $row['name'],
-                    'email'         => $row['email'],
-                    'password'      => Hash::make(!empty($row['password']) ? $row['password'] : '123456'),
-                    'company_id'    => !empty($row['company_id']) ? $row['company_id'] : null,
-                    'department_id' => !empty($row['department_id']) ? $row['department_id'] : null,
-                    'job_title'     => !empty($row['job_title']) ? $row['job_title'] : 'Staff',
-                    'is_active'     => 1,
+                    'name'                    => $row['name'],
+                    'email'                   => $row['email'],
+                    'password'                => Hash::make(!empty($row['password']) ? $row['password'] : '123456'),
+                    'company_id'              => !empty($row['company_id']) ? $row['company_id'] : null,
+                    'department_id'           => !empty($row['department_id']) ? $row['department_id'] : null,
+                    'job_title'               => !empty($row['job_title']) ? $row['job_title'] : 'Staff',
+                    'is_active'               => 1,
+                    'email_notif_enabled'     => true,
+                    'email_notif_preferences' => [
+                        'notify_as_approver'  => true,
+                        'notify_as_requester' => true,
+                        'modules'             => $defaultModules,
+                    ],
                 ]);
 
                 if (!empty($row['role']) && Role::where('name', $row['role'])->exists()) {

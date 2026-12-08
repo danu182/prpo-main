@@ -261,7 +261,7 @@
         {{-- 9. SETTINGS --}}
         @can('menu_settings')
         @php
-            $isSettingsActive = request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'statuses.*', 'system-settings.*', 'admin.backups.*');
+            $isSettingsActive = request()->routeIs('users.*', 'roles.*', 'workflows.*', 'document-types.*', 'statuses.*', 'system-settings.*', 'settings.mail.*', 'admin.backups.*');
         @endphp
         <div class="sidebar-dropdown">
             <a href="#menuSettings" class="sidebar-link {{ $isSettingsActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isSettingsActive ? 'true' : 'false' }}">
@@ -275,6 +275,7 @@
                     <a href="{{ route('document-types.index') }}" class="sidebar-sublink {{ request()->routeIs('document-types.*') ? 'active' : '' }}">Document Types</a>
                     <a href="{{ route('statuses.index') }}" class="sidebar-sublink {{ request()->routeIs('statuses.*') ? 'active' : '' }}">Master Status Dokumen</a>
                     <a href="{{ route('system-settings.index') }}" class="sidebar-sublink {{ request()->routeIs('system-settings.*') ? 'active' : '' }}">System Settings</a>
+                    <a href="{{ route('settings.mail.edit') }}" class="sidebar-sublink {{ request()->routeIs('settings.mail.*') ? 'active' : '' }}">Pengaturan Email (SMTP)</a>
                     <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">Monitoring Backup</a>
                 @endcan
             </div>

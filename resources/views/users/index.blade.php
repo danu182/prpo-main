@@ -9,6 +9,11 @@
 @endpush
 
 @section('content')
+@php
+    $allDocTypes = \App\Models\DocumentType::where('is_active', true)->orderBy('name')->get();
+    $allDocClasses = $allDocTypes->pluck('model_class')->toArray();
+@endphp
+
 <div class="pb-5 container-fluid text-dark">
 
     {{-- HEADER --}}
@@ -163,6 +168,11 @@
                                 <div>
                                     <div class="fw-bold text-dark">{{ $user->name }}</div>
                                     <div class="small text-muted">{{ $user->email }}</div>
+                                    @if($user->email_notif_enabled)
+                                        <span class="mt-1 border badge bg-primary-subtle text-primary border-primary-subtle" style="font-size: 0.65rem;">
+                                            <i class="bi bi-envelope-check me-1"></i>Notif Email Aktif
+                                        </span>
+                                    @endif
                                 </div>
                             </div>
                         </td>
@@ -289,14 +299,52 @@
 
                                         <div class="p-3 mb-4 bg-white border shadow-sm border-secondary-subtle rounded-3">
                                             <div class="row g-3">
+                                                {{-- FOTO PROFIL (AVATAR) --}}
                                                 <div class="col-md-6">
                                                     <label class="form-label fw-bold small text-dark"><i class="bi bi-image text-primary me-1"></i> Foto Profil (Avatar)</label>
-                                                    <input type="file" name="avatar" class="form-control form-control-sm" accept="image/png, image/jpeg, image/jpg">
+                                                    <div class="gap-3 p-2 mb-2 border d-flex align-items-center bg-light rounded-3">
+                                                        @if($user->avatar)
+                                                            <img src="{{ asset('storage/' . $user->avatar) }}" id="preview_avatar_{{ $user->id }}" class="border shadow-sm rounded-circle object-fit-cover" width="52" height="52" alt="Avatar">
+                                                        @else
+                                                            <div id="placeholder_avatar_{{ $user->id }}" class="flex-shrink-0 text-white shadow-sm rounded-circle bg-primary d-flex justify-content-center align-items-center fw-bold" style="width: 52px; height: 52px;">
+                                                                {{ strtoupper(substr($user->name, 0, 2)) }}
+                                                            </div>
+                                                            <img src="" id="preview_avatar_{{ $user->id }}" class="border shadow-sm rounded-circle object-fit-cover d-none" width="52" height="52" alt="Avatar">
+                                                        @endif
+                                                        <div class="small text-muted" style="font-size: 0.72rem;">
+                                                            @if($user->avatar)
+                                                                <span class="text-success fw-semibold d-block"><i class="bi bi-check-circle me-1"></i>Avatar tersimpan</span>
+                                                                Upload file baru jika ingin mengganti.
+                                                            @else
+                                                                <span class="fst-italic d-block">Belum ada foto profil</span>
+                                                                Menggunakan inisial nama.
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                    <input type="file" name="avatar" class="form-control form-control-sm input-preview-img"
+                                                           data-preview="#preview_avatar_{{ $user->id }}"
+                                                           data-placeholder="#placeholder_avatar_{{ $user->id }}"
+                                                           accept="image/png, image/jpeg, image/jpg">
                                                     <div class="mt-1 form-text" style="font-size: 0.7rem;">Maks 2MB. Format: JPG/PNG.</div>
                                                 </div>
+
+                                                {{-- TANDA TANGAN DIGITAL --}}
                                                 <div class="col-md-6">
                                                     <label class="form-label fw-bold small text-dark"><i class="bi bi-pen text-primary me-1"></i> Tanda Tangan Digital</label>
-                                                    <input type="file" name="signature" class="form-control form-control-sm" accept="image/png">
+                                                    <div class="p-2 mb-2 text-center border d-flex flex-column justify-content-center align-items-center bg-light rounded-3" style="min-height: 68px;">
+                                                        @if($user->signature)
+                                                            <img src="{{ asset('storage/' . $user->signature) }}" id="preview_sig_{{ $user->id }}" class="img-fluid" style="max-height: 52px; object-fit: contain;" alt="Tanda Tangan">
+                                                        @else
+                                                            <span id="placeholder_sig_{{ $user->id }}" class="text-muted fst-italic" style="font-size: 0.72rem;">
+                                                                <i class="bi bi-slash-circle me-1"></i>Belum ada tanda tangan
+                                                            </span>
+                                                            <img src="" id="preview_sig_{{ $user->id }}" class="img-fluid d-none" style="max-height: 52px; object-fit: contain;" alt="Tanda Tangan">
+                                                        @endif
+                                                    </div>
+                                                    <input type="file" name="signature" class="form-control form-control-sm input-preview-img"
+                                                           data-preview="#preview_sig_{{ $user->id }}"
+                                                           data-placeholder="#placeholder_sig_{{ $user->id }}"
+                                                           accept="image/png">
                                                     <div class="mt-1 form-text" style="font-size: 0.7rem;">Wajib format PNG (Tanpa Background). Maks 2MB.</div>
                                                 </div>
                                             </div>
@@ -317,7 +365,7 @@
                                             </div>
                                         </div>
 
-                                        <div class="p-3 bg-white border rounded shadow-sm">
+                                        <div class="p-3 mb-4 bg-white border rounded shadow-sm">
                                             <label class="mb-1 form-label fw-bold small text-dark">
                                                 <i class="bi bi-shield-lock-fill text-warning me-1"></i> Otoritas Hak Akses (Role)
                                             </label>
@@ -332,6 +380,76 @@
                                                         </label>
                                                     </div>
                                                 </div>
+                                                @endforeach
+                                            </div>
+                                        </div>
+
+                                        {{-- PREFERENSI NOTIFIKASI EMAIL --}}
+                                        @php
+                                            $uPrefs = $user->email_notif_preferences ?? [];
+                                            $selectedModules = $uPrefs['modules'] ?? $allDocClasses;
+                                        @endphp
+                                        <div class="p-3 bg-white border rounded shadow-sm border-primary-subtle">
+                                            <div class="mb-2 d-flex justify-content-between align-items-center">
+                                                <label class="mb-0 form-label fw-bold small text-dark">
+                                                    <i class="bi bi-bell-fill text-primary me-1"></i> Preferensi Notifikasi Email
+                                                </label>
+                                                <div class="mb-0 form-check form-switch">
+                                                    <input class="form-check-input" type="checkbox" name="email_notif_enabled" value="1" id="notif_en_{{ $user->id }}" {{ $user->email_notif_enabled ? 'checked' : '' }}>
+                                                    <label class="form-check-label small fw-bold text-primary" for="notif_en_{{ $user->id }}">Aktif</label>
+                                                </div>
+                                            </div>
+                                            <div class="mb-3 form-text" style="font-size: 0.75rem;">
+                                                Atur jenis transaksi dan update persetujuan yang dikirim ke <strong>{{ $user->email }}</strong>.
+                                            </div>
+
+                                            <div class="mb-3 row g-2">
+                                                <div class="col-md-6">
+                                                    <div class="p-2 border rounded-3 bg-light">
+                                                        <div class="mb-0 form-check">
+                                                            <input class="form-check-input" type="checkbox" name="notify_as_approver" value="1" id="prefApprover_{{ $user->id }}"
+                                                                {{ ($uPrefs['notify_as_approver'] ?? true) ? 'checked' : '' }}>
+                                                            <label class="form-check-label fw-bold text-dark small" for="prefApprover_{{ $user->id }}">
+                                                                Sebagai Approver
+                                                            </label>
+                                                            <div class="text-muted" style="font-size: 0.7rem;">Email saat ada dokumen menunggu persetujuan.</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="col-md-6">
+                                                    <div class="p-2 border rounded-3 bg-light">
+                                                        <div class="mb-0 form-check">
+                                                            <input class="form-check-input" type="checkbox" name="notify_as_requester" value="1" id="prefRequester_{{ $user->id }}"
+                                                                {{ ($uPrefs['notify_as_requester'] ?? true) ? 'checked' : '' }}>
+                                                            <label class="form-check-label fw-bold text-dark small" for="prefRequester_{{ $user->id }}">
+                                                                Sebagai Pembuat Pengajuan
+                                                            </label>
+                                                            <div class="text-muted" style="font-size: 0.7rem;">Email saat status dokumen berubah (Approved/Rejected).</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="mb-2 d-flex justify-content-between align-items-center">
+                                                <span class="small fw-bold text-muted text-uppercase" style="font-size: 0.7rem;">Jenis Dokumen:</span>
+                                                <button type="button" class="p-0 btn btn-link btn-sm text-decoration-none small fw-semibold btn-toggle-modules" data-target="#modalEdit{{ $user->id }}" style="font-size: 0.75rem;">
+                                                    Pilih / Hapus Semua
+                                                </button>
+                                            </div>
+
+                                            <div class="row g-2">
+                                                @foreach($allDocTypes as $docType)
+                                                    <div class="col-md-4 col-sm-6">
+                                                        <div class="px-2 py-1 border rounded-3 bg-light">
+                                                            <div class="mb-0 form-check">
+                                                                <input class="form-check-input module-checkbox" type="checkbox" name="notif_modules[]" value="{{ $docType->model_class }}" id="mod_{{ $user->id }}_{{ $docType->id }}"
+                                                                    {{ in_array($docType->model_class, $selectedModules) ? 'checked' : '' }}>
+                                                                <label class="form-check-label small fw-semibold text-dark" for="mod_{{ $user->id }}_{{ $docType->id }}" style="font-size: 0.75rem;">
+                                                                    {{ $docType->name }}
+                                                                </label>
+                                                            </div>
+                                                        </div>
+                                                    </div>
                                                 @endforeach
                                             </div>
                                         </div>
@@ -460,7 +578,7 @@
                         </div>
                     </div>
 
-                    <div class="p-3 bg-white border rounded shadow-sm">
+                    <div class="p-3 mb-4 bg-white border rounded shadow-sm">
                         <label class="mb-1 form-label fw-bold small text-dark">
                             <i class="bi bi-shield-lock-fill text-danger me-1"></i> Otoritas Awal (Role)
                         </label>
@@ -474,6 +592,66 @@
                                     </label>
                                 </div>
                             </div>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    {{-- PREFERENSI NOTIFIKASI EMAIL AWAL --}}
+                    <div class="p-3 bg-white border rounded shadow-sm border-primary-subtle">
+                        <div class="mb-2 d-flex justify-content-between align-items-center">
+                            <label class="mb-0 form-label fw-bold small text-dark">
+                                <i class="bi bi-bell-fill text-primary me-1"></i> Preferensi Notifikasi Email
+                            </label>
+                            <div class="mb-0 form-check form-switch">
+                                <input class="form-check-input" type="checkbox" name="email_notif_enabled" value="1" id="notif_en_new" checked>
+                                <label class="form-check-label small fw-bold text-primary" for="notif_en_new">Aktif</label>
+                            </div>
+                        </div>
+
+                        <div class="mb-3 row g-2">
+                            <div class="col-md-6">
+                                <div class="p-2 border rounded-3 bg-light">
+                                    <div class="mb-0 form-check">
+                                        <input class="form-check-input" type="checkbox" name="notify_as_approver" value="1" id="prefApprover_new" checked>
+                                        <label class="form-check-label fw-bold text-dark small" for="prefApprover_new">
+                                            Sebagai Approver
+                                        </label>
+                                        <div class="text-muted" style="font-size: 0.7rem;">Email saat ada dokumen menunggu persetujuan.</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-2 border rounded-3 bg-light">
+                                    <div class="mb-0 form-check">
+                                        <input class="form-check-input" type="checkbox" name="notify_as_requester" value="1" id="prefRequester_new" checked>
+                                        <label class="form-check-label fw-bold text-dark small" for="prefRequester_new">
+                                            Sebagai Pembuat Pengajuan
+                                        </label>
+                                        <div class="text-muted" style="font-size: 0.7rem;">Email saat status dokumen berubah (Approved/Rejected).</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mb-2 d-flex justify-content-between align-items-center">
+                            <span class="small fw-bold text-muted text-uppercase" style="font-size: 0.7rem;">Jenis Dokumen:</span>
+                            <button type="button" class="p-0 btn btn-link btn-sm text-decoration-none small fw-semibold btn-toggle-modules" data-target="#modalAdd" style="font-size: 0.75rem;">
+                                Pilih / Hapus Semua
+                            </button>
+                        </div>
+
+                        <div class="row g-2">
+                            @foreach($allDocTypes as $docType)
+                                <div class="col-md-4 col-sm-6">
+                                    <div class="px-2 py-1 border rounded-3 bg-light">
+                                        <div class="mb-0 form-check">
+                                            <input class="form-check-input module-checkbox" type="checkbox" name="notif_modules[]" value="{{ $docType->model_class }}" id="mod_new_{{ $docType->id }}" checked>
+                                            <label class="form-check-label small fw-semibold text-dark" for="mod_new_{{ $docType->id }}" style="font-size: 0.75rem;">
+                                                {{ $docType->name }}
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
                             @endforeach
                         </div>
                     </div>
@@ -534,6 +712,26 @@
         });
     });
 
+
+    // Live Preview Gambar Avatar & Tanda Tangan di Modal Edit User
+    document.querySelectorAll('.input-preview-img').forEach(input => {
+        input.addEventListener('change', function () {
+            const file = this.files && this.files[0];
+            if (!file) return;
+
+            const previewEl = document.querySelector(this.getAttribute('data-preview'));
+            const placeholderEl = document.querySelector(this.getAttribute('data-placeholder'));
+
+            if (previewEl) {
+                previewEl.src = URL.createObjectURL(file);
+                previewEl.classList.remove('d-none');
+            }
+            if (placeholderEl) {
+                placeholderEl.classList.add('d-none');
+            }
+        });
+    });
+
     // Live Search Instan pada tabel halaman aktif
     document.getElementById('liveSearchUser')?.addEventListener('input', function () {
         const keyword = this.value.toLowerCase().trim();
@@ -555,6 +753,17 @@
             document.getElementById('formDeleteUser').setAttribute('action', this.getAttribute('data-url'));
             document.getElementById('deleteUserName').textContent = this.getAttribute('data-username');
             new bootstrap.Modal(document.getElementById('deleteUserModal')).show();
+        });
+    });
+
+    // Toggle Pilih / Hapus Semua Jenis Dokumen per Modal
+    document.querySelectorAll('.btn-toggle-modules').forEach(btn => {
+        btn.addEventListener('click', function () {
+            const modal = document.querySelector(this.getAttribute('data-target'));
+            if (!modal) return;
+            const checkboxes = modal.querySelectorAll('.module-checkbox');
+            const allChecked = Array.from(checkboxes).every(cb => cb.checked);
+            checkboxes.forEach(cb => cb.checked = !allChecked);
         });
     });
 </script>

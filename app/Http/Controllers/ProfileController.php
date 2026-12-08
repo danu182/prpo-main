@@ -105,4 +105,19 @@ class ProfileController extends Controller
 
         return Redirect::to('/');
     }
+
+    public function updateEmailPreferences(Request $request)
+    {
+        $user = auth()->user();
+        $user->email_notif_enabled = $request->boolean('email_notif_enabled');
+        $user->email_notif_preferences = [
+            'notify_as_approver'  => $request->boolean('notify_as_approver'),
+            'notify_as_requester' => $request->boolean('notify_as_requester'),
+            'modules'             => $request->input('modules', []),
+        ];
+        $user->save();
+
+        return back()->with('success', 'Preferensi notifikasi email Anda berhasil diperbarui.');
+    }
+
 }
