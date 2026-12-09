@@ -51,6 +51,18 @@
         {{-- LOGIKA TOMBOL BERDASARKAN STATUS & APPROVAL --}}
         @php
             $statusSlug = strtolower(optional($po->status)->slug ?? 'draft');
+
+            // Ambil data pembulatan dari relasi po_roundings (jika ada)
+            $poRoundingRecord = $po->rounding ?? (\Illuminate\Support\Facades\Schema::hasTable('po_roundings')
+                ? \App\Models\PoRounding::where('purchase_order_id', $po->id)->first()
+                : null);
+            $poRoundingDiff   = $poRoundingRecord ? (float) $poRoundingRecord->rounding_amount : 0.0;
+            $poRoundingLabel  = match($poRoundingRecord->rounding_mode ?? $po->rounding_mode ?? 'none') {
+                'up'      => 'Ke Atas',
+                'down'    => 'Ke Bawah',
+                'nearest' => 'Terdekat',
+                default   => 'Murni',
+            };
         @endphp
 
         <div class="flex-wrap gap-2 d-flex align-items-center">
@@ -411,6 +423,11 @@
                                 $calcTotalDiscount += $diskon;
                                 $calcTotalTax += $pajak;
 
+                                // Cek apakah item ini dikenakan pembulatan (baris pertama di po_roundings)
+                                $isRoundedPoItem = $poRoundingRecord
+                                    && ($poRoundingRecord->purchase_order_item_id == $item->id || ($loop->first && is_null($poRoundingRecord->purchase_order_item_id)))
+                                    && abs((float) $poRoundingRecord->rounding_amount) > 0;
+
                                 $masterItem = $item->item;
                                 $baseUomName = optional(optional($masterItem)->uom)->name ?? 'UNIT';
                                 $tampilanSatuanLengkap = strtoupper($baseUomName);
@@ -531,7 +548,21 @@
                                 </td>
 
                                 <td class="text-end fw-bolder text-dark pe-3" style="font-size: 1rem;">
-                                    {{ number_format($subtotalItem, 2, '.', ',') }}
+                                    <div>{{ number_format($subtotalItem, 2, '.', ',') }}</div>
+                                    @if($isRoundedPoItem)
+                                        @php
+                                            $poItemDiff = (float) $poRoundingRecord->rounding_amount;
+                                            $poDiffFmt  = fmod(abs($poItemDiff), 1) == 0
+                                                ? number_format(abs($poItemDiff), 0, ',', '.')
+                                                : number_format(abs($poItemDiff), 2, ',', '.');
+                                        @endphp
+                                        <div class="mt-1">
+                                            <span class="badge bg-light text-secondary border fw-normal" style="font-size: 0.68rem;"
+                                                  title="Sebelum pembulatan: {{ $po->currency ?? 'IDR' }} {{ number_format($poRoundingRecord->raw_amount, 2, ',', '.') }}">
+                                                <i class="bi bi-calculator me-1"></i>Pembulatan: {{ $poItemDiff > 0 ? '+' : '-' }}{{ $poDiffFmt }}
+                                            </span>
+                                        </div>
+                                    @endif
                                 </td>
                             </tr>
                         @empty
@@ -569,7 +600,7 @@
 
                         $sumGrandTotal = (float)($po->grand_total ?? 0);
                         if ($sumGrandTotal <= 0) {
-                            $sumGrandTotal = $sumSubtotal - $sumDiscount + $sumTax + $sumCharges;
+                            $sumGrandTotal = $sumSubtotal - $sumDiscount + $sumTax + $sumCharges + $poRoundingDiff;
                             if(isset($extraDiscounts) && count($extraDiscounts) > 0) {
                                 foreach($extraDiscounts as $d) { $sumGrandTotal -= (float)$d->amount; }
                             }
@@ -608,6 +639,28 @@
                                         <td class="text-end small text-danger">- {{ $po->currency }} {{ number_format($disc->amount, 2) }}</td>
                                     </tr>
                                     @endforeach
+                                @endif
+
+                                {{-- RINCIAN SELISIH PEMBULATAN DARI TABEL PO_ROUNDINGS --}}
+                                @if($poRoundingRecord && abs($poRoundingDiff) > 0)
+                                    @php
+                                        $poRawBeforeRound = round($sumGrandTotal - $poRoundingDiff, 2);
+                                        $poDiffSummaryFmt = fmod(abs($poRoundingDiff), 1) == 0
+                                            ? number_format(abs($poRoundingDiff), 0, ',', '.')
+                                            : number_format(abs($poRoundingDiff), 2, ',', '.');
+                                    @endphp
+                                    <tr class="border-top">
+                                        <td class="pt-2 text-muted small">Total Sebelum Pembulatan</td>
+                                        <td class="pt-2 text-end text-muted small fw-semibold">{{ $po->currency }} {{ number_format($poRawBeforeRound, 2) }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="small fw-semibold {{ $poRoundingDiff > 0 ? 'text-success' : 'text-danger' }}">
+                                            Pembulatan ({{ $poRoundingLabel }})
+                                        </td>
+                                        <td class="text-end small fw-bold {{ $poRoundingDiff > 0 ? 'text-success' : 'text-danger' }}">
+                                            {{ $poRoundingDiff > 0 ? '+ ' : '- ' }}{{ $po->currency }} {{ $poDiffSummaryFmt }}
+                                        </td>
+                                    </tr>
                                 @endif
 
                                 <tr class="border-2 border-top">

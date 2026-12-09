@@ -28,6 +28,21 @@
             $itemAliasesMap[$mItem->id] = $mItem->aliases ? $mItem->aliases->pluck('alias_name')->toArray() : [];
         }
     }
+
+    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
+        ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+        ->pluck('setting_value', 'setting_key');
+
+    $rConfig = $roundingConfig ?? [
+        'default_mode' => $rSettings['rounding_default_mode'] ?? 'none',
+        'up_step'      => max(0.01, (float) ($rSettings['rounding_up_step'] ?? 1)),
+        'down_step'    => max(0.01, (float) ($rSettings['rounding_down_step'] ?? 1)),
+    ];
+
+    $activeRoundingMode = old('rounding_mode', $rConfig['default_mode']);
+    $upStepFormatted    = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
+    $downStepFormatted  = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
 @endphp
 
 <form action="{{ route('po.store_direct') }}" method="POST" id="poForm" enctype="multipart/form-data" novalidate>
@@ -40,7 +55,7 @@
         </div>
         <div class="gap-2 d-flex">
             <a href="{{ route('po.index') }}" class="px-4 border btn btn-light fw-bold rounded-pill"><i class="bi bi-x-lg me-1"></i> Batal</a>
-            <button type="submit" class="px-4 btn btn-primary fw-bold rounded-pill"><i class="bi bi-send-check me-1"></i> Terbitkan PO</button>
+            <button type="submit" id="btnSubmitPo" class="px-4 shadow-sm btn btn-primary fw-bold rounded-pill"><i class="bi bi-send-check me-1"></i> Terbitkan PO</button>
         </div>
     </div>
 
@@ -63,57 +78,68 @@
                     <div class="p-2 bg-primary bg-opacity-10 text-primary rounded-circle me-3 d-flex align-items-center justify-content-center" style="width: 35px; height: 35px;">
                         <i class="bi bi-shop"></i>
                     </div>
-                    <h6 class="mb-0 fw-bold">Informasi Vendor & Penagihan</h6>
+                    <h6 class="mb-0 fw-bold">Informasi Vendor &amp; Penagihan</h6>
                 </div>
                 <div class="p-4 card-body">
-                    <div class="row g-4">
-                        <div class="col-md-5">
+                    <div class="row g-3">
+                        <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">Pilih Vendor <span class="text-danger">*</span></label>
                             <select name="vendor_id" class="form-select select2-init" required>
                                 <option value="">-- Pilih Vendor --</option>
-                                @foreach($vendors as $v) <option value="{{ $v->id }}">{{ $v->name }}</option> @endforeach
+                                @foreach($vendors as $v)
+                                    <option value="{{ $v->id }}" {{ old('vendor_id') == $v->id ? 'selected' : '' }}>{{ $v->name }}</option>
+                                @endforeach
                             </select>
                         </div>
-                        <div class="col-md-5">
+                        <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">Nama Toko Spesifik (Opsional)</label>
-                            <input type="text" name="vendor_sub_name" class="form-control form-input-custom" placeholder="Contoh: Vortexindo.Computer (Jika beli di Tokopedia)">
-                            <small class="text-muted">Gunakan ini jika Anda memilih vendor berupa Marketplace.</small>
+                            <input type="text" name="vendor_sub_name" class="form-control form-input-custom" value="{{ old('vendor_sub_name') }}" placeholder="Contoh: Vortexindo.Computer (Jika beli di Tokopedia)">
+                            <small class="text-muted" style="font-size: 0.72rem;">Gunakan ini jika Anda memilih vendor berupa Marketplace.</small>
                         </div>
-                        <div class="col-md-5">
-                            <label class="form-label small fw-bold text-dark">Mata Uang <span class="text-danger">*</span></label>
-                            <select name="currency" id="currencySelect" class="form-select bg-light fw-bold text-primary form-input-custom" required onchange="updateCurrencySymbol()">
-                                @foreach($currencies as $curr) <option value="{{ $curr->code }}" {{ $curr->code == 'IDR' ? 'selected' : '' }}>{{ $curr->code }}</option> @endforeach
-                            </select>
-                        </div>
-                        <div class="col-md-5">
+                        <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">Tagihan Ke (Bill To) <span class="text-danger">*</span></label>
                             <select name="billing_company_id" id="billToSelect" class="form-select select2-init" required onchange="updateShippingAddress()">
                                 <option value="">-- Pilih PT --</option>
-                                @foreach($companies as $c) <option value="{{ $c->id }}" data-address="{{ $c->address ?? '' }}">{{ $c->name }}</option> @endforeach
+                                @foreach($companies as $c)
+                                    <option value="{{ $c->id }}" data-address="{{ $c->address ?? '' }}" {{ old('billing_company_id') == $c->id ? 'selected' : '' }}>{{ $c->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold text-dark">Mata Uang <span class="text-danger">*</span></label>
+                            <select name="currency" id="currencySelect" class="form-select bg-light fw-bold text-primary form-input-custom" required onchange="updateCurrencySymbol()">
+                                @foreach($currencies as $curr)
+                                    @php
+                                        $isCurrSelected = old('currency')
+                                            ? (strtoupper(old('currency')) === strtoupper($curr->code))
+                                            : (strtoupper($curr->code) === 'IDR');
+                                    @endphp
+                                    <option value="{{ $curr->code }}" {{ $isCurrSelected ? 'selected' : '' }}>{{ $curr->code }} - {{ $curr->name }}</option>
+                                @endforeach
                             </select>
                         </div>
 
-                        <div class="col-md-5">
+                        <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">No. Invoice (Opsional)</label>
-                            <input type="text" name="invoice_number" class="form-control form-input-custom fw-bold text-primary" placeholder="Bisa dikosongkan & diisi menyusul...">
+                            <input type="text" name="invoice_number" class="form-control form-input-custom fw-bold text-primary" value="{{ old('invoice_number') }}" placeholder="Bisa dikosongkan &amp; diisi menyusul...">
                         </div>
-                        <div class="col-md-5">
+                        <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">No. Rekening (Account No)</label>
-                            <input type="text" name="account_number" class="form-control form-input-custom fw-bold text-success" placeholder="Bisa dikosongkan & diisi menyusul...">
+                            <input type="text" name="account_number" class="form-control form-input-custom fw-bold text-success" value="{{ old('account_number') }}" placeholder="Bisa dikosongkan &amp; diisi menyusul...">
                         </div>
 
                         <div class="col-12">
                             <label class="mb-1 form-label small fw-bold text-dark">Lokasi Pengiriman (Ship To) <span class="text-danger">*</span></label>
-                            <textarea name="shipping_address" id="shippingAddressInput" rows="2" class="form-control form-input-custom bg-light" required>{{ $defaultShippingAddress }}</textarea>
+                            <textarea name="shipping_address" id="shippingAddressInput" rows="2" class="form-control form-input-custom bg-light" required>{{ old('shipping_address', $defaultShippingAddress) }}</textarea>
                         </div>
                     </div>
                 </div>
             </div>
 
             {{-- 2. DETAIL PESANAN BARANG --}}
-            <div class="mt-5 mb-3 d-flex justify-content-between align-items-center">
+            <div class="mt-4 mb-3 d-flex justify-content-between align-items-center">
                 <h5 class="mb-0 fw-bolder text-dark"><i class="bi bi-box-seam me-2 text-primary"></i>Daftar Barang Pesanan</h5>
-                <button type="button" class="btn btn-sm btn-primary fw-bold rounded-pill" onclick="addItemRow()"><i class="bi bi-plus-lg me-1"></i>Tambah Barang</button>
+                <button type="button" class="px-3 shadow-sm btn btn-sm btn-primary fw-bold rounded-pill" onclick="addItemRow()"><i class="bi bi-plus-lg me-1"></i>Tambah Barang</button>
             </div>
 
             <div id="itemsContainer"></div>
@@ -122,7 +148,10 @@
                 <div class="py-5 border border-dashed rounded-4 bg-light border-secondary-subtle">
                     <i class="opacity-50 bi bi-basket text-secondary" style="font-size: 3rem;"></i>
                     <p class="mt-2 mb-0 text-muted fw-bold">Belum ada barang yang ditambahkan.</p>
-                    <p class="small text-muted">Klik tombol "Tambah Barang" di atas untuk memulai.</p>
+                    <p class="mb-3 small text-muted">Klik tombol di bawah untuk mulai menambahkan barang pesanan.</p>
+                    <button type="button" class="px-4 btn btn-outline-primary btn-sm fw-bold rounded-pill" onclick="addItemRow()">
+                        <i class="bi bi-plus-circle me-1"></i> Tambah Barang Pertama
+                    </button>
                 </div>
             </div>
 
@@ -155,12 +184,12 @@
             {{-- 4. CATATAN & LAMPIRAN HEADER --}}
             <div class="mb-4 border-0 shadow-sm card rounded-4">
                 <div class="p-4 card-body">
-                    <div class="row">
+                    <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label fw-bold text-dark"><i class="bi bi-file-text me-2 text-primary"></i>Catatan Internal / Pesan Utama PO</label>
-                            <textarea name="notes" class="form-control form-input-custom bg-light" rows="3" placeholder="Tulis instruksi pengiriman umum, referensi, dll di sini..."></textarea>
+                            <textarea name="notes" class="form-control form-input-custom bg-light" rows="3" placeholder="Tulis instruksi pengiriman umum, referensi, dll di sini...">{{ old('notes') }}</textarea>
                         </div>
-                        <div class="pl-4 col-md-6 border-start">
+                        <div class="col-md-6 border-start ps-md-4">
                             <label class="form-label fw-bold text-dark"><i class="bi bi-cloud-upload me-1 text-primary"></i>Upload Dokumen Header PO</label>
                             <div class="mt-1 mb-2 form-text text-muted" style="font-size: 0.75rem;">Opsional: Lampirkan dokumen global seperti Kontrak Kerja atau Penawaran Vendor.</div>
                             <input type="file" name="header_attachments[]" class="form-control form-control-sm border-secondary-subtle" multiple accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx">
@@ -170,7 +199,7 @@
             </div>
 
             {{-- 5. WORKFLOW KHUSUS --}}
-            <div class="mb-4 border-0 shadow-sm card rounded-4 border-start border-warning">
+            <div class="mb-4 border-0 border-4 shadow-sm card rounded-4 border-start border-warning">
                 <div class="py-3 bg-white card-header border-bottom d-flex align-items-center">
                     <div class="p-2 bg-warning bg-opacity-10 text-warning rounded-circle me-3 d-flex align-items-center justify-content-center" style="width: 35px; height: 35px;"><i class="bi bi-diagram-3-fill"></i></div>
                     <h6 class="mb-0 fw-bold">Jalur Persetujuan Khusus (Opsional)</h6>
@@ -179,7 +208,9 @@
                     <select name="custom_workflow_id" class="form-select select2-init border-warning-subtle fw-bold text-dark">
                         <option value="">-- Ikuti Standar Departemen (Default) --</option>
                         @if(isset($customWorkflows) && count($customWorkflows) > 0)
-                            @foreach($customWorkflows as $cw) <option value="{{ $cw->id }}">{{ $cw->name }}</option> @endforeach
+                            @foreach($customWorkflows as $cw)
+                                <option value="{{ $cw->id }}" {{ old('custom_workflow_id') == $cw->id ? 'selected' : '' }}>{{ $cw->name }}</option>
+                            @endforeach
                         @endif
                     </select>
                 </div>
@@ -206,7 +237,7 @@
                             <select name="global_discount_type" id="globalDiscType" class="px-1 text-center bg-white border-0 form-select fw-bold tax-type-select" style="flex: 0 0 85px;" onchange="calculateGrandTotal()">
                                 <option value="PERCENT">%</option><option value="FIXED" class="dynamic-currency-text">IDR</option>
                             </select>
-                            <input type="number" name="global_discount_value" id="globalDiscValue" class="px-2 border-0 form-control text-end fw-bold text-danger" value="0" min="0" step="any" oninput="calculateGrandTotal()">
+                            <input type="number" name="global_discount_value" id="globalDiscValue" class="px-2 border-0 form-control text-end fw-bold text-danger" value="{{ old('global_discount_value', 0) }}" min="0" step="any" oninput="calculateGrandTotal()">
                         </div>
                     </div>
 
@@ -221,8 +252,34 @@
                                 <option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
                                 @foreach($taxes as $tax) <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option> @endforeach
                             </select>
-                            <input type="number" name="global_tax_value" id="globalTaxValue" class="px-2 border-0 form-control text-end fw-bold text-primary d-none" value="0" min="0" step="any" oninput="calculateGrandTotal()">
+                            <input type="number" name="global_tax_value" id="globalTaxValue" class="px-2 border-0 form-control text-end fw-bold text-primary d-none" value="{{ old('global_tax_value', 0) }}" min="0" step="any" oninput="calculateGrandTotal()">
                         </div>
+                    </div>
+
+                    {{-- Mode Pembulatan Dinamis dari System Settings --}}
+                    <div class="p-3 mb-4 border bg-light rounded-3 border-secondary-subtle">
+                        <label for="rounding_mode" class="mb-2 form-label small fw-bold text-dark">
+                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Item #1)
+                        </label>
+                        <select name="rounding_mode"
+                                id="rounding_mode"
+                                class="bg-white shadow-sm form-select form-select-sm fw-semibold"
+                                data-up-step="{{ $rConfig['up_step'] }}"
+                                data-down-step="{{ $rConfig['down_step'] }}"
+                                onchange="calculateGrandTotal()">
+                            <option value="none" {{ $activeRoundingMode === 'none' ? 'selected' : '' }}>
+                                Tanpa Pembulatan (Murni)
+                            </option>
+                            <option value="up" {{ $activeRoundingMode === 'up' ? 'selected' : '' }}>
+                                Pembulatan Ke Atas (Kelipatan {{ $upStepFormatted }})
+                            </option>
+                            <option value="down" {{ $activeRoundingMode === 'down' ? 'selected' : '' }}>
+                                Pembulatan Ke Bawah (Kelipatan {{ $downStepFormatted }})
+                            </option>
+                            <option value="nearest" {{ $activeRoundingMode === 'nearest' ? 'selected' : '' }}>
+                                Pembulatan Terdekat (Kelipatan {{ $upStepFormatted }})
+                            </option>
+                        </select>
                     </div>
 
                     {{-- Rincian Kalkulasi --}}
@@ -233,28 +290,32 @@
                     <div class="mb-2 d-flex justify-content-between small text-danger fw-bolder"><span>Diskon Global (-)</span><span id="lblGlobalDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak PPN (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-success"><span>Biaya Tambahan (+)</span><span class="fw-bold" id="lblCharges">0</span></div>
-                    <div class="pb-3 mb-4 d-flex justify-content-between small text-danger border-bottom"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-danger"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Sebelum Pembulatan</span><span class="fw-semibold" id="lblRawTotal">0</span></div>
+                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan (Item #1)</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
 
                     {{-- TANGGAL & TERMIN --}}
-                    <h6 class="pt-3 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal & Pembayaran</h6>
+                    <h6 class="pt-2 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal &amp; Pembayaran</h6>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Tanggal PO <span class="text-danger">*</span></label>
-                        <input type="date" name="po_date" id="poDateInput" class="form-control form-input-custom fw-bold" value="{{ date('Y-m-d') }}" required onchange="calculateDueDate()">
+                        <input type="date" name="po_date" id="poDateInput" class="form-control form-input-custom fw-bold" value="{{ old('po_date', date('Y-m-d')) }}" required onchange="calculateDueDate()">
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Termin Pembayaran <span class="text-danger">*</span></label>
                         <select name="payment_term_id" id="paymentTermSelect" class="form-select form-input-custom fw-bold select2-init" required onchange="calculateDueDate()">
                             <option value="" data-days="0">- Pilih Termin -</option>
-                            @foreach($paymentTerms as $term) <option value="{{ $term->id }}" data-days="{{ $term->days }}">{{ $term->name }}</option> @endforeach
+                            @foreach($paymentTerms as $term)
+                                <option value="{{ $term->id }}" data-days="{{ $term->days }}" {{ old('payment_term_id') == $term->id ? 'selected' : '' }}>{{ $term->name }}</option>
+                            @endforeach
                         </select>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Estimasi Kirim <span class="text-danger">*</span></label>
-                        <input type="date" name="delivery_date" class="form-control form-input-custom fw-bold text-primary" required>
+                        <input type="date" name="delivery_date" class="form-control form-input-custom fw-bold text-primary" value="{{ old('delivery_date') }}" required>
                     </div>
                     <div>
                         <label class="form-label small fw-bold text-danger">Jatuh Tempo Bayar</label>
-                        <input type="date" name="due_date" id="dueDateInput" class="form-control form-input-custom bg-danger-subtle text-danger fw-bolder border-danger-subtle" readonly>
+                        <input type="date" name="due_date" id="dueDateInput" class="form-control form-input-custom bg-danger-subtle text-danger fw-bolder border-danger-subtle" value="{{ old('due_date') }}" readonly>
                     </div>
                 </div>
             </div>
@@ -315,7 +376,7 @@
                     <h5 class="mb-0 fw-bolder text-primary"><span class="currency-label fs-6 text-muted me-1">IDR</span><span class="subtotal-display">0</span></h5>
                     <input type="hidden" class="subtotal-input" value="0">
                 </div>
-                <button type="button" class="p-0 border-0 btn btn-link text-danger" onclick="removeRow(this)"><i class="bi bi-trash-fill fs-4"></i></button>
+                <button type="button" class="p-0 border-0 btn btn-link text-danger" onclick="removeRow(this)" title="Hapus Barang"><i class="bi bi-trash-fill fs-4"></i></button>
             </div>
         </div>
         <div class="p-4 card-body">
@@ -359,7 +420,7 @@
 
             <div class="row g-3">
                 <div class="col-md-3">
-                    <label class="form-label small fw-bold text-dark">Qty & Satuan <span class="text-danger">*</span></label>
+                    <label class="form-label small fw-bold text-dark">Qty &amp; Satuan <span class="text-danger">*</span></label>
                     <div class="mb-1 shadow-sm input-group-modern">
                         <input type="number" name="po_items[INDEX][qty]" class="text-center form-control fw-bolder qty-input text-primary" value="1" min="0.01" step="0.01" oninput="calculateRow(this)" required>
                     </div>
@@ -423,6 +484,12 @@
         $('.select2-init').select2({ theme: 'bootstrap-5', width: '100%' });
         updateCurrencySymbol();
         calculateDueDate();
+        calculateGrandTotal();
+    });
+
+    // Hapus penanda merah otomatis saat user memperbaiki input
+    $(document).on('input change', 'input, select, textarea', function () {
+        this.classList.remove('is-invalid');
     });
 
     function updateCurrencySymbol() {
@@ -441,11 +508,13 @@
         let poDateVal = document.getElementById('poDateInput').value;
         let termSelect = document.getElementById('paymentTermSelect');
         let daysToAdd = parseInt(termSelect.options[termSelect.selectedIndex]?.getAttribute('data-days')) || 0;
-        if(poDateVal && daysToAdd > 0) {
+        if (poDateVal && daysToAdd > 0) {
             let poDate = new Date(poDateVal);
             poDate.setDate(poDate.getDate() + daysToAdd);
             document.getElementById('dueDateInput').value = poDate.toISOString().split('T')[0];
-        } else if(poDateVal) document.getElementById('dueDateInput').value = poDateVal;
+        } else if (poDateVal) {
+            document.getElementById('dueDateInput').value = poDateVal;
+        }
     }
 
     function addChargeRow() {
@@ -461,8 +530,30 @@
     function removeRow(btn) {
         btn.closest('tr, .item-row').remove();
         calculateGrandTotal();
-        if(document.querySelectorAll('.item-row').length === 0) {
+        if (document.querySelectorAll('.item-row').length === 0) {
             document.getElementById('emptyStateBox').style.display = 'block';
+        }
+    }
+
+    // ==========================================
+    // FUNGSI PEMBULATAN DINAMIS (SINKRON DENGAN RoundingService)
+    // ==========================================
+    function applyRounding(amount, mode) {
+        const cleanAmount = Math.round(amount * 10000) / 10000;
+        const selectEl    = document.getElementById('rounding_mode');
+        const upStep      = parseFloat(selectEl?.dataset.upStep) || 1;
+        const downStep    = parseFloat(selectEl?.dataset.downStep) || 1;
+
+        switch (mode) {
+            case 'up':
+                return Math.ceil(cleanAmount / upStep) * upStep;
+            case 'down':
+                return Math.floor(cleanAmount / downStep) * downStep;
+            case 'nearest':
+                return Math.round(cleanAmount / upStep) * upStep;
+            case 'none':
+            default:
+                return Math.round(cleanAmount * 100) / 100;
         }
     }
 
@@ -495,7 +586,7 @@
         let itemNameSplit = itemNameRaw.split(' - ');
         let cleanName = itemNameSplit.length > 1 ? itemNameSplit.slice(1).join(' - ') : itemNameRaw;
 
-        document.getElementById('name_override_' + index).value = cleanName;
+        document.getElementById('name_override_' + index).value = selectedItemId ? cleanName : '';
 
         // Isi Datalist Saran Nama Alternatif dari Kamus ItemAlias
         let aliasList = document.getElementById('alias_list_' + index);
@@ -524,7 +615,7 @@
                 uoms.forEach(u => {
                     uomSelect.innerHTML += `<option value="${u.id}" data-name="${u.uom_name}">${u.uom_name} (Isi: ${parseFloat(u.conversion_qty)})</option>`;
                 });
-            } catch(e) {}
+            } catch (e) {}
         }
 
         updateUomName(uomSelect, index);
@@ -536,7 +627,7 @@
     }
 
     // ==========================================
-    // LOGIKA PERHITUNGAN
+    // LOGIKA PERHITUNGAN (PEMBULATAN HANYA ITEM PERTAMA)
     // ==========================================
     function calculateRow(el) {
         let row = el.closest('.item-row');
@@ -564,18 +655,35 @@
     }
 
     function calculateGrandTotal() {
-        let totalGross = 0; let totalItemDisc = 0; let totalTaxItem = 0;
+        let totalGross = 0;
+        let totalItemDisc = 0;
+        let totalTaxItem = 0;
+        let firstItemRoundingDiff = 0;
+        const roundingMode = document.getElementById('rounding_mode')?.value || 'none';
 
-        document.querySelectorAll('.item-row').forEach(row => {
+        document.querySelectorAll('.item-row').forEach((row, index) => {
             let qty = parseFloat(row.querySelector('.qty-input').value) || 0;
             let price = parseFloat(row.querySelector('.price-input').value) || 0;
-            totalGross += (qty * price);
-            totalItemDisc += parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
-            totalTaxItem += parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
+            let gross = qty * price;
+            let itemDisc = parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
+            let itemTax = parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
+            let dppLine = gross - itemDisc;
+            let rawLineNet = Math.round((dppLine + itemTax) * 100) / 100;
+
+            if (index === 0) {
+                let roundedLineNet = applyRounding(rawLineNet, roundingMode);
+                firstItemRoundingDiff = Math.round((roundedLineNet - rawLineNet) * 100) / 100;
+            }
+
+            totalGross += gross;
+            totalItemDisc += itemDisc;
+            totalTaxItem += itemTax;
         });
 
-        let totalCharges = 0; document.querySelectorAll('.charge-input').forEach(i => totalCharges += parseFloat(i.value) || 0);
-        let totalExtraDisc = 0; document.querySelectorAll('.extradisc-input').forEach(i => totalExtraDisc += parseFloat(i.value) || 0);
+        let totalCharges = 0;
+        document.querySelectorAll('.charge-input').forEach(i => totalCharges += parseFloat(i.value) || 0);
+        let totalExtraDisc = 0;
+        document.querySelectorAll('.extradisc-input').forEach(i => totalExtraDisc += parseFloat(i.value) || 0);
 
         let dpp = totalGross - totalItemDisc;
 
@@ -588,7 +696,8 @@
         let globalTaxVal = parseFloat(document.getElementById('globalTaxValue').value) || 0;
         let globalTaxAmt = (globalTaxType === 'PERCENT') ? (dppAfterGlobal * globalTaxVal / 100) : globalTaxVal;
 
-        let grandTotal = dppAfterGlobal + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc;
+        let rawGrandTotal = Math.max(0, dppAfterGlobal + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc);
+        let grandTotal = Math.max(0, rawGrandTotal + firstItemRoundingDiff);
 
         document.getElementById('lblSubtotal').innerText = formatCurrency(totalGross);
         document.getElementById('lblTotalItemDisc').innerText = "-" + formatCurrency(totalItemDisc);
@@ -597,10 +706,16 @@
         document.getElementById('lblTax').innerText = "+" + formatCurrency(totalTaxItem + globalTaxAmt);
         document.getElementById('lblCharges').innerText = "+" + formatCurrency(totalCharges);
         document.getElementById('lblExtraDisc').innerText = "-" + formatCurrency(totalExtraDisc);
+        document.getElementById('lblRawTotal').innerText = formatCurrency(rawGrandTotal);
+
+        const diffPrefix = firstItemRoundingDiff > 0 ? '+' : '';
+        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(firstItemRoundingDiff);
         document.getElementById('lblGrandTotal').innerText = formatCurrency(grandTotal);
     }
 
-    function formatCurrency(amount) { return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount); }
+    function formatCurrency(amount) {
+        return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
+    }
 
     // ==========================================
     // PAJAK HYBRID UI
@@ -611,19 +726,33 @@
         let valInput = container.querySelector('.tax-val-input');
         if (typeSelect.value === 'PERCENT') {
             masterSelect.classList.remove('d-none');
-            if(masterSelect.value === 'MANUAL_PERCENT') { masterSelect.style.flex = '0 0 110px'; valInput.classList.remove('d-none'); }
-            else { masterSelect.style.flex = '1 1 auto'; valInput.classList.add('d-none'); valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate'); }
+            if (masterSelect.value === 'MANUAL_PERCENT') {
+                masterSelect.style.flex = '0 0 110px';
+                valInput.classList.remove('d-none');
+            } else {
+                masterSelect.style.flex = '1 1 auto';
+                valInput.classList.add('d-none');
+                valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
+            }
         } else {
-            masterSelect.classList.add('d-none'); valInput.classList.remove('d-none'); valInput.value = 0;
+            masterSelect.classList.add('d-none');
+            valInput.classList.remove('d-none');
+            valInput.value = 0;
         }
     }
+
     function applyItemMasterTax(masterSelect) {
         let container = masterSelect.closest('.input-group-modern');
         let valInput = container.querySelector('.tax-val-input');
         if (masterSelect.value === 'MANUAL_PERCENT') {
-            masterSelect.style.flex = '0 0 110px'; valInput.classList.remove('d-none'); valInput.value = 0; valInput.focus();
+            masterSelect.style.flex = '0 0 110px';
+            valInput.classList.remove('d-none');
+            valInput.value = 0;
+            valInput.focus();
         } else {
-            masterSelect.style.flex = '1 1 auto'; valInput.classList.add('d-none'); valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
+            masterSelect.style.flex = '1 1 auto';
+            valInput.classList.add('d-none');
+            valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
         }
     }
 
@@ -632,18 +761,28 @@
         let valInput = document.getElementById('globalTaxValue');
         if (typeSelect.value === 'PERCENT') {
             masterSelect.classList.remove('d-none');
-            if(masterSelect.value === 'MANUAL_PERCENT') { valInput.classList.remove('d-none'); }
-            else { valInput.classList.add('d-none'); valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate'); }
+            if (masterSelect.value === 'MANUAL_PERCENT') {
+                valInput.classList.remove('d-none');
+            } else {
+                valInput.classList.add('d-none');
+                valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
+            }
         } else {
-            masterSelect.classList.add('d-none'); valInput.classList.remove('d-none'); valInput.value = 0;
+            masterSelect.classList.add('d-none');
+            valInput.classList.remove('d-none');
+            valInput.value = 0;
         }
     }
+
     function applyGlobalMasterTax(masterSelect) {
         let valInput = document.getElementById('globalTaxValue');
         if (masterSelect.value === 'MANUAL_PERCENT') {
-            valInput.classList.remove('d-none'); valInput.value = 0; valInput.focus();
+            valInput.classList.remove('d-none');
+            valInput.value = 0;
+            valInput.focus();
         } else {
-            valInput.classList.add('d-none'); valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
+            valInput.classList.add('d-none');
+            valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate');
         }
     }
 
@@ -658,7 +797,7 @@
         fileInput.accept = '.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx';
 
         fileInput.onchange = function() {
-            if(this.files.length > 0) {
+            if (this.files.length > 0) {
                 let hiddenContainer = document.getElementById('hiddenFileInputs_' + index);
                 let listContainer = document.getElementById('fileListContainer_' + index);
                 let inputId = 'fileInput_' + Date.now() + Math.random().toString(36).substr(2, 5);
@@ -685,12 +824,14 @@
 
     function removeSpecificFile(inputId, fileIndexToRemove, pillId) {
         let inputEle = document.getElementById(inputId);
-        if(inputEle) {
+        if (inputEle) {
             let dt = new DataTransfer();
             let files = inputEle.files;
-            for(let i = 0; i < files.length; i++) { if(i !== fileIndexToRemove) dt.items.add(files[i]); }
+            for (let i = 0; i < files.length; i++) {
+                if (i !== fileIndexToRemove) dt.items.add(files[i]);
+            }
             inputEle.files = dt.files;
-            if(inputEle.files.length === 0) inputEle.remove();
+            if (inputEle.files.length === 0) inputEle.remove();
         }
         document.getElementById(pillId).remove();
     }
@@ -698,14 +839,14 @@
     document.getElementById('poForm').addEventListener('submit', function(e) {
         e.preventDefault();
 
-        if(document.querySelectorAll('.item-row').length === 0) {
+        if (document.querySelectorAll('.item-row').length === 0) {
             Swal.fire('Ups!', 'Anda belum menambahkan satupun barang pesanan.', 'warning');
             return;
         }
 
-        if(!this.checkValidity()) {
+        if (!this.checkValidity()) {
             let invalidElements = this.querySelectorAll(':invalid');
-            if(invalidElements.length > 0) {
+            if (invalidElements.length > 0) {
                 invalidElements.forEach(el => el.classList.add('is-invalid'));
                 Swal.fire('Data Belum Lengkap!', 'Periksa kotak bergaris merah.', 'error');
             }

@@ -62,7 +62,9 @@
 
     {{-- KARTU PENCARIAN & FILTER LENGKAP --}}
     @php
+        $companyOptions = $companies ?? \App\Models\Company::orderBy('name', 'asc')->get();
         $hasActiveFilter = request()->filled('search')
+            || request()->filled('company_id')
             || request()->filled('vendor_id')
             || request()->filled('status')
             || request()->filled('due_date_from')
@@ -82,8 +84,21 @@
                     </div>
                 </div>
 
+                {{-- Filter Perusahaan (PT) --}}
+                <div class="col-lg-2 col-md-6">
+                    <label class="mb-1 form-label small fw-bold text-muted text-uppercase">Perusahaan (PT)</label>
+                    <select name="company_id" class="form-select form-select-sm bg-light">
+                        <option value="">-- Semua PT --</option>
+                        @foreach($companyOptions as $comp)
+                            <option value="{{ $comp->id }}" {{ (string) request('company_id') === (string) $comp->id ? 'selected' : '' }}>
+                                {{ $comp->code ? '[' . $comp->code . '] ' : '' }}{{ $comp->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
                 {{-- Filter Vendor --}}
-                <div class="col-lg-3 col-md-6">
+                <div class="col-lg-2 col-md-6">
                     <label class="mb-1 form-label small fw-bold text-muted text-uppercase">Vendor Utama</label>
                     <select name="vendor_id" class="form-select form-select-sm bg-light">
                         <option value="">-- Semua Vendor --</option>
@@ -112,13 +127,13 @@
                 </div>
 
                 {{-- Filter Dari Jatuh Tempo --}}
-                <div class="col-lg-1 col-md-4" style="min-width: 145px;">
+                <div class="col-lg-1 col-md-4" style="min-width: 135px;">
                     <label class="mb-1 form-label small fw-bold text-muted text-uppercase">Jatuh Tempo Dari</label>
                     <input type="date" name="due_date_from" class="form-control form-control-sm bg-light" value="{{ request('due_date_from') }}">
                 </div>
 
                 {{-- Filter Sampai Jatuh Tempo --}}
-                <div class="col-lg-1 col-md-4" style="min-width: 145px;">
+                <div class="col-lg-1 col-md-4" style="min-width: 135px;">
                     <label class="mb-1 form-label small fw-bold text-muted text-uppercase">Sampai</label>
                     <input type="date" name="due_date_to" class="form-control form-control-sm bg-light" value="{{ request('due_date_to') }}">
                 </div>
@@ -145,11 +160,11 @@
                 <thead>
                     <tr>
                         <th class="py-3 ps-4" width="20%">No. Tagihan</th>
-                        <th class="py-3" width="22%">Vendor & Referensi</th>
-                        <th class="py-3 text-center" width="14%">Tgl Jatuh Tempo</th>
-                        <th class="py-3 text-center" width="15%">Total Tagihan</th>
-                        <th class="py-3 text-center" width="14%">Status</th>
-                        <th class="py-3 text-center pe-4" width="15%">Aksi</th>
+                        <th class="py-3" width="24%">Vendor &amp; Referensi</th>
+                        <th class="py-3 text-center" width="13%">Tgl Jatuh Tempo</th>
+                        <th class="py-3 text-center" width="17%">Total &amp; Porsi Bayar</th>
+                        <th class="py-3 text-center" width="13%">Status</th>
+                        <th class="py-3 text-center pe-4" width="13%">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -157,14 +172,37 @@
                         @php
                             $statusSlug = strtolower(optional($inv->status)->slug ?? 'draft');
                             $badgeColor = 'secondary';
-                            if($statusSlug == 'draft') $badgeColor = 'secondary';
-                            if($statusSlug == 'posted') $badgeColor = 'primary';
-                            if($statusSlug == 'partial') $badgeColor = 'warning';
-                            if($statusSlug == 'paid') $badgeColor = 'success';
-                            if(in_array($statusSlug, ['canceled', 'cancelled'])) $badgeColor = 'danger';
+                            if ($statusSlug == 'draft') $badgeColor = 'secondary';
+                            if ($statusSlug == 'posted') $badgeColor = 'primary';
+                            if ($statusSlug == 'partial') $badgeColor = 'warning';
+                            if ($statusSlug == 'paid') $badgeColor = 'success';
+                            if (in_array($statusSlug, ['canceled', 'cancelled'])) $badgeColor = 'danger';
 
                             $isOverdue = (!in_array($statusSlug, ['paid', 'canceled', 'cancelled']) && \Carbon\Carbon::parse($inv->due_date)->isPast());
                             $subVendor = optional($inv->purchaseOrder)->vendor_sub_name;
+
+                            $invCurrency = strtoupper(optional($inv->purchaseOrder)->currency ?? 'IDR');
+                            $invDecimals = in_array($invCurrency, ['IDR', 'JPY']) ? 0 : 2;
+
+                            // Perusahaan pemilik tagihan / pembuat PO
+                            $ownerCompany = optional($inv->purchaseOrder)->billToCompany
+                                ?? optional($inv->purchaseOrder)->company
+                                ?? $inv->company;
+
+                            // Deteksi PT pembayar (mendukung pembayaran patungan antar PT)
+                            $payerNames = $inv->payments->map(function ($pay) use ($companyOptions, $ownerCompany) {
+                                if ($pay->relationLoaded('paidByCompany') && $pay->paidByCompany) {
+                                    return $pay->paidByCompany->code ?: $pay->paidByCompany->name;
+                                }
+                                if (!empty($pay->paid_by_company_id)) {
+                                    $found = $companyOptions->firstWhere('id', $pay->paid_by_company_id);
+                                    if ($found) return $found->code ?: $found->name;
+                                }
+                                return optional($ownerCompany)->code ?: optional($ownerCompany)->name;
+                            })->filter()->unique()->values();
+
+                            $hasJointPayment = $payerNames->count() > 1
+                                || ($payerNames->count() === 1 && $ownerCompany && !in_array($payerNames->first(), [$ownerCompany->code, $ownerCompany->name]));
                         @endphp
                         <tr>
                             <td class="py-3 ps-4">
@@ -189,8 +227,13 @@
                                         </span>
                                     </div>
                                 @endif
+                                @if($ownerCompany)
+                                    <div class="mt-1 text-muted" style="font-size: 0.75rem;">
+                                        <i class="bi bi-building me-1"></i>PT: <strong class="text-dark">{{ $ownerCompany->name }}</strong>
+                                    </div>
+                                @endif
                                 <div class="mt-1 text-muted small">
-                                    <i class="bi bi-link-45deg"></i> {{ optional($inv->purchaseOrder)->po_number }}
+                                    <i class="bi bi-link-45deg"></i> {{ optional($inv->purchaseOrder)->po_number ?? '-' }}
                                 </div>
                             </td>
                             <td class="text-center">
@@ -203,20 +246,32 @@
                             </td>
                             <td class="text-center">
                                 @php
-                                    $totalPaid = $inv->payments->sum('amount');
-                                    $sisaHutang = $inv->grand_total - $totalPaid;
+                                    $totalPaid  = (float) $inv->payments->sum('amount');
+                                    $sisaHutang = round((float) $inv->grand_total - $totalPaid, 2);
                                 @endphp
 
-                                <div class="fw-bold text-dark">IDR {{ number_format($inv->grand_total, 0, ',', '.') }}</div>
+                                <div class="fw-bold text-dark">{{ $invCurrency }} {{ number_format($inv->grand_total, $invDecimals, ',', '.') }}</div>
 
                                 @if($totalPaid > 0 && $sisaHutang > 0)
-                                    <span class="mt-1 border badge bg-warning-subtle text-warning-emphasis border-warning-subtle">
-                                        Sisa: IDR {{ number_format($sisaHutang, 0, ',', '.') }}
-                                    </span>
+                                    <div class="mt-1">
+                                        <span class="border badge bg-warning-subtle text-warning-emphasis border-warning-subtle">
+                                            Sisa: {{ $invCurrency }} {{ number_format($sisaHutang, $invDecimals, ',', '.') }}
+                                        </span>
+                                    </div>
                                 @elseif($sisaHutang <= 0 && $totalPaid > 0)
-                                    <span class="mt-1 border badge bg-success-subtle text-success-emphasis border-success-subtle">
-                                        LUNAS
-                                    </span>
+                                    <div class="mt-1">
+                                        <span class="border badge bg-success-subtle text-success-emphasis border-success-subtle">
+                                            LUNAS
+                                        </span>
+                                    </div>
+                                @endif
+
+                                @if($hasJointPayment && $payerNames->isNotEmpty())
+                                    <div class="mt-1">
+                                        <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle" style="font-size: 0.65rem;" title="Pembayaran melibatkan PT lain">
+                                            <i class="bi bi-people-fill me-1"></i>Bayar: {{ $payerNames->implode(', ') }}
+                                        </span>
+                                    </div>
                                 @endif
                             </td>
                             <td class="text-center">
@@ -294,7 +349,7 @@
                                         <input class="form-check-input custom-checkbox border-secondary" type="checkbox" id="checkAllGr">
                                     </th>
                                     <th>No. Penerimaan (GR)</th>
-                                    <th>Vendor & PO Asal</th>
+                                    <th>Vendor &amp; PO Asal</th>
                                     <th class="text-center">Tanggal Diterima</th>
                                     <th class="text-center pe-4">Aksi Tunggal</th>
                                 </tr>
@@ -414,12 +469,12 @@
 
             btnBulkInvoice.disabled = count === 0;
 
-            if(checkAllBtn) {
+            if (checkAllBtn) {
                 checkAllBtn.checked = (count === grCheckboxes.length && count > 0);
             }
         }
 
-        if(checkAllBtn) {
+        if (checkAllBtn) {
             checkAllBtn.addEventListener('change', function() {
                 let visibleCheckboxes = document.querySelectorAll('.gr-modal-table tbody tr:not([style*="display: none"]) .gr-checkbox');
                 visibleCheckboxes.forEach(cb => cb.checked = this.checked);
@@ -431,7 +486,7 @@
             cb.addEventListener('change', updateBulkButton);
         });
 
-        if(btnBulkInvoice) {
+        if (btnBulkInvoice) {
             btnBulkInvoice.addEventListener('click', function() {
                 let checkedBoxes = document.querySelectorAll('.gr-checkbox:checked');
                 let selectedIds = [];

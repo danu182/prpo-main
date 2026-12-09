@@ -15,17 +15,20 @@ use App\Models\Item;
 use App\Models\Tax;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
+use App\Models\PoRounding;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestItem;
 use App\Models\Vendor;
 use App\Models\Status;
 use App\Models\DiscountType;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use App\Models\User;
 use App\Notifications\DocumentApprovalNotification;
+use App\Services\RoundingService;
 use Webklex\PDFMerger\Facades\PDFMergerFacade as PDFMerger;
 
 class PurchaseOrderController extends Controller
@@ -47,10 +50,11 @@ class PurchaseOrderController extends Controller
             ->with(['item.aliases', 'purchaseRequest'])
             ->get();
 
-        $vendors   = \App\Models\Vendor::all();
-        $companies = \App\Models\Company::all();
+        $vendors        = \App\Models\Vendor::all();
+        $companies      = \App\Models\Company::all();
+        $roundingConfig = RoundingService::getConfig();
 
-        return view('po.create', compact('pendingItems', 'vendors', 'companies'));
+        return view('po.create', compact('pendingItems', 'vendors', 'companies', 'roundingConfig'));
     }
 
     public function create()
@@ -68,6 +72,7 @@ class PurchaseOrderController extends Controller
             'payment_term_id'      => 'required|exists:payment_terms,id',
             'po_items'             => 'required|array',
             'po_items.*.vendor_id' => 'required|integer',
+            'rounding_mode'        => 'nullable|in:none,up,down,nearest',
         ], [
             'po_items.*.vendor_id.required' => 'Gagal: Anda harus memilih Vendor Aktual untuk semua barang!',
         ]);
@@ -79,7 +84,10 @@ class PurchaseOrderController extends Controller
             $statusDraft     = \App\Models\Status::where('type', 'PO')->whereIn('slug', ['draft', 'pending_approval'])->first();
             $shippingAddress = $request->shipping_address ?: (\App\Models\Company::find($request->bill_to_company_id)->address ?? '-');
 
-            $po = PurchaseOrder::create([
+            $roundingConfig = RoundingService::getConfig();
+            $roundingMode   = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
+
+            $poPayload = [
                 'po_number'           => $poNumber,
                 'purchase_request_id' => $request->pr_id,
                 'vendor_id'           => $request->vendor_id,
@@ -95,14 +103,21 @@ class PurchaseOrderController extends Controller
                 'created_by'          => auth()->id(),
                 'shipping_address'    => $shippingAddress,
                 'custom_workflow_id'  => $request->custom_workflow_id,
-            ]);
+            ];
+            if (Schema::hasColumn('purchase_orders', 'rounding_mode')) {
+                $poPayload['rounding_mode'] = $roundingMode;
+            }
+
+            $po = PurchaseOrder::create($poPayload);
 
             $vendorName = \App\Models\Vendor::find($request->vendor_id)->name ?? 'Vendor';
             $this->logHistory($po->id, 'PO Diterbitkan', "Draft PO Nomor: **{$po->po_number}**\nVendor: **{$vendorName}**");
 
-            $grandSubtotal = 0;
-            $grandTax      = 0;
-            $prItemIdsToHeal = [];
+            $grandSubtotal     = 0;
+            $grandTax          = 0;
+            $prItemIdsToHeal   = [];
+            $totalRoundingDiff = 0.0;
+            $lineIndex         = 0;
 
             foreach ($request->input('items', []) as $itemData) {
                 $qty = (float) ($itemData['qty'] ?? 0);
@@ -129,10 +144,17 @@ class PurchaseOrderController extends Controller
                     $taxAmt  = ($dpp * $tax->percent) / 100;
                 }
 
+                // Pembulatan HANYA berlaku pada baris item pertama ($lineIndex === 0)
+                $rawLineTotal = round($dpp + $taxAmt, 2);
+                $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
+                if ($roundDetail) {
+                    $totalRoundingDiff += $roundDetail['rounding_amount'];
+                }
+
                 $masterItem = \App\Models\Item::find($itemData['item_id']);
                 $itemName   = $itemData['item_name_override'] ?? ($masterItem->name ?? '-');
 
-                PurchaseOrderItem::create([
+                $createdPoItem = PurchaseOrderItem::create([
                     'purchase_order_id'        => $po->id,
                     'item_id'                  => $itemData['item_id'],
                     'item_name'                => $itemName,
@@ -151,12 +173,25 @@ class PurchaseOrderController extends Controller
                     'discount_value'           => $discVal,
                 ]);
 
+                if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
+                    PoRounding::create([
+                        'purchase_order_id'      => $po->id,
+                        'purchase_order_item_id' => $createdPoItem->id,
+                        'rounding_mode'          => $roundDetail['rounding_mode'],
+                        'step_value'             => $roundDetail['step_value'],
+                        'raw_amount'             => $roundDetail['raw_amount'],
+                        'rounding_amount'        => $roundDetail['rounding_amount'],
+                        'rounded_amount'         => $roundDetail['final_amount'],
+                    ]);
+                }
+
                 if (!empty($itemData['item_name_override'])) {
                     \App\Models\ItemAlias::recordAlias($itemData['item_id'], $itemData['item_name_override'], 'PO');
                 }
 
                 $grandSubtotal += $dpp;
                 $grandTax      += $taxAmt;
+                $lineIndex++;
             }
 
             $totalCharges = 0;
@@ -180,7 +215,7 @@ class PurchaseOrderController extends Controller
             $globalDiscVal    = (float) ($request->global_discount_value ?? 0);
             $globalDiscAmount = (strtoupper($globalDiscType) == 'PERCENT') ? ($grandSubtotal * $globalDiscVal / 100) : $globalDiscVal;
 
-            $poGrandTotal = ($grandSubtotal - $globalDiscAmount) + $grandTax + $totalCharges;
+            $poGrandTotal = round(max(0, ($grandSubtotal - $globalDiscAmount) + $grandTax + $totalCharges + $totalRoundingDiff), 2);
             $po->update([
                 'subtotal'       => $grandSubtotal,
                 'tax_total'      => $grandTax,
@@ -216,6 +251,7 @@ class PurchaseOrderController extends Controller
             'payment_term_id'    => 'required|exists:payment_terms,id',
             'po_items'           => 'required|array',
             'delivery_date'      => 'required|date',
+            'rounding_mode'      => 'nullable|in:none,up,down,nearest',
         ]);
 
         try {
@@ -234,6 +270,8 @@ class PurchaseOrderController extends Controller
                 }
 
                 $paymentTermName = \App\Models\PaymentTerm::find($request->payment_term_id)->name ?? null;
+                $roundingConfig  = RoundingService::getConfig();
+                $roundingMode    = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
                 $prItemIdsToHeal = [];
 
                 foreach ($itemsByVendor as $vendorId => $items) {
@@ -244,6 +282,8 @@ class PurchaseOrderController extends Controller
                     $poTotalItemDiscount = 0;
                     $poTotalTaxItem      = 0;
                     $processedLineItems  = [];
+                    $vendorLineIndex     = 0;
+                    $poRoundingDiff      = 0.0;
 
                     foreach ($items as $originalIndex => $itemData) {
                         $qty   = (float) ($itemData['qty'] ?? 0);
@@ -263,6 +303,13 @@ class PurchaseOrderController extends Controller
                         $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * $taxVal / 100) : $taxVal;
 
+                        // Pembulatan hanya pada baris item pertama untuk setiap PO vendor ($vendorLineIndex === 0)
+                        $rawLineTotal = round($dpp + $taxAmt, 2);
+                        $roundDetail  = RoundingService::calculateForLine($vendorLineIndex, $rawLineTotal, $roundingMode);
+                        if ($roundDetail) {
+                            $poRoundingDiff += $roundDetail['rounding_amount'];
+                        }
+
                         $poSubtotalGross     += $gross;
                         $poTotalItemDiscount += $discAmt;
                         $poTotalTaxItem      += $taxAmt;
@@ -279,7 +326,10 @@ class PurchaseOrderController extends Controller
                             'price'         => $price,
                             'discType'      => $discType,
                             'discVal'       => $discVal,
+                            'roundDetail'   => $roundDetail,
                         ];
+
+                        $vendorLineIndex++;
                     }
 
                     $globalDiscType   = strtoupper($request->input('global_discount_type', 'FIXED'));
@@ -338,9 +388,9 @@ class PurchaseOrderController extends Controller
 
                     $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                     $totalAllTaxes     = $poTotalTaxItem + $poGlobalTax;
-                    $poGrandTotal      = $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal;
+                    $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
 
-                    $po = \App\Models\PurchaseOrder::create([
+                    $poPayload = [
                         'po_number'             => $newPoNumber,
                         'purchase_request_id'   => $prRecord->id,
                         'vendor_id'             => $vendorId,
@@ -366,7 +416,12 @@ class PurchaseOrderController extends Controller
                         'invoice_number'        => $request->invoice_number,
                         'account_number'        => $request->account_number,
                         'custom_workflow_id'    => $request->custom_workflow_id,
-                    ]);
+                    ];
+                    if (Schema::hasColumn('purchase_orders', 'rounding_mode')) {
+                        $poPayload['rounding_mode'] = $roundingMode;
+                    }
+
+                    $po = \App\Models\PurchaseOrder::create($poPayload);
 
                     foreach ($appliedCharges as $charge) {
                         DB::table('purchase_order_charges')->insert([
@@ -433,6 +488,20 @@ class PurchaseOrderController extends Controller
                             'tax_amount'               => $line['taxAmt'],
                             'subtotal'                 => $line['dpp'],
                         ]);
+
+                        // Catat rincian pembulatan ke tabel terpisah `po_roundings`
+                        $roundDetail = $line['roundDetail'] ?? null;
+                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
+                            PoRounding::create([
+                                'purchase_order_id'      => $po->id,
+                                'purchase_order_item_id' => $newPoItem->id,
+                                'rounding_mode'          => $roundDetail['rounding_mode'],
+                                'step_value'             => $roundDetail['step_value'],
+                                'raw_amount'             => $roundDetail['raw_amount'],
+                                'rounding_amount'        => $roundDetail['rounding_amount'],
+                                'rounded_amount'         => $roundDetail['final_amount'],
+                            ]);
+                        }
 
                         if (!empty($itemData['item_name_override'])) {
                             \App\Models\ItemAlias::recordAlias($itemData['item_id'], $itemData['item_name_override'], 'PO');
@@ -531,21 +600,24 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function edit($slug)
     {
-        $po = \App\Models\PurchaseOrder::with(['items.item.aliases', 'status', 'charges'])->where('po_number', $slug)->firstOrFail();
+        $po = \App\Models\PurchaseOrder::with(['items.item.aliases', 'status', 'charges', 'rounding'])
+            ->where('po_number', $slug)
+            ->firstOrFail();
 
         if (!in_array(strtolower(optional($po->status)->slug ?? ''), ['draft', 'pending_approval', 'pending', 'rejected', ''])) {
             return back()->with('error', 'Gagal: PO ini sudah tidak dapat diedit karena statusnya ' . optional($po->status)->name);
         }
 
-        $companies     = \App\Models\Company::orderBy('name')->get();
-        $vendors       = \App\Models\Vendor::orderBy('name')->get();
-        $paymentTerms  = \App\Models\PaymentTerm::orderBy('name')->get();
-        $currencies    = \App\Models\Currency::where('is_active', true)->orderBy('name')->get();
-        $taxes         = \App\Models\Tax::where('is_active', true)->orderBy('name')->get();
-        $chargeTypes   = \App\Models\ChargeType::where('is_active', true)->orderBy('name')->get();
-        $discountTypes = \App\Models\DiscountType::where('is_active', true)->orderBy('name')->get();
-        $uoms          = \App\Models\Uom::orderBy('name')->get();
-        $masterItems   = \App\Models\Item::with(['uom', 'itemUoms', 'aliases'])->orderBy('name')->get();
+        $companies      = \App\Models\Company::orderBy('name')->get();
+        $vendors        = \App\Models\Vendor::orderBy('name')->get();
+        $paymentTerms   = \App\Models\PaymentTerm::orderBy('name')->get();
+        $currencies     = \App\Models\Currency::where('is_active', true)->orderBy('name')->get();
+        $taxes          = \App\Models\Tax::where('is_active', true)->orderBy('name')->get();
+        $chargeTypes    = \App\Models\ChargeType::where('is_active', true)->orderBy('name')->get();
+        $discountTypes  = \App\Models\DiscountType::where('is_active', true)->orderBy('name')->get();
+        $uoms           = \App\Models\Uom::orderBy('name')->get();
+        $masterItems    = \App\Models\Item::with(['uom', 'itemUoms', 'aliases'])->orderBy('name')->get();
+        $roundingConfig = RoundingService::getConfig();
 
         $charges        = $po->charges ?? collect([]);
         $extraDiscounts = DB::table('purchase_order_discounts')->where('purchase_order_id', $po->id)->get();
@@ -611,7 +683,8 @@ class PurchaseOrderController extends Controller
             'selectedWorkflowId',
             'charges',
             'extraDiscounts',
-            'attachments'
+            'attachments',
+            'roundingConfig'
         ));
     }
 
@@ -624,6 +697,7 @@ class PurchaseOrderController extends Controller
             'billing_company_id' => 'required|exists:companies,id',
             'payment_term_id'    => 'required|exists:payment_terms,id',
             'delivery_date'      => 'required|date',
+            'rounding_mode'      => 'nullable|in:none,up,down,nearest',
         ]);
 
         if (!$request->has('po_items') && !$request->has('new_items')) {
@@ -632,15 +706,24 @@ class PurchaseOrderController extends Controller
 
         try {
             DB::transaction(function () use ($request, $slug) {
-                $po = \App\Models\PurchaseOrder::with('items')->where('po_number', $slug)->firstOrFail();
+                $po = \App\Models\PurchaseOrder::with(['items', 'rounding'])->where('po_number', $slug)->firstOrFail();
 
                 if (!in_array(strtolower(optional($po->status)->slug ?? ''), ['draft', 'pending_approval', 'pending', 'rejected', ''])) {
                     throw new \Exception('Gagal: PO ini sudah tidak dapat diedit karena statusnya ' . optional($po->status)->name);
                 }
 
+                $roundingConfig = RoundingService::getConfig();
+                $existingMode   = optional($po->rounding)->rounding_mode ?? ($po->rounding_mode ?? $roundingConfig['default_mode']);
+                $roundingMode   = $request->input('rounding_mode') ?: $existingMode;
+
+                // Bersihkan log pembulatan lama sebelum menghitung ulang
+                PoRounding::where('purchase_order_id', $po->id)->delete();
+
                 $poSubtotalGross     = 0;
                 $poTotalItemDiscount = 0;
                 $poTotalTax          = 0;
+                $poRoundingDiff      = 0.0;
+                $lineIndex           = 0;
                 $safePoNumber        = str_replace(['/', '\\'], '-', $po->po_number);
                 $storagePath         = (DB::table('system_settings')->where('setting_key', 'path_po_attachment')->value('setting_value') ?: 'attachments/purchase_orders') . '/' . $safePoNumber;
 
@@ -666,6 +749,13 @@ class PurchaseOrderController extends Controller
                         $taxVal  = (float) ($itemData['tax_value'] ?? 0);
                         $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * ($taxVal / 100)) : $taxVal;
+
+                        // Pembulatan HANYA untuk baris pertama yang aktif ($lineIndex === 0)
+                        $rawLineTotal = round($dpp + $taxAmt, 2);
+                        $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
+                        if ($roundDetail) {
+                            $poRoundingDiff += $roundDetail['rounding_amount'];
+                        }
 
                         $files = $request->file("po_items.{$itemId}.attachments");
                         if (!empty($files)) {
@@ -716,9 +806,23 @@ class PurchaseOrderController extends Controller
                             'tax_amount'      => $taxAmt,
                         ]);
 
+                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
+                            PoRounding::create([
+                                'purchase_order_id'      => $po->id,
+                                'purchase_order_item_id' => $poItem->id,
+                                'rounding_mode'          => $roundDetail['rounding_mode'],
+                                'step_value'             => $roundDetail['step_value'],
+                                'raw_amount'             => $roundDetail['raw_amount'],
+                                'rounding_amount'        => $roundDetail['rounding_amount'],
+                                'rounded_amount'         => $roundDetail['final_amount'],
+                            ]);
+                        }
+
                         if (!empty($itemData['item_name_override'])) {
                             \App\Models\ItemAlias::recordAlias($poItem->item_id, $itemData['item_name_override'], 'PO');
                         }
+
+                        $lineIndex++;
                     }
                 }
 
@@ -740,6 +844,13 @@ class PurchaseOrderController extends Controller
                         $taxType = strtoupper($newItemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * ($taxVal / 100)) : $taxVal;
 
+                        // Jika seluruh item lama dihapus sehingga item baru menjadi baris ke-1 ($lineIndex === 0)
+                        $rawLineTotal = round($dpp + $taxAmt, 2);
+                        $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
+                        if ($roundDetail) {
+                            $poRoundingDiff += $roundDetail['rounding_amount'];
+                        }
+
                         $poSubtotalGross     += $gross;
                         $poTotalItemDiscount += $discAmt;
                         $poTotalTax          += $taxAmt;
@@ -748,7 +859,7 @@ class PurchaseOrderController extends Controller
                         preg_match('/\d+/', (string) $rawUomId, $idMatches);
                         $uomIdSafe = !empty($idMatches[0]) ? (int) $idMatches[0] : null;
 
-                        \App\Models\PurchaseOrderItem::create([
+                        $createdNewPoItem = \App\Models\PurchaseOrderItem::create([
                             'purchase_order_id' => $po->id,
                             'item_id'           => $newItemData['item_id'],
                             'vendor_id'         => $newItemData['vendor_id'] ?? $po->vendor_id,
@@ -769,9 +880,23 @@ class PurchaseOrderController extends Controller
                             'tax_amount'        => $taxAmt,
                         ]);
 
+                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
+                            PoRounding::create([
+                                'purchase_order_id'      => $po->id,
+                                'purchase_order_item_id' => $createdNewPoItem->id,
+                                'rounding_mode'          => $roundDetail['rounding_mode'],
+                                'step_value'             => $roundDetail['step_value'],
+                                'raw_amount'             => $roundDetail['raw_amount'],
+                                'rounding_amount'        => $roundDetail['rounding_amount'],
+                                'rounded_amount'         => $roundDetail['final_amount'],
+                            ]);
+                        }
+
                         if (!empty($newItemData['item_name_override'])) {
                             \App\Models\ItemAlias::recordAlias($newItemData['item_id'], $newItemData['item_name_override'], 'PO');
                         }
+
+                        $lineIndex++;
                     }
                 }
 
@@ -838,10 +963,10 @@ class PurchaseOrderController extends Controller
 
                 $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                 $totalAllTaxes     = $poTotalTax + $poGlobalTax;
-                $poGrandTotal      = $dppAfterGlobalDisc + $poGlobalTax + $poChargeTotal - $poExtraDiscountTotal;
+                $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
 
                 // 6. Update header PO
-                $po->update([
+                $updatePayload = [
                     'vendor_sub_name'       => $request->vendor_sub_name,
                     'bill_to_company_id'    => $request->billing_company_id,
                     'shipping_address'      => $request->shipping_address,
@@ -861,7 +986,12 @@ class PurchaseOrderController extends Controller
                     'grand_total'           => $poGrandTotal,
                     'invoice_number'        => $request->invoice_number,
                     'account_number'        => $request->account_number,
-                ]);
+                ];
+                if (Schema::hasColumn('purchase_orders', 'rounding_mode')) {
+                    $updatePayload['rounding_mode'] = $roundingMode;
+                }
+
+                $po->update($updatePayload);
 
                 // 7. Sync PR (jika ada)
                 $prItemIds = $po->items()->pluck('purchase_request_item_id')->filter()->unique()->toArray();
@@ -958,6 +1088,7 @@ class PurchaseOrderController extends Controller
             'attachments',
             'approvals.role',
             'histories.user',
+            'rounding',
         ])->where('po_number', $slug)->firstOrFail();
 
         $charges        = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
@@ -1094,7 +1225,6 @@ class PurchaseOrderController extends Controller
             ->paginate(10, ['*'], 'po_page')
             ->withQueryString();
 
-        // Data Master untuk Dropdown Filter
         $companies  = \App\Models\Company::orderBy('name')->get();
         $vendors    = \App\Models\Vendor::orderBy('name')->get();
         $poStatuses = \App\Models\Status::where('type', 'PO')->orderBy('id')->get();
@@ -1162,13 +1292,14 @@ class PurchaseOrderController extends Controller
             }
         }
 
-        $vendors       = \App\Models\Vendor::orderBy('name')->get();
-        $companies     = \App\Models\Company::orderBy('name')->get();
-        $paymentTerms  = \App\Models\PaymentTerm::orderBy('days')->get();
-        $taxes         = \App\Models\Tax::where('is_active', true)->orderBy('percent')->get();
-        $chargeTypes   = \App\Models\ChargeType::where('is_active', true)->get();
-        $currencies    = \App\Models\Currency::where('is_active', true)->get();
-        $discountTypes = \App\Models\DiscountType::where('is_active', true)->get();
+        $vendors        = \App\Models\Vendor::orderBy('name')->get();
+        $companies      = \App\Models\Company::orderBy('name')->get();
+        $paymentTerms   = \App\Models\PaymentTerm::orderBy('days')->get();
+        $taxes          = \App\Models\Tax::where('is_active', true)->orderBy('percent')->get();
+        $chargeTypes    = \App\Models\ChargeType::where('is_active', true)->get();
+        $currencies     = \App\Models\Currency::where('is_active', true)->get();
+        $discountTypes  = \App\Models\DiscountType::where('is_active', true)->get();
+        $roundingConfig = RoundingService::getConfig();
 
         $customWorkflows = [];
         if (class_exists('\App\Models\ApprovalWorkflow')) {
@@ -1191,7 +1322,8 @@ class PurchaseOrderController extends Controller
             'selectedVendor',
             'defaultCurrency',
             'defaultShippingAddress',
-            'customWorkflows'
+            'customWorkflows',
+            'roundingConfig'
         ));
     }
 
@@ -1631,14 +1763,15 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function createDirect()
     {
-        $vendors       = \App\Models\Vendor::orderBy('name')->get();
-        $companies     = \App\Models\Company::orderBy('name')->get();
-        $paymentTerms  = \App\Models\PaymentTerm::orderBy('days')->get();
-        $taxes         = \App\Models\Tax::where('is_active', true)->orderBy('percent')->get();
-        $chargeTypes   = \App\Models\ChargeType::where('is_active', true)->get();
-        $currencies    = \App\Models\Currency::where('is_active', true)->get();
-        $discountTypes = \App\Models\DiscountType::where('is_active', true)->get();
-        $masterItems   = \App\Models\Item::with(['itemUoms', 'uom'])->orderBy('name')->get();
+        $vendors        = \App\Models\Vendor::orderBy('name')->get();
+        $companies      = \App\Models\Company::orderBy('name')->get();
+        $paymentTerms   = \App\Models\PaymentTerm::orderBy('days')->get();
+        $taxes          = \App\Models\Tax::where('is_active', true)->orderBy('percent')->get();
+        $chargeTypes    = \App\Models\ChargeType::where('is_active', true)->get();
+        $currencies     = \App\Models\Currency::where('is_active', true)->get();
+        $discountTypes  = \App\Models\DiscountType::where('is_active', true)->get();
+        $masterItems    = \App\Models\Item::with(['itemUoms', 'uom'])->orderBy('name')->get();
+        $roundingConfig = RoundingService::getConfig();
 
         $headOffice             = \App\Models\Company::where('is_head_office', true)->first();
         $defaultShippingAddress = $headOffice ? $headOffice->address : '';
@@ -1661,7 +1794,8 @@ class PurchaseOrderController extends Controller
             'discountTypes',
             'masterItems',
             'defaultShippingAddress',
-            'customWorkflows'
+            'customWorkflows',
+            'roundingConfig'
         ));
     }
 
@@ -1676,6 +1810,7 @@ class PurchaseOrderController extends Controller
             'po_items'           => 'required|array|min:1',
             'invoice_number'     => 'nullable|string',
             'account_number'     => 'nullable|string',
+            'rounding_mode'      => 'nullable|in:none,up,down,nearest',
         ]);
 
         try {
@@ -1683,11 +1818,15 @@ class PurchaseOrderController extends Controller
                 $newPoNumber     = \App\Services\DocumentNumberService::po($request->billing_company_id, $request->po_date);
                 $storagePath     = (DB::table('system_settings')->where('setting_key', 'path_po_attachment')->value('setting_value') ?: 'attachments/purchase_orders') . '/' . str_replace(['/', '\\'], '-', $newPoNumber);
                 $paymentTermName = \App\Models\PaymentTerm::find($request->payment_term_id)->name ?? null;
+                $roundingConfig  = RoundingService::getConfig();
+                $roundingMode    = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
 
                 $poSubtotalGross     = 0;
                 $poTotalItemDiscount = 0;
                 $poTotalTaxItem      = 0;
                 $processedLineItems  = [];
+                $lineIndex           = 0;
+                $poRoundingDiff      = 0.0;
 
                 foreach ($request->po_items as $index => $itemData) {
                     $qty   = (float) ($itemData['qty'] ?? 0);
@@ -1703,6 +1842,13 @@ class PurchaseOrderController extends Controller
                     $taxVal  = (float) ($itemData['tax_value'] ?? 0);
                     $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                     $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * $taxVal / 100) : $taxVal;
+
+                    // Pembulatan HANYA untuk baris item pertama ($lineIndex === 0)
+                    $rawLineTotal = round($dpp + $taxAmt, 2);
+                    $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
+                    if ($roundDetail) {
+                        $poRoundingDiff += $roundDetail['rounding_amount'];
+                    }
 
                     $poSubtotalGross     += $gross;
                     $poTotalItemDiscount += $discAmt;
@@ -1720,7 +1866,10 @@ class PurchaseOrderController extends Controller
                         'discType'      => $discType,
                         'discVal'       => $discVal,
                         'originalIndex' => $index,
+                        'roundDetail'   => $roundDetail,
                     ];
+
+                    $lineIndex++;
                 }
 
                 if (empty($processedLineItems)) throw new \Exception('Minimal harus ada 1 barang yang valid (Kuantitas > 0).');
@@ -1758,9 +1907,9 @@ class PurchaseOrderController extends Controller
 
                 $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                 $totalAllTaxes     = $poTotalTaxItem + $poGlobalTax;
-                $poGrandTotal      = $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal;
+                $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
 
-                $po = \App\Models\PurchaseOrder::create([
+                $poPayload = [
                     'po_number'             => $newPoNumber,
                     'purchase_request_id'   => null,
                     'vendor_id'             => $request->vendor_id,
@@ -1785,7 +1934,12 @@ class PurchaseOrderController extends Controller
                     'grand_total'           => $poGrandTotal,
                     'invoice_number'        => $request->invoice_number,
                     'account_number'        => $request->account_number,
-                ]);
+                ];
+                if (Schema::hasColumn('purchase_orders', 'rounding_mode')) {
+                    $poPayload['rounding_mode'] = $roundingMode;
+                }
+
+                $po = \App\Models\PurchaseOrder::create($poPayload);
 
                 foreach ($appliedCharges as $charge) {
                     DB::table('purchase_order_charges')->insert([
@@ -1852,6 +2006,20 @@ class PurchaseOrderController extends Controller
                         'tax_amount'               => $line['taxAmt'],
                         'subtotal'                 => $line['dpp'],
                     ]);
+
+                    // Catat rincian pembulatan ke tabel terpisah `po_roundings`
+                    $roundDetail = $line['roundDetail'] ?? null;
+                    if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
+                        PoRounding::create([
+                            'purchase_order_id'      => $po->id,
+                            'purchase_order_item_id' => $newPoItem->id,
+                            'rounding_mode'          => $roundDetail['rounding_mode'],
+                            'step_value'             => $roundDetail['step_value'],
+                            'raw_amount'             => $roundDetail['raw_amount'],
+                            'rounding_amount'        => $roundDetail['rounding_amount'],
+                            'rounded_amount'         => $roundDetail['final_amount'],
+                        ]);
+                    }
 
                     if (!empty($itemData['item_name_override'])) {
                         \App\Models\ItemAlias::recordAlias($itemData['item_id'], $itemData['item_name_override'], 'PO');
@@ -1971,7 +2139,7 @@ class PurchaseOrderController extends Controller
 
         $po = \App\Models\PurchaseOrder::with([
             'items.item.itemUoms', 'vendor', 'company', 'billToCompany', 'status', 'user',
-            'purchaseRequest.department', 'approvals.approver', 'approvals.role'
+            'purchaseRequest.department', 'approvals.approver', 'approvals.role', 'rounding'
         ])->where('po_number', $slug)->firstOrFail();
 
         $charges         = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
@@ -1990,7 +2158,7 @@ class PurchaseOrderController extends Controller
         $type = $request->query('type', 'digital');
 
         $po = \App\Models\PurchaseOrder::with([
-            'items.item.itemUoms', 'vendor', 'company', 'status', 'user', 'approvals.approver', 'approvals.role', 'attachments'
+            'items.item.itemUoms', 'vendor', 'company', 'status', 'user', 'approvals.approver', 'approvals.role', 'attachments', 'rounding'
         ])->where('po_number', $slug)->firstOrFail();
 
         $charges         = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
@@ -2151,7 +2319,7 @@ class PurchaseOrderController extends Controller
     {
         $po = \App\Models\PurchaseOrder::with([
             'items.item.itemUoms', 'vendor', 'company', 'billToCompany', 'status', 'user',
-            'purchaseRequest.department', 'approvals.approver', 'approvals.role', 'attachments'
+            'purchaseRequest.department', 'approvals.approver', 'approvals.role', 'attachments', 'rounding'
         ])->where('po_number', $slug)->firstOrFail();
 
         $charges         = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
@@ -2163,7 +2331,6 @@ class PurchaseOrderController extends Controller
             mkdir($tempDir, 0777, true);
         }
 
-        // Bersihkan otomatis sisa file temp yang lebih dari 1 jam (jika ada)
         foreach (glob($tempDir . '/*.pdf') as $oldFile) {
             if (is_file($oldFile) && (time() - filemtime($oldFile)) > 3600) {
                 @unlink($oldFile);
@@ -2173,11 +2340,9 @@ class PurchaseOrderController extends Controller
         $tempFilesToDelete = [];
 
         try {
-            // 1. Render PDF PO
             $poPdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('po.print_pdf', compact('po', 'charges', 'extraDiscounts', 'hasBeenApproved', 'type'))
                 ->setPaper('A4', 'portrait');
 
-            // 2. Render PDF BPR dari Template Master Terpusat (prints/bpr.blade.php)
             $bprPdf = \App\Services\BprPrintService::renderBprPdf('po', $slug, $type, $bprFormat);
 
             $poPath  = $tempDir . '/bundle_po_' . $po->id . '_' . uniqid() . '.pdf';
@@ -2192,7 +2357,6 @@ class PurchaseOrderController extends Controller
             $oMerger->addPDF($poPath, 'all');
             $oMerger->addPDF($bprPath, 'all');
 
-            // 3. Gabungkan Lampiran Header & Item PO
             $allAttachments = [];
             if ($po->attachments) {
                 foreach ($po->attachments as $att) {
@@ -2246,7 +2410,6 @@ class PurchaseOrderController extends Controller
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', "inline; filename=\"BUNDLE_PO_BPR_{$formatTag}_{$typeTag}_{$safePo}.pdf\"");
         } finally {
-            // Dijamin tetap dieksekusi meskipun terjadi error di tengah proses!
             foreach ($tempFilesToDelete as $trashPath) {
                 if (file_exists($trashPath)) {
                     @unlink($trashPath);

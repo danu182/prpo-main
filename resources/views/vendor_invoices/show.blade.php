@@ -23,6 +23,12 @@
         $isPayable   = in_array($statusSlug, ['posted', 'partial']);
         $totalPaid   = $invoice->payments->sum('amount');
         $sisaTagihan = $invoice->grand_total - $totalPaid;
+
+        // Default perusahaan pembayar mengikuti perusahaan pembuat PO
+        $defaultPayerCompanyId = optional($invoice->purchaseOrder)->bill_to_company_id
+            ?? optional($invoice->purchaseOrder)->company_id
+            ?? $invoice->company_id;
+        $companyOptions = $companies ?? \App\Models\Company::orderBy('name', 'asc')->get();
     @endphp
 
     {{-- HEADER HALAMAN & AKSI --}}
@@ -112,7 +118,7 @@
                     </ul>
                 </div>
 
-                {{-- DROPDOWN 2: CETAK BPR SAJA (12 OPSI SERAGAM) --}}
+                {{-- DROPDOWN 2: CETAK BPR SAJA --}}
                 <x-bpr-print-dropdown module="inv" :slug="$invoice->invoice_number" label="Cetak BPR (Invoice)" />
             @endif
 
@@ -180,6 +186,10 @@
                                 </td>
                             </tr>
                             <tr>
+                                <td class="text-muted">PT Pembuat PO</td>
+                                <td class="fw-bold text-dark">: {{ optional(optional($invoice->purchaseOrder)->billToCompany ?? optional($invoice->purchaseOrder)->company ?? $invoice->company)->name ?? '-' }}</td>
+                            </tr>
+                            <tr>
                                 <td class="text-muted">Dari GR</td>
                                 <td class="fw-bold text-success">:
                                     @if($invoice->goodsReceipt)
@@ -230,7 +240,7 @@
                             <div class="p-3 mt-4 border rounded bg-light border-info-subtle">
                                 <div class="mb-2 form-check form-switch">
                                     <input class="form-check-input" type="checkbox" role="switch" id="postInvoiceCheck" name="post_invoice" value="1">
-                                    <label class="fw-bold form-check-label text-dark" for="postInvoiceCheck">Posting Tagihan Ini (Kunci & Siap Dibayar)</label>
+                                    <label class="fw-bold form-check-label text-dark" for="postInvoiceCheck">Posting Tagihan Ini (Kunci &amp; Siap Dibayar)</label>
                                 </div>
                                 <div class="mb-3 small text-muted"><i class="bi bi-info-circle me-1"></i>Jika di-posting, tagihan akan masuk ke daftar hutang yang siap dibayar.</div>
                                 <button type="submit" class="px-4 shadow-sm btn btn-primary fw-bold rounded-pill">
@@ -347,7 +357,7 @@
                     <table class="table mb-0 align-middle table-hover table-items">
                         <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
                             <tr>
-                                <th class="py-3 ps-4" width="25%">Barang & Spesifikasi</th>
+                                <th class="py-3 ps-4" width="25%">Barang &amp; Spesifikasi</th>
                                 <th class="py-3" width="25%">Referensi Dokumen</th>
                                 <th class="py-3 text-center" width="15%">Qty Ditagih</th>
                                 <th class="py-3 text-end" width="15%">Harga Satuan</th>
@@ -520,11 +530,30 @@
                     @if($invoice->payments->count() > 0)
                         <ul class="list-group list-group-flush rounded-bottom-4">
                             @foreach($invoice->payments as $pay)
+                            @php
+                                $payerCompany = $pay->paidByCompany
+                                    ?? ($pay->paid_by_company_id ? \App\Models\Company::find($pay->paid_by_company_id) : null)
+                                    ?? optional($invoice->purchaseOrder)->billToCompany
+                                    ?? $invoice->company;
+                                $isJointPayer = $payerCompany && $defaultPayerCompanyId && ($payerCompany->id != $defaultPayerCompanyId);
+                            @endphp
                             <li class="p-3 list-group-item">
                                 <div class="mb-1 d-flex justify-content-between align-items-start">
                                     <div class="fw-bold text-dark">{{ $pay->payment_number }}</div>
                                     <div class="badge bg-success">IDR {{ number_format($pay->amount, 0, ',', '.') }}</div>
                                 </div>
+
+                                {{-- Menampilkan Perusahaan Pembayar (Menandai jika Patungan antar PT) --}}
+                                @if($payerCompany)
+                                    <div class="mb-1">
+                                        <span class="badge {{ $isJointPayer ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle' : 'bg-primary-subtle text-primary border-primary-subtle' }} border" style="font-size: 0.7rem;">
+                                            <i class="bi bi-building me-1"></i>Dibayar oleh: {{ $payerCompany->name }}
+                                            @if($isJointPayer)
+                                                (Patungan)
+                                            @endif
+                                        </span>
+                                    </div>
+                                @endif
 
                                 {{-- Menampilkan Tanggal dan Nama Metode Pembayaran --}}
                                 <div class="mb-1 text-muted small">
@@ -561,8 +590,27 @@
                                     </div>
                                 @endif
 
-                                {{-- ACTION BUTTONS: CETAK MULTI-VERSION, EDIT & BATALKAN --}}
-                                <div class="gap-2 pt-2 mt-3 border-top d-flex justify-content-end align-items-center">
+                                {{-- ACTION BUTTONS: CETAK BPR PT PEMBAYAR, CETAK PDF, EDIT & BATALKAN --}}
+                                <div class="flex-wrap gap-2 pt-2 mt-3 border-top d-flex justify-content-end align-items-center">
+
+                                    {{-- Dropdown Cetak BPR Khusus PT Pembayar Transaksi Ini --}}
+                                    <div class="dropdown">
+                                        <button class="py-1 btn btn-sm btn-outline-primary rounded-3 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.7rem;">
+                                            <i class="bi bi-printer me-1"></i>Cetak BPR
+                                        </button>
+                                        <ul class="border-0 shadow dropdown-menu dropdown-menu-end" style="font-size: 0.75rem;">
+                                            <li>
+                                                <a class="py-2 dropdown-item" href="{{ route('vendor-invoices.vendor-payments.print-bpr', ['id' => $pay->id, 'type' => 'digital']) }}" target="_blank">
+                                                    <i class="bi bi-laptop me-2 text-primary"></i>BPR Digital ({{ $payerCompany->code ?? 'PT' }})
+                                                </a>
+                                            </li>
+                                            <li>
+                                                <a class="py-2 dropdown-item" href="{{ route('vendor-invoices.vendor-payments.print-bpr', ['id' => $pay->id, 'type' => 'manual']) }}" target="_blank">
+                                                    <i class="bi bi-pen me-2 text-danger"></i>BPR Manual TTD Basah ({{ $payerCompany->code ?? 'PT' }})
+                                                </a>
+                                            </li>
+                                        </ul>
+                                    </div>
 
                                     {{-- Dropdown Pilihan Cetak PDF --}}
                                     <div class="dropdown">
@@ -599,6 +647,7 @@
                                         data-bs-target="#editPaymentModal"
                                         data-id="{{ $pay->id }}"
                                         data-number="{{ $pay->payment_number }}"
+                                        data-company-id="{{ $pay->paid_by_company_id ?? $defaultPayerCompanyId }}"
                                         data-date="{{ \Carbon\Carbon::parse($pay->payment_date)->format('Y-m-d') }}"
                                         data-method="{{ $pay->payment_method }}"
                                         data-bank-id="{{ $pay->bank_id ?? '' }}"
@@ -649,6 +698,22 @@
                     <div class="p-3 mb-4 text-center bg-white border border-success-subtle rounded-3">
                         <div class="mb-1 small text-muted text-uppercase fw-bold">Sisa yang harus dibayar</div>
                         <h3 class="mb-0 fw-bolder text-danger">IDR {{ number_format($sisaTagihan, 2, ',', '.') }}</h3>
+                    </div>
+
+                    {{-- PILIHAN PERUSAHAAN PEMBAYAR (MENDUKUNG PATUNGAN ANTAR PT) --}}
+                    <div class="mb-3">
+                        <label class="mb-1 fw-bold small text-muted">Perusahaan Pembayar (PT) <span class="text-danger">*</span></label>
+                        <select name="paid_by_company_id" class="form-select fw-semibold" required>
+                            @foreach($companyOptions as $comp)
+                                <option value="{{ $comp->id }}" {{ (int) $comp->id === (int) $defaultPayerCompanyId ? 'selected' : '' }}>
+                                    {{ $comp->code ? '[' . $comp->code . '] ' : '' }}{{ $comp->name }}
+                                    {{ (int) $comp->id === (int) $defaultPayerCompanyId ? '(PT Pembuat PO)' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="mt-1 text-muted" style="font-size: 0.72rem;">
+                            <i class="bi bi-info-circle me-1"></i>Default sesuai PT pembuat PO. Ubah jika pembayaran dilakukan patungan oleh PT lain.
+                        </div>
                     </div>
 
                     <div class="mb-3">
@@ -736,6 +801,16 @@
                 @csrf
                 @method('PUT')
                 <div class="p-4 modal-body bg-light">
+                    <div class="mb-3">
+                        <label class="mb-1 fw-bold small text-muted">Perusahaan Pembayar (PT) <span class="text-danger">*</span></label>
+                        <select name="paid_by_company_id" id="edit_paid_by_company_id" class="form-select fw-semibold" required>
+                            @foreach($companyOptions as $comp)
+                                <option value="{{ $comp->id }}">
+                                    {{ $comp->code ? '[' . $comp->code . '] ' : '' }}{{ $comp->name }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
                     <div class="mb-3">
                         <label class="mb-1 fw-bold small text-muted">Tanggal Bayar <span class="text-danger">*</span></label>
                         <input type="date" name="payment_date" id="edit_payment_date" class="form-control" required>
@@ -961,17 +1036,19 @@
 
         // POPULATE DATA KE MODAL EDIT PEMBAYARAN
         $(document).on('click', '.btn-edit-payment', function() {
-            let id     = $(this).attr('data-id');
-            let number = $(this).attr('data-number');
-            let date   = $(this).attr('data-date');
-            let method = $(this).attr('data-method');
-            let bankId = $(this).attr('data-bank-id');
-            let ref    = $(this).attr('data-ref');
-            let notes  = $(this).attr('data-notes');
+            let id        = $(this).attr('data-id');
+            let number    = $(this).attr('data-number');
+            let companyId = $(this).attr('data-company-id');
+            let date      = $(this).attr('data-date');
+            let method    = $(this).attr('data-method');
+            let bankId    = $(this).attr('data-bank-id');
+            let ref       = $(this).attr('data-ref');
+            let notes     = $(this).attr('data-notes');
 
             let updateUrl = "{{ route('vendor-invoices.updatePayment', ':id') }}".replace(':id', id);
             $('#formEditPayment').attr('action', updateUrl);
             $('#edit_pay_number_title').text(number);
+            $('#edit_paid_by_company_id').val(companyId);
             $('#edit_payment_date').val(date);
             $('#edit_payment_method').val(method).trigger('change');
             $('#edit_bank_id').val(bankId);

@@ -96,16 +96,150 @@ class BillPaymentController extends Controller
     }
 
     // --- Menampilkan Halaman Form Pembayaran ---
+    // --- Menampilkan Halaman Form Pembayaran ---
     public function process($slug)
     {
-        $bill = \App\Models\BillRequest::with(['items', 'payments.paymentMethod', 'media', 'status'])
-                    ->where('bill_number', $slug)->firstOrFail();
+        $bill = \App\Models\BillRequest::with(['items', 'payments.paymentMethod', 'media', 'status', 'rounding'])
+            ->where('bill_number', $slug)
+            ->firstOrFail();
 
         $companies      = \App\Models\Company::orderBy('name')->get();
         $paymentMethods = \App\Models\PaymentMethod::where('is_active', true)->orderBy('name')->get();
-        $banks = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
+        $banks          = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
 
         return view('payments.process', compact('bill', 'companies', 'paymentMethods', 'banks'));
+    }
+
+    // --- Menyimpan Data Pembayaran (Logika Utama) ---
+    public function store(Request $request, $slug)
+    {
+        $bill = \App\Models\BillRequest::where('bill_number', $slug)->firstOrFail();
+
+        $totalPaidBefore = (float) $bill->payments->sum('amount_paid');
+        $remaining       = round((float) $bill->amount - $totalPaidBefore, 2);
+
+        $request->validate([
+            'amount_paid' => [
+                'required',
+                'numeric',
+                'min:0.01',
+                function ($attribute, $value, $fail) use ($remaining) {
+                    if (round((float) $value, 2) > $remaining) {
+                        $fail("Nominal pembayaran tidak boleh melebihi sisa hutang (" . number_format($remaining, 2, ',', '.') . ").");
+                    }
+                },
+            ],
+            'paid_by_company_id' => 'required|exists:companies,id',
+            'payment_method_id'  => 'required|exists:payment_methods,id',
+            'bank_id'            => 'nullable|exists:banks,id',
+            'payment_date'       => 'required|date',
+            'payment_proofs'     => 'nullable|array|min:1',
+            'payment_proofs.*'   => 'nullable|file|max:5120',
+        ]);
+
+        $method = \App\Models\PaymentMethod::find($request->payment_method_id);
+        if ($method && $method->require_reference && empty($request->transaction_reference)) {
+            return back()->withInput()->withErrors(['transaction_reference' => 'Nomor Referensi wajib diisi untuk metode ini.']);
+        }
+
+        \DB::beginTransaction();
+        try {
+            $autoNumber = \App\Services\DocumentNumberService::billPayment(
+                $request->paid_by_company_id,
+                $request->payment_date
+            );
+
+            $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
+            $bankLabel    = $selectedBank
+                ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
+                : null;
+
+            $paymentCols = \Illuminate\Support\Facades\Schema::getColumnListing('bill_payments');
+            $paymentData = [
+                'paid_by_company_id'    => $request->paid_by_company_id,
+                'payment_number'        => $autoNumber,
+                'payment_method_id'     => $request->payment_method_id,
+                'transaction_reference' => $request->transaction_reference,
+                'amount_paid'           => $request->amount_paid,
+                'payment_date'          => $request->payment_date,
+                'note'                  => $request->note,
+            ];
+
+            if (in_array('bank_id', $paymentCols)) {
+                $paymentData['bank_id'] = $selectedBank?->id;
+            }
+            if (in_array('bank_name', $paymentCols)) {
+                $paymentData['bank_name'] = $bankLabel;
+            }
+            if (!in_array('bank_id', $paymentCols) && !in_array('bank_name', $paymentCols) && $bankLabel) {
+                $paymentData['note'] = trim(($request->note ? $request->note . ' | ' : '') . 'Bank: ' . $bankLabel);
+            }
+
+            $payment = $bill->payments()->create($paymentData);
+
+            // Upload File Bukti Bayar
+            if ($request->hasFile('payment_proofs')) {
+                $basePath          = \DB::table('system_settings')->where('setting_key', 'path_payment_opex')->value('setting_value') ?: 'attachments/payment_opex';
+                $safePaymentNumber = str_replace(['/', '\\'], '-', $autoNumber);
+                $storagePath       = $basePath . '/' . $safePaymentNumber;
+
+                foreach ($request->file('payment_proofs') as $index => $file) {
+                    if ($file && $file->isValid()) {
+                        $description  = $request->payment_proof_descriptions[$index] ?? 'Dokumen Pendukung';
+                        $originalName = $file->getClientOriginalName();
+
+                        $path = $file->storeAs($storagePath, time() . '_' . uniqid() . '_' . str_replace(' ', '_', $originalName), 'public');
+
+                        \DB::table('payment_attachments')->insert([
+                            'bill_payment_id' => $payment->id,
+                            'file_name'       => $originalName,
+                            'file_path'       => str_replace('\\', '/', $path),
+                            'description'     => $description,
+                            'created_at'      => now(),
+                            'updated_at'      => now(),
+                        ]);
+                    }
+                }
+            }
+
+            // Update Status Tagihan
+            $totalPaidNow = round($totalPaidBefore + (float) $request->amount_paid, 2);
+            $isLunas      = false;
+
+            if ($totalPaidNow >= round((float) $bill->amount, 2)) {
+                $bill->status_id = $this->getStatusId('paid');
+                $isLunas         = true;
+
+                if ($bill->is_recurring) {
+                    $interval                   = $bill->recurring_interval ?? 1;
+                    $period                     = $bill->recurring_period ?? 'months';
+                    $bill->next_generation_date = now()->add($interval, $period);
+                }
+            } else {
+                $bill->status_id = $this->getStatusId('partial');
+            }
+            $bill->save();
+
+            $curr        = strtoupper($bill->currency ?? 'IDR');
+            $decimals    = in_array($curr, ['IDR', 'JPY']) ? 0 : 2;
+            $actionTitle = $isLunas ? 'Pembayaran Lunas' : 'Pembayaran Termin (Cicilan)';
+            $bankNote    = $bankLabel ? " | Bank: {$bankLabel}" : '';
+
+            \App\Models\History::create([
+                'user_id'     => auth()->id(),
+                'record_type' => \App\Models\BillRequest::class,
+                'record_id'   => $bill->id,
+                'action'      => $actionTitle,
+                'note'        => "Via: {$method->name}{$bankNote} | Ref: {$autoNumber} | {$curr} " . number_format((float) $request->amount_paid, $decimals, ',', '.'),
+            ]);
+
+            \DB::commit();
+            return redirect()->route('payments.index')->with('success', "Pembayaran berhasil. No Ref: $autoNumber");
+
+        } catch (\Exception $e) {
+            \DB::rollback();
+            return back()->withInput()->with('error', 'Gagal menyimpan: ' . $e->getMessage());
+        }
     }
 
     // --- Menyimpan Data Pembayaran (Logika Utama) ---

@@ -8,6 +8,7 @@ use App\Models\VendorInvoice;
 use App\Models\VendorInvoiceItem;
 use App\Models\PaymentMethod;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Services\DocumentNumberService;
 use PDF;
 
@@ -19,12 +20,20 @@ class VendorInvoiceController extends Controller
     public function index(Request $request)
     {
         $search      = trim((string) $request->input('search', ''));
+        $companyId   = $request->input('company_id');
         $vendorId    = $request->input('vendor_id');
         $statusSlug  = $request->input('status');
         $dueDateFrom = $request->input('due_date_from');
         $dueDateTo   = $request->input('due_date_to');
 
-        $invoices = VendorInvoice::with(['vendor', 'purchaseOrder', 'status', 'payments'])
+        $invoices = VendorInvoice::with([
+                'vendor',
+                'company',
+                'purchaseOrder.company',
+                'purchaseOrder.billToCompany',
+                'status',
+                'payments.paidByCompany',
+            ])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('invoice_number', 'like', "%{$search}%")
@@ -35,6 +44,20 @@ class VendorInvoiceController extends Controller
                       ->orWhereHas('purchaseOrder', function ($qPo) use ($search) {
                           $qPo->where('po_number', 'like', "%{$search}%")
                               ->orWhere('vendor_sub_name', 'like', "%{$search}%");
+                      });
+                });
+            })
+            ->when(!empty($companyId), function ($query) use ($companyId) {
+                $query->where(function ($q) use ($companyId) {
+                    $q->where('company_id', $companyId)
+                      ->orWhereHas('purchaseOrder', function ($qPo) use ($companyId) {
+                          $qPo->where('bill_to_company_id', $companyId)
+                              ->orWhere('company_id', $companyId);
+                      })
+                      ->orWhereHas('payments', function ($qPay) use ($companyId) {
+                          if (\Illuminate\Support\Facades\Schema::hasColumn('vendor_payments', 'paid_by_company_id')) {
+                              $qPay->where('paid_by_company_id', $companyId);
+                          }
                       });
                 });
             })
@@ -63,8 +86,9 @@ class VendorInvoiceController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        $vendors = \App\Models\Vendor::orderBy('name', 'asc')->get();
-        $statuses = \App\Models\Status::where('type', 'INV')
+        $companies = \App\Models\Company::orderBy('name', 'asc')->get();
+        $vendors   = \App\Models\Vendor::orderBy('name', 'asc')->get();
+        $statuses  = \App\Models\Status::where('type', 'INV')
             ->orderBy('id', 'asc')
             ->get();
 
@@ -76,9 +100,11 @@ class VendorInvoiceController extends Controller
         return view('vendor_invoices.index', compact(
             'invoices',
             'readyGrs',
+            'companies',
             'vendors',
             'statuses',
             'search',
+            'companyId',
             'vendorId',
             'statusSlug',
             'dueDateFrom',
@@ -317,21 +343,24 @@ class VendorInvoiceController extends Controller
         $invoice = VendorInvoice::with([
             'vendor',
             'company',
-            'purchaseOrder',
+            'purchaseOrder.company',
+            'purchaseOrder.billToCompany',
             'goodsReceipt',
             'items.item',
             'items.goodsReceiptItem.purchaseOrderItem',
             'creator',
             'status',
             'payments.bank',
+            'payments.paidByCompany',
             'payments.attachments',
             'attachments'
         ])->where('invoice_number', $slug)->firstOrFail();
 
         $payment_method = PaymentMethod::all();
-        $banks = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
+        $banks          = \App\Models\Bank::where('is_active', true)->orderBy('name', 'asc')->get();
+        $companies      = \App\Models\Company::orderBy('name', 'asc')->get();
 
-        return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks'));
+        return view('vendor_invoices.show', compact('invoice', 'payment_method', 'banks', 'companies'));
     }
 
     // ==========================================
@@ -392,31 +421,41 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 6. BAYAR INVOICE (DENGAN MULTI ATTACHMENT DINAMIS)
+    // 6. BAYAR INVOICE (MENDUKUNG PATUNGAN ANTAR PERUSAHAAN + MULTI ATTACHMENT)
     // ==========================================
     public function storePayment(Request $request, $slug)
     {
         $request->validate([
-            'payment_date'   => 'required|date',
-            'payment_method' => 'required|string',
-            'bank_id'        => 'nullable|exists:banks,id',
-            'amount'         => 'required|numeric|min:1',
-            'attachments'    => 'nullable|array',
-            'attachments.*'  => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
+            'paid_by_company_id' => 'nullable|exists:companies,id',
+            'payment_date'       => 'required|date',
+            'payment_method'     => 'required|string',
+            'bank_id'            => 'nullable|exists:banks,id',
+            'amount'             => 'required|numeric|min:1',
+            'attachments'        => 'nullable|array',
+            'attachments.*'      => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
         ]);
 
         DB::beginTransaction();
         try {
-            $invoice = VendorInvoice::where('invoice_number', $slug)->firstOrFail();
+            $invoice = VendorInvoice::with('purchaseOrder')->where('invoice_number', $slug)->firstOrFail();
 
-            $paymentNumber = DocumentNumberService::vendorPayment($invoice->company_id, $request->payment_date);
+            // Default perusahaan pembayar mengikuti perusahaan pembuat PO
+            $defaultCompanyId = optional($invoice->purchaseOrder)->bill_to_company_id
+                ?? optional($invoice->purchaseOrder)->company_id
+                ?? $invoice->company_id;
+
+            $paidByCompanyId = $request->filled('paid_by_company_id')
+                ? (int) $request->input('paid_by_company_id')
+                : $defaultCompanyId;
+
+            $paymentNumber = DocumentNumberService::vendorPayment($paidByCompanyId, $request->payment_date);
 
             $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
             $bankDisplayName = $selectedBank
                 ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
                 : ($request->bank_name ?? null);
 
-            $payment = \App\Models\VendorPayment::create([
+            $paymentPayload = [
                 'payment_number'    => $paymentNumber,
                 'vendor_invoice_id' => $invoice->id,
                 'payment_date'      => $request->payment_date,
@@ -427,7 +466,28 @@ class VendorInvoiceController extends Controller
                 'amount'            => $request->amount,
                 'notes'             => $request->notes,
                 'created_by'        => auth()->id(),
-            ]);
+            ];
+
+            if (Schema::hasColumn('vendor_payments', 'paid_by_company_id')) {
+                $paymentPayload['paid_by_company_id'] = $paidByCompanyId;
+            } elseif ($paidByCompanyId && $paidByCompanyId != $defaultCompanyId) {
+                $payerComp = \App\Models\Company::find($paidByCompanyId);
+                if ($payerComp) {
+                    $paymentPayload['notes'] = trim(($request->notes ? $request->notes . ' | ' : '') . "Dibayar oleh PT: {$payerComp->name}");
+                }
+            }
+
+            $payment = \App\Models\VendorPayment::create($paymentPayload);
+
+            // Catat di log invoice jika pembayaran dilakukan oleh PT berbeda (Patungan)
+            if ($paidByCompanyId && $paidByCompanyId != $defaultCompanyId) {
+                $payerCompany = \App\Models\Company::find($paidByCompanyId);
+                if ($payerCompany) {
+                    $user = auth()->user()->name ?? 'Sistem';
+                    $invoice->notes .= "\n\n[PEMBAYARAN PATUNGAN {$paymentNumber} - " . now()->format('d/m/Y H:i') . " oleh {$user}]\nDibayarkan oleh: {$payerCompany->name} sebesar IDR " . number_format((float) $request->amount, 2, ',', '.');
+                    $invoice->save();
+                }
+            }
 
             if ($request->hasFile('attachments')) {
                 $setting = DB::table('system_settings')->where('setting_key', 'path_payment_attachment')->first();
@@ -492,19 +552,20 @@ class VendorInvoiceController extends Controller
     }
 
     // ==========================================
-    // 7. UPDATE DETAIL PEMBAYARAN (METODE, BANK, REF, TANGGAL, CATATAN)
+    // 7. UPDATE DETAIL PEMBAYARAN (PT PEMBAYAR, METODE, BANK, REF, TANGGAL, CATATAN)
     // ==========================================
     public function updatePayment(Request $request, $id)
     {
         $request->validate([
-            'payment_date'     => 'required|date',
-            'payment_method'   => 'required|string',
-            'bank_id'          => 'nullable|exists:banks,id',
-            'reference_number' => 'nullable|string|max:150',
-            'notes'            => 'nullable|string',
+            'paid_by_company_id' => 'nullable|exists:companies,id',
+            'payment_date'       => 'required|date',
+            'payment_method'     => 'required|string',
+            'bank_id'            => 'nullable|exists:banks,id',
+            'reference_number'   => 'nullable|string|max:150',
+            'notes'              => 'nullable|string',
         ]);
 
-        $payment = \App\Models\VendorPayment::with('invoice')->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice', 'paidByCompany'])->findOrFail($id);
         $invoice = $payment->invoice;
 
         $selectedBank = $request->filled('bank_id') ? \App\Models\Bank::find($request->bank_id) : null;
@@ -512,21 +573,30 @@ class VendorInvoiceController extends Controller
             ? ($selectedBank->name . (!empty($selectedBank->account_number) ? ' - ' . $selectedBank->account_number : ''))
             : null;
 
-        $oldDate = $payment->payment_date ? \Carbon\Carbon::parse($payment->payment_date)->format('Y-m-d') : '-';
-        $newDate = \Carbon\Carbon::parse($request->payment_date)->format('Y-m-d');
+        $oldDate    = $payment->payment_date ? \Carbon\Carbon::parse($payment->payment_date)->format('Y-m-d') : '-';
+        $newDate    = \Carbon\Carbon::parse($request->payment_date)->format('Y-m-d');
+        $oldCompany = optional($payment->paidByCompany)->name ?? '-';
 
-        $oldInfo = "Tgl: {$oldDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
-
-        $payment->update([
+        $updatePayload = [
             'payment_date'     => $newDate,
             'payment_method'   => $request->payment_method,
             'bank_id'          => $selectedBank?->id,
             'bank_name'        => $bankDisplayName,
             'reference_number' => $request->reference_number,
             'notes'            => $request->notes,
-        ]);
+        ];
 
-        $newInfo = "Tgl: {$newDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
+        $newCompanyName = $oldCompany;
+        if (Schema::hasColumn('vendor_payments', 'paid_by_company_id') && $request->filled('paid_by_company_id')) {
+            $updatePayload['paid_by_company_id'] = (int) $request->input('paid_by_company_id');
+            $newCompanyName = optional(\App\Models\Company::find($updatePayload['paid_by_company_id']))->name ?? '-';
+        }
+
+        $oldInfo = "PT: {$oldCompany} | Tgl: {$oldDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
+
+        $payment->update($updatePayload);
+
+        $newInfo = "PT: {$newCompanyName} | Tgl: {$newDate} | {$payment->payment_method} | Bank: " . ($payment->bank_name ?? '-') . " | Ref: " . ($payment->reference_number ?? '-') . " | Catatan: " . ($payment->notes ?? '-');
 
         if ($invoice && $oldInfo !== $newInfo) {
             $user = auth()->user()->name ?? 'Sistem';
@@ -719,7 +789,7 @@ class VendorInvoiceController extends Controller
     // ==========================================
     public function paymentList()
     {
-        $payments = \App\Models\VendorPayment::with(['vendorInvoice.vendor'])
+        $payments = \App\Models\VendorPayment::with(['vendorInvoice.vendor', 'paidByCompany'])
             ->orderBy('payment_date', 'desc')
             ->orderBy('created_at', 'desc')
             ->get();
@@ -732,7 +802,7 @@ class VendorInvoiceController extends Controller
     // ==========================================
     public function printPayment($id)
     {
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'paidByCompany', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
@@ -746,7 +816,7 @@ class VendorInvoiceController extends Controller
     // ==========================================
     public function pdfVoucher($id)
     {
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'paidByCompany', 'attachments'])->findOrFail($id);
 
         $invoice = $payment->invoice;
         $totalPaid = $invoice->payments()->sum('amount');
@@ -759,15 +829,12 @@ class VendorInvoiceController extends Controller
         return $pdf->stream('Voucher_Payment_' . $payment->payment_number . '.pdf');
     }
 
-
-
-
     // ==========================================
     // 16. VERSI 2: VOUCHER BUKTI BAYAR + GABUNG LAMPIRAN (PDF & GAMBAR)
     // ==========================================
     public function pdfComplete($id)
     {
-        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'attachments'])->findOrFail($id);
+        $payment = \App\Models\VendorPayment::with(['invoice.vendor', 'invoice.purchaseOrder', 'bank', 'paidByCompany', 'attachments'])->findOrFail($id);
 
         $invoice         = $payment->invoice;
         $totalPaid       = $invoice->payments()->sum('amount');
@@ -802,13 +869,11 @@ class VendorInvoiceController extends Controller
 
                     if ($ext === 'pdf') {
                         try {
-                            // Uji apakah PDF bisa dibaca parser FPDI gratis sebelum digabung
                             $fpdi = new \setasign\Fpdi\Fpdi();
                             $fpdi->setSourceFile($pdfAttachmentPath);
 
                             $merger->addFile($pdfAttachmentPath);
                         } catch (\Throwable $e) {
-                            // Fallback: buat halaman info jika PDF menggunakan kompresi baru / terkunci
                             $infoHtml = "
                                 <div style='border:2px solid #0d6efd; padding:24px; text-align:center; font-family:sans-serif; margin-top:40px; border-radius:8px;'>
                                     <h3 style='color:#0d6efd; margin-bottom:10px;'>LAMPIRAN PDF (TERKOMPRESI / TERKUNCI)</h3>
@@ -854,14 +919,12 @@ class VendorInvoiceController extends Controller
         }
     }
 
-
-
     // ==========================================
     // 17. CETAK KWITANSI PELUNASAN FINAL (OFFICIAL RECEIPT)
     // ==========================================
     public function finalReceipt($slug)
     {
-        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'status'])
+        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'payments.paidByCompany', 'status'])
             ->where('invoice_number', $slug)
             ->firstOrFail();
 
@@ -875,8 +938,7 @@ class VendorInvoiceController extends Controller
         return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
     }
 
-
-   // ==========================================
+    // ==========================================
     // 18. CETAK BUNDLE AUDIT LENGKAP (INVOICE + BPR + PO + GR + LAMPIRAN)
     // ==========================================
     public function printAuditBundle(Request $request, $slug)
@@ -908,6 +970,7 @@ class VendorInvoiceController extends Controller
             'items.goodsReceiptItem.goodsReceipt',
             'payments.attachments',
             'payments.bank',
+            'payments.paidByCompany',
             'attachments',
             'creator',
             'status',
@@ -918,7 +981,6 @@ class VendorInvoiceController extends Controller
             mkdir($tempDir, 0777, true);
         }
 
-        // Bersihkan otomatis sisa file temp yang lebih dari 1 jam (jika ada)
         foreach (glob($tempDir . '/*.pdf') as $oldFile) {
             if (is_file($oldFile) && (time() - filemtime($oldFile)) > 3600) {
                 @unlink($oldFile);
@@ -930,27 +992,21 @@ class VendorInvoiceController extends Controller
         try {
             $merger = \Webklex\PDFMerger\Facades\PDFMergerFacade::init();
 
-            // ------------------------------------------------------------------
             // DOKUMEN 1: TAGIHAN VENDOR (VENDOR INVOICE)
-            // ------------------------------------------------------------------
             $invPdf  = Pdf::loadView('vendor_invoices.print', compact('invoice'))->setPaper('a4', 'portrait');
             $invPath = $tempDir . '/bundle_inv_' . $invoice->id . '_' . uniqid() . '.pdf';
             file_put_contents($invPath, $invPdf->output());
             $merger->addPDF($invPath, 'all');
             $tempFiles[] = $invPath;
 
-            // ------------------------------------------------------------------
-            // DOKUMEN 2: BPR (BANK PAYMENT REQUEST) DARI BprPrintService
-            // ------------------------------------------------------------------
+            // DOKUMEN 2: BPR (BANK PAYMENT REQUEST)
             $bprPdf  = \App\Services\BprPrintService::renderBprPdf('inv', $slug, $type, $format);
             $bprPath = $tempDir . '/bundle_inv_bpr_' . $invoice->id . '_' . uniqid() . '.pdf';
             file_put_contents($bprPath, $bprPdf->output());
             $merger->addPDF($bprPath, 'all');
             $tempFiles[] = $bprPath;
 
-            // ------------------------------------------------------------------
             // DOKUMEN 3: PURCHASE ORDER (PO) TERKAIT
-            // ------------------------------------------------------------------
             if ($invoice->purchaseOrder) {
                 $po              = $invoice->purchaseOrder;
                 $charges         = DB::table('purchase_order_charges')->where('purchase_order_id', $po->id)->get();
@@ -965,9 +1021,7 @@ class VendorInvoiceController extends Controller
                 $tempFiles[] = $poPath;
             }
 
-            // ------------------------------------------------------------------
-            // DOKUMEN 4: GOODS RECEIPT / SURAT JALAN (GR) TERKAIT (SINGLE / BULK)
-            // ------------------------------------------------------------------
+            // DOKUMEN 4: GOODS RECEIPT / SURAT JALAN (GR) TERKAIT
             $grIds = collect();
             if ($invoice->goods_receipt_id) {
                 $grIds->push($invoice->goods_receipt_id);
@@ -989,7 +1043,7 @@ class VendorInvoiceController extends Controller
                 foreach ($grList as $gr) {
                     $groupedItems = $gr->items->groupBy(function ($item) use ($gr) {
                         $whId = $item->warehouse_id ?? $gr->warehouse_id ?? null;
-                        if ($whId && \Illuminate\Support\Facades\Schema::hasTable('warehouses')) {
+                        if ($whId && Schema::hasTable('warehouses')) {
                             $whName = DB::table('warehouses')->where('id', $whId)->value('name');
                             if ($whName) {
                                 return $whName;
@@ -1006,9 +1060,7 @@ class VendorInvoiceController extends Controller
                 }
             }
 
-            // ------------------------------------------------------------------
-            // DOKUMEN 5: SELURUH LAMPIRAN (LACI INVOICE + BUKTI BAYAR + LAMPIRAN PO)
-            // ------------------------------------------------------------------
+            // DOKUMEN 5: SELURUH LAMPIRAN
             $allFiles = [];
             foreach ($invoice->attachments as $att) {
                 $allFiles[] = [
@@ -1075,7 +1127,6 @@ class VendorInvoiceController extends Controller
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', "inline; filename=\"BUNDLE_AUDIT_INV_BPR_PO_GR_{$formatTag}_{$typeTag}_{$safeInv}.pdf\"");
         } finally {
-            // Dijamin tetap dieksekusi meskipun terjadi error di tengah proses!
             foreach ($tempFiles as $tmp) {
                 if (file_exists($tmp)) {
                     @unlink($tmp);
@@ -1083,6 +1134,84 @@ class VendorInvoiceController extends Controller
             }
         }
     }
+
+
+    // ==========================================
+    // CETAK BPR KHUSUS PER TRANSAKSI PEMBAYARAN (PATUNGAN ANTAR PT)
+    // ==========================================
+    public function printPaymentBpr(Request $request, $id)
+    {
+        $type = $request->query('type', 'digital');
+
+        $payment = \App\Models\VendorPayment::with([
+            'paidByCompany',
+            'bank',
+            'invoice.vendor',
+            'invoice.company',
+            'invoice.purchaseOrder.company',
+            'invoice.purchaseOrder.billToCompany',
+            'invoice.purchaseOrder.approvals.role',
+            'invoice.purchaseOrder.approvals.approver',
+            'invoice.creator',
+            'invoice.items.item',
+        ])->findOrFail($id);
+
+        $invoice = $payment->invoice;
+        $po      = $invoice->purchaseOrder;
+
+        // Perusahaan pembayar untuk BPR ini mengikuti PT yang dipilih saat bayar
+        $payerCompany = $payment->paidByCompany
+            ?? ($payment->paid_by_company_id ? \App\Models\Company::find($payment->paid_by_company_id) : null)
+            ?? optional($po)->billToCompany
+            ?? optional($po)->company
+            ?? $invoice->company;
+
+        $invGrandTotal = max(0.01, (float) $invoice->grand_total);
+        $payAmount     = (float) $payment->amount;
+        $ratio         = min(1, $payAmount / $invGrandTotal);
+
+        $itemNames = $invoice->items->map(fn($it) => optional($it->item)->name ?? 'Item')->unique()->implode(', ');
+        $descText  = trim(($itemNames ?: 'Pembayaran Tagihan') . " (Porsi Pembayaran {$payment->payment_number} dari Total " . number_format($invGrandTotal, 0, ',', '.') . ")");
+
+        $bpr = [
+            'company'        => $payerCompany,
+            'doc_number'     => $payment->payment_number,
+            'doc_date'       => $payment->payment_date,
+            'due_date'       => $invoice->due_date,
+            'created_at'     => $payment->created_at,
+            'creator'        => $invoice->creator ?? auth()->user(),
+            'vendor_name'    => optional($invoice->vendor)->name ?? '-',
+            'vendor_sub_name'=> optional($po)->vendor_sub_name ?? '',
+            'vendor_invoice' => $invoice->vendor_invoice_number ?? $invoice->invoice_number,
+            'account_number' => optional($po)->account_number ?? '-',
+            'currency'       => optional($po)->currency ?? 'IDR',
+            'title'          => $itemNames ?: $invoice->invoice_number,
+            'notes'          => $payment->notes ?: ($itemNames ?: ''),
+            'items'          => [
+                [
+                    'name'        => $descText,
+                    'description' => "Ref Invoice: {$invoice->invoice_number}" . ($po ? " | Ref PO: {$po->po_number}" : ''),
+                    'qty'         => 1,
+                    'uom'         => 'LS',
+                    'total'       => $payAmount,
+                    'subtotal'    => $payAmount,
+                ],
+            ],
+            'charges'     => [],
+            'discounts'   => [],
+            'total_tax'   => 0,
+            'grand_total' => $payAmount,
+            'approvals'   => $po ? $po->approvals : collect(),
+        ];
+
+        $format = 'standar';
+        $pdf    = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.bpr', compact('bpr', 'type', 'format'))
+            ->setPaper('a4', 'portrait');
+
+        $safePay = str_replace(['/', '\\'], '_', $payment->payment_number);
+        return $pdf->stream("BPR_PAYMENT_{$safePay}.pdf");
+    }
+
 
 
 

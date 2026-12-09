@@ -103,4 +103,15 @@ class PurchaseOrder extends Model
     }
 
 
+    public function rounding()
+    {
+        return $this->hasOne(PoRounding::class, 'purchase_order_id');
+    }
+
+    public function roundings()
+    {
+        return $this->hasMany(PoRounding::class, 'purchase_order_id');
+    }
+
+
 }

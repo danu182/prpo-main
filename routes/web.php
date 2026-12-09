@@ -365,6 +365,10 @@ Route::middleware('auth')->group(function () {
     Route::prefix('vendor-invoices')->name('vendor-invoices.')->middleware(['can:view_invoices'])->group(function () {
         Route::get('/', [VendorInvoiceController::class, 'index'])->name('index');
         Route::get('/vendor-payments', [VendorInvoiceController::class, 'paymentList'])->name('vendor-payments.list');
+        
+        // untuk Pembayaran leboh dari 1 PT
+        Route::get('/vendor-payments/{id}/print-bpr', [VendorInvoiceController::class, 'printPaymentBpr'])->name('vendor-payments.print-bpr');
+        
         Route::post('/bulk-from-gr', [VendorInvoiceController::class, 'createBulkFromGr'])->name('createBulkFromGr');
         Route::post('/from-gr/{slug}', [VendorInvoiceController::class, 'createFromGr'])->name('createFromGr')->where('slug', '.*');
 

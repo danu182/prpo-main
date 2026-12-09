@@ -36,4 +36,11 @@ class VendorPayment extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+
+    // Tambahkan relasi ini di dalam class VendorPayment:
+    public function paidByCompany()
+    {
+        return $this->belongsTo(Company::class, 'paid_by_company_id');
+    }
+
 }

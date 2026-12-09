@@ -73,7 +73,7 @@
         $currency     = $currencyData ? $currencyData->symbol : $currencyCode;
         $decimals     = in_array($currencyCode, ['IDR', 'JPY']) ? 0 : 2;
 
-        // Ekstrak label [Periode: ...] jika masih ada di notes/description dan bersihkan untuk Title
+       // Bersihkan tag [Periode: ...] dan seluruh log audit [...] dari notes agar Title BPR bersih
         $rawNotes      = (string) ($bpr['notes'] ?? $bpr['description'] ?? '');
         $displayPeriod = $bpr['period_label'] ?? null;
 
@@ -81,7 +81,9 @@
             $displayPeriod = trim($mPeriod[1]);
         }
 
-        $cleanNotes = trim(preg_replace('/\[Periode:\s*([^\]]+)\]/i', '', $rawNotes));
+        // Hapus seluruh blok log audit ([PEMBAYARAN PATUNGAN ...], [REVISI ...], [VOID], dll) beserta baris keterangannya
+        $cleanNotes = preg_replace('/\r?\n*\[(PEMBAYARAN PATUNGAN|REVISI|VOID|Periode)[^\]]*\].*/is', '', $rawNotes);
+        $cleanNotes = trim($cleanNotes);
 
         $creator      = $bpr['creator'];
         $creatorDept  = optional(optional($creator)->department)->name ?? 'Umum';

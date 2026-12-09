@@ -23,6 +23,23 @@
 @endpush
 
 @section('content')
+@php
+    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
+        ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+        ->pluck('setting_value', 'setting_key');
+
+    $rConfig = $roundingConfig ?? [
+        'default_mode' => $rSettings['rounding_default_mode'] ?? 'none',
+        'up_step'      => max(0.01, (float) ($rSettings['rounding_up_step'] ?? 1)),
+        'down_step'    => max(0.01, (float) ($rSettings['rounding_down_step'] ?? 1)),
+    ];
+
+    $activeRoundingMode = old('rounding_mode', $rConfig['default_mode']);
+    $upStepFormatted    = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
+    $downStepFormatted  = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
+@endphp
+
 <form action="{{ route('po.store_from_pr', $pr->pr_number) }}" method="POST" id="poForm" enctype="multipart/form-data" novalidate>
     @csrf
 
@@ -33,7 +50,7 @@
         </div>
         <div class="gap-2 d-flex">
             <a href="{{ route('po.index') }}" class="px-4 border btn btn-light fw-bold rounded-pill"><i class="bi bi-x-lg me-1"></i> Batal</a>
-            <button type="submit" class="px-4 btn btn-primary fw-bold rounded-pill"><i class="bi bi-send-check me-1"></i> Terbitkan PO</button>
+            <button type="submit" class="px-4 shadow-sm btn btn-primary fw-bold rounded-pill"><i class="bi bi-send-check me-1"></i> Terbitkan PO</button>
         </div>
     </div>
 
@@ -71,7 +88,7 @@
                                     <td class="py-2 ps-3 fw-bold text-primary">{{ $epo->po_number }}</td>
                                     <td class="py-2 text-muted">{{ \Carbon\Carbon::parse($epo->po_date)->format('d M Y') }}</td>
                                     <td class="py-2 fw-bold text-dark">{{ optional($epo->vendor)->name ?? 'Vendor Dihapus' }}</td>
-                                    <td class="py-2 text-end text-success fw-bold">{{ $epo->currency ?? 'IDR' }} {{ number_format($epo->grand_total, 2) }}</td>
+                                    <td class="py-2 text-end text-success fw-bold">{{ $epo->currency ?? 'IDR' }} {{ number_format($epo->grand_total, 2, ',', '.') }}</td>
                                     <td class="py-2 text-center">
                                         <span class="px-2 badge bg-secondary rounded-pill" style="font-size: 0.65rem;">
                                             {{ optional($epo->status)->name ?? 'DRAFT' }}
@@ -93,14 +110,14 @@
 
             <div class="mb-4 border-0 border-4 shadow-sm card rounded-4 border-start border-primary">
                 <div class="p-4 card-body">
-                    <h6 class="mb-3 fw-bold text-dark"><i class="bi bi-info-circle-fill me-2 text-primary"></i>Informasi Pengiriman & Pembayaran</h6>
+                    <h6 class="mb-3 fw-bold text-dark"><i class="bi bi-info-circle-fill me-2 text-primary"></i>Informasi Pengiriman &amp; Pembayaran</h6>
                     <div class="row g-4">
                         <div class="col-md-8">
                             <label class="form-label small fw-bold text-dark">Tagihan Ke (Bill To) <span class="text-danger">*</span></label>
                             <select name="billing_company_id" id="billToSelect" class="form-select select2-init" required onchange="updateShippingAddress()">
                                 <option value="">-- Pilih PT Penagih --</option>
                                 @foreach($companies as $c)
-                                    <option value="{{ $c->id }}" data-address="{{ $c->address ?? '' }}" {{ $c->id == $pr->company_id ? 'selected' : '' }}>{{ $c->name }}</option>
+                                    <option value="{{ $c->id }}" data-address="{{ $c->address ?? '' }}" {{ old('billing_company_id', $pr->company_id) == $c->id ? 'selected' : '' }}>{{ $c->name }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -108,17 +125,22 @@
                             <label class="form-label small fw-bold text-dark">Mata Uang <span class="text-danger">*</span></label>
                             <select name="currency" id="currencySelect" class="form-select bg-light fw-bold text-primary form-input-custom" required onchange="updateCurrencySymbol()">
                                 @foreach($currencies as $curr)
-                                    <option value="{{ $curr->code }}" {{ $curr->code == $defaultCurrency ? 'selected' : '' }}>{{ $curr->code }} - {{ $curr->name }}</option>
+                                    @php
+                                        $isCurrSelected = old('currency')
+                                            ? (strtoupper(old('currency')) === strtoupper($curr->code))
+                                            : (strtoupper($curr->code) === strtoupper($defaultCurrency ?? 'IDR'));
+                                    @endphp
+                                    <option value="{{ $curr->code }}" {{ $isCurrSelected ? 'selected' : '' }}>{{ $curr->code }} - {{ $curr->name }}</option>
                                 @endforeach
                             </select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">No. Invoice (Opsional)</label>
-                            <input type="text" name="invoice_number" class="form-control form-input-custom fw-bold text-primary" placeholder="Bisa dikosongkan & diisi menyusul...">
+                            <input type="text" name="invoice_number" class="form-control form-input-custom fw-bold text-primary" value="{{ old('invoice_number') }}" placeholder="Bisa dikosongkan &amp; diisi menyusul...">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label small fw-bold text-dark">No. Rekening (Account No)</label>
-                            <input type="text" name="account_number" class="form-control form-input-custom fw-bold text-success" placeholder="Bisa dikosongkan & diisi menyusul...">
+                            <input type="text" name="account_number" class="form-control form-input-custom fw-bold text-success" value="{{ old('account_number') }}" placeholder="Bisa dikosongkan &amp; diisi menyusul...">
                         </div>
                         <div class="col-12">
                             <div class="mb-2 d-flex justify-content-between align-items-end">
@@ -143,13 +165,12 @@
                 @foreach($pr->items as $index => $item)
                     @php
                         // =========================================================================
-                        // 🔥 PURE NATIVE QUERY MYSQL (MENGHANCURKAN SEMUA KUTUKAN ELOQUENT) 🔥
+                        // PURE NATIVE QUERY MYSQL UNTUK KEMASAN & SISA JATAH PR
                         // =========================================================================
                         $masterItem = $item->item;
                         $baseUomId = optional($masterItem)->uom_id;
-                        $baseUomName = strtoupper(optional($masterItem->uom)->name ?? 'PCS');
+                        $baseUomName = strtoupper(optional(optional($masterItem)->uom)->name ?? 'PCS');
 
-                        // 1. BACA DATA MENTAH DARI DATABASE NATIVE
                         $nativePrItem = \Illuminate\Support\Facades\DB::table('purchase_request_items')->where('id', $item->id)->first();
 
                         $prUomId = $nativePrItem->uom_id ?? null;
@@ -158,9 +179,8 @@
                         $prConvRate = 1;
                         $cleanPrUom = $baseUomName;
 
-                        // 2. PRIORITAS 1: CARI BERDASARKAN ID DI TABEL KEMASAN ALTERNATIF
                         $matchedAltById = null;
-                        if ($prUomId && $prUomId != $baseUomId) {
+                        if ($prUomId && $prUomId != $baseUomId && $masterItem) {
                             $matchedAltById = \Illuminate\Support\Facades\DB::table('item_uoms')
                                 ->where('id', $prUomId)
                                 ->where('item_id', $masterItem->id)
@@ -172,7 +192,6 @@
                             $cleanPrUom = strtoupper($matchedAltById->uom_name);
                             $prUomId = $matchedAltById->id;
                         } else {
-                            // 3. PRIORITAS 2: BACA DARI TEKS STRING
                             if (is_string($rawPrUom) && str_starts_with(trim($rawPrUom), '{')) {
                                 $uomObj = json_decode($rawPrUom, true);
                                 if ($uomObj) {
@@ -184,7 +203,7 @@
                             $stringToMatch = strtoupper(trim(preg_replace('/ \(Isi:.*\)/i', '', $rawPrUom)));
                             $stringToMatch = trim(preg_replace('/ \[PO\]| \[PR\]| \[GR\]/i', '', $stringToMatch));
 
-                            if ($stringToMatch !== $baseUomName && $stringToMatch !== 'PCS' && $stringToMatch !== 'UNIT') {
+                            if ($masterItem && $stringToMatch !== $baseUomName && $stringToMatch !== 'PCS' && $stringToMatch !== 'UNIT') {
                                 $matchedAltByName = \Illuminate\Support\Facades\DB::table('item_uoms')
                                     ->where('item_id', $masterItem->id)
                                     ->whereRaw('UPPER(uom_name) = ?', [$stringToMatch])
@@ -203,7 +222,6 @@
 
                         $safePrUom = $prConvRate > 1 ? $cleanPrUom . ' (Isi: ' . $prConvRate . ' ' . $baseUomName . ')' : $cleanPrUom;
 
-                        // 4. KALKULASI ABSOLUT SISA JATAH DARI DATA NATIVE DB
                         $targetBaseQty = (float)$nativePrItem->qty * $prConvRate;
                         $orderedBaseQty = (float)($nativePrItem->ordered_qty ?? 0) * $prConvRate;
                         $sisaBaseQty = max(0, $targetBaseQty - $orderedBaseQty);
@@ -212,7 +230,7 @@
                         $remainingNominal = round($remainingNominal, 4);
 
                         $itemStatus = strtoupper(trim($nativePrItem->status ?? ''));
-                        if($sisaBaseQty <= 0 || !in_array($itemStatus, ['APPROVED', 'PARTIAL', 'PARTIAL_PO'])) { continue; }
+                        if ($sisaBaseQty <= 0 || !in_array($itemStatus, ['APPROVED', 'PARTIAL', 'PARTIAL_PO'])) { continue; }
 
                         $suggestedVendorId = $item->suggested_vendor_id;
                         $quote = $suggestedVendorId ? optional($item->vendorQuotes)->where('vendor_id', $suggestedVendorId)->first() : optional($item->vendorQuotes)->first();
@@ -253,10 +271,10 @@
                                         <button type="button" class="btn btn-sm btn-outline-info rounded-pill fw-bold btn-pecah" onclick="splitItem(this)"><i class="bi bi-diagram-2-fill"></i> Pecah Vendor</button>
                                     </div>
 
-                                    <!-- 🔥 INPUT NAMA TOKO SPESIFIK 🔥 -->
+                                    {{-- INPUT NAMA TOKO SPESIFIK --}}
                                     <div class="mt-3 form-group">
                                         <label class="form-label small fw-bold text-dark">Nama Toko Spesifik (Opsional)</label>
-                                        <input type="text" name="vendor_sub_name" class="form-control form-input-custom" placeholder="Contoh: Vortexindo.Computer (Jika beli di Tokopedia)">
+                                        <input type="text" name="vendor_sub_name" class="form-control form-input-custom" value="{{ old('vendor_sub_name') }}" placeholder="Contoh: Vortexindo.Computer (Jika beli di Tokopedia)">
                                         <small class="text-muted">Gunakan ini jika Anda memilih vendor berupa Marketplace.</small>
                                     </div>
                                 </div>
@@ -349,7 +367,7 @@
 
                             <div class="row g-3">
                                 <div class="col-md-3">
-                                    <label class="form-label small fw-bold text-dark">Kuantitas & Satuan <span class="text-danger">*</span></label>
+                                    <label class="form-label small fw-bold text-dark">Kuantitas &amp; Satuan <span class="text-danger">*</span></label>
                                     <div class="mb-1 shadow-sm input-group-modern">
                                         <input type="number" name="po_items[{{ $index }}][qty]" id="qty-input-{{ $index }}" class="text-center form-control fw-bolder qty-input text-primary" value="{{ $remainingNominal }}" max="{{ $remainingNominal }}" min="0.01" step="0.01" data-base-remaining="{{ $sisaBaseQty }}" oninput="calculateRow(this)" required>
                                     </div>
@@ -448,12 +466,12 @@
 
             <div class="mb-4 border-0 shadow-sm card rounded-4">
                 <div class="p-4 card-body">
-                    <div class="row">
+                    <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label fw-bold text-dark"><i class="bi bi-file-text me-2 text-primary"></i>Catatan Internal / Pesan Utama PO</label>
-                            <textarea name="notes" class="form-control form-input-custom bg-light" rows="3">{{ $pr->description ?? '' }}</textarea>
+                            <textarea name="notes" class="form-control form-input-custom bg-light" rows="3">{{ old('notes', $pr->description ?? '') }}</textarea>
                         </div>
-                        <div class="pl-4 col-md-6 border-start">
+                        <div class="col-md-6 border-start ps-md-4">
                             <label class="form-label fw-bold text-dark"><i class="bi bi-cloud-upload me-1 text-primary"></i>Upload Dokumen Header PO</label>
                             <div class="mt-1 mb-2 form-text text-muted" style="font-size: 0.75rem;">Opsional: Lampirkan dokumen global seperti Kontrak Kerja, dll.</div>
                             <input type="file" name="header_attachments[]" class="form-control form-control-sm border-secondary-subtle" multiple accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx">
@@ -462,7 +480,7 @@
                 </div>
             </div>
 
-            <div class="mb-4 border-0 shadow-sm card rounded-4 border-start border-warning">
+            <div class="mb-4 border-0 border-4 shadow-sm card rounded-4 border-start border-warning">
                 <div class="py-3 bg-white card-header border-bottom d-flex align-items-center">
                     <div class="p-2 bg-warning bg-opacity-10 text-warning rounded-circle me-3 d-flex align-items-center justify-content-center" style="width: 35px; height: 35px;">
                         <i class="bi bi-diagram-3-fill"></i>
@@ -474,7 +492,7 @@
                         <option value="">-- Ikuti Standar Departemen (Default) --</option>
                         @if(isset($customWorkflows) && count($customWorkflows) > 0)
                             @foreach($customWorkflows as $cw)
-                                <option value="{{ $cw->id }}">{{ $cw->name }}</option>
+                                <option value="{{ $cw->id }}" {{ old('custom_workflow_id') == $cw->id ? 'selected' : '' }}>{{ $cw->name }}</option>
                             @endforeach
                         @endif
                     </select>
@@ -493,7 +511,7 @@
                 </div>
 
                 <div class="p-4 card-body">
-                    <div class="p-3 mb-4 border bg-light rounded-3 border-warning-subtle">
+                    <div class="p-3 mb-3 border bg-light rounded-3 border-warning-subtle">
                         <label class="mb-2 form-label small fw-bold text-dark"><i class="bi bi-tags-fill me-1 text-danger"></i> Diskon Global (Header PO)</label>
                         <div id="globalDiscContainer">
                             <div class="pb-2 mb-2 border-white global-disc-row border-bottom position-relative">
@@ -512,7 +530,7 @@
                         <button type="button" class="p-0 btn btn-sm btn-link text-decoration-none small" onclick="addGlobalDiscRow()"><i class="bi bi-plus-circle"></i> Tambah Diskon Vendor Lain</button>
                     </div>
 
-                    <div class="p-3 mb-4 border bg-light rounded-3 border-primary-subtle">
+                    <div class="p-3 mb-3 border bg-light rounded-3 border-primary-subtle">
                         <label class="mb-2 form-label small fw-bold text-dark"><i class="bi bi-bank me-1 text-primary"></i> Pajak Global (Header PO)</label>
                         <div id="globalTaxContainer">
                             <div class="pb-2 mb-2 border-white global-tax-row border-bottom position-relative">
@@ -538,6 +556,32 @@
                         <button type="button" class="p-0 btn btn-sm btn-link text-decoration-none small" onclick="addGlobalTaxRow()"><i class="bi bi-plus-circle"></i> Tambah Pajak Vendor Lain</button>
                     </div>
 
+                    {{-- Mode Pembulatan Dinamis dari System Settings --}}
+                    <div class="p-3 mb-4 border bg-light rounded-3 border-secondary-subtle">
+                        <label for="rounding_mode" class="mb-2 form-label small fw-bold text-dark">
+                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Item #1 / Vendor)
+                        </label>
+                        <select name="rounding_mode"
+                                id="rounding_mode"
+                                class="bg-white shadow-sm form-select form-select-sm fw-semibold"
+                                data-up-step="{{ $rConfig['up_step'] }}"
+                                data-down-step="{{ $rConfig['down_step'] }}"
+                                onchange="calculateGrandTotal()">
+                            <option value="none" {{ $activeRoundingMode === 'none' ? 'selected' : '' }}>
+                                Tanpa Pembulatan (Murni)
+                            </option>
+                            <option value="up" {{ $activeRoundingMode === 'up' ? 'selected' : '' }}>
+                                Pembulatan Ke Atas (Kelipatan {{ $upStepFormatted }})
+                            </option>
+                            <option value="down" {{ $activeRoundingMode === 'down' ? 'selected' : '' }}>
+                                Pembulatan Ke Bawah (Kelipatan {{ $downStepFormatted }})
+                            </option>
+                            <option value="nearest" {{ $activeRoundingMode === 'nearest' ? 'selected' : '' }}>
+                                Pembulatan Terdekat (Kelipatan {{ $upStepFormatted }})
+                            </option>
+                        </select>
+                    </div>
+
                     <h6 class="pb-2 mb-3 fw-bold text-dark border-bottom">Rincian Kalkulasi</h6>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Bruto (Item)</span><span class="fw-bold text-dark" id="lblSubtotal">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Total Diskon Item (-)</span><span class="fw-bold" id="lblTotalItemDisc">0</span></div>
@@ -545,29 +589,31 @@
                     <div class="mb-2 d-flex justify-content-between small text-danger fw-bolder"><span>Diskon Global (-)</span><span id="lblGlobalDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak PPN (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-success"><span>Biaya Tambahan (+)</span><span class="fw-bold" id="lblCharges">0</span></div>
-                    <div class="pb-3 mb-4 d-flex justify-content-between small text-danger border-bottom"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-danger"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Sebelum Pembulatan</span><span class="fw-semibold" id="lblRawTotal">0</span></div>
+                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan (Item #1)</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
 
-                    <h6 class="pt-3 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal & Pembayaran</h6>
+                    <h6 class="pt-2 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal &amp; Pembayaran</h6>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Tanggal PO <span class="text-danger">*</span></label>
-                        <input type="date" name="po_date" id="poDateInput" class="form-control form-input-custom fw-bold" value="{{ date('Y-m-d') }}" required onchange="calculateDueDate()">
+                        <input type="date" name="po_date" id="poDateInput" class="form-control form-input-custom fw-bold" value="{{ old('po_date', date('Y-m-d')) }}" required onchange="calculateDueDate()">
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Termin Pembayaran <span class="text-danger">*</span></label>
                         <select name="payment_term_id" id="paymentTermSelect" class="form-select form-input-custom fw-bold select2-init" required onchange="calculateDueDate()">
                             <option value="" data-days="0">- Pilih Termin -</option>
                             @foreach($paymentTerms as $term)
-                                <option value="{{ $term->id }}" data-days="{{ $term->days }}">{{ $term->name }}</option>
+                                <option value="{{ $term->id }}" data-days="{{ $term->days }}" {{ old('payment_term_id') == $term->id ? 'selected' : '' }}>{{ $term->name }}</option>
                             @endforeach
                         </select>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-muted">Estimasi Kirim <span class="text-danger">*</span></label>
-                        <input type="date" name="delivery_date" class="form-control form-input-custom fw-bold text-primary" required>
+                        <input type="date" name="delivery_date" class="form-control form-input-custom fw-bold text-primary" value="{{ old('delivery_date') }}" required>
                     </div>
                     <div>
                         <label class="form-label small fw-bold text-danger">Jatuh Tempo Bayar</label>
-                        <input type="date" name="due_date" id="dueDateInput" class="form-control form-input-custom bg-danger-subtle text-danger fw-bolder border-danger-subtle" readonly>
+                        <input type="date" name="due_date" id="dueDateInput" class="form-control form-input-custom bg-danger-subtle text-danger fw-bolder border-danger-subtle" value="{{ old('due_date') }}" readonly>
                     </div>
                 </div>
             </div>
@@ -620,22 +666,42 @@
 
     function updateCurrencySymbol() {
         let currencySelect = document.getElementById('currencySelect');
-        if(!currencySelect) return;
+        if (!currencySelect) return;
         let currency = currencySelect.value;
         document.querySelectorAll('.currency-label').forEach(el => { el.innerText = currency; });
         document.querySelectorAll('.dynamic-currency-text').forEach(opt => { opt.innerText = currency; });
+    }
+
+    // Fungsi Pembulatan Dinamis (sinkron dengan RoundingService)
+    function applyRounding(amount, mode) {
+        const cleanAmount = Math.round(amount * 10000) / 10000;
+        const selectEl    = document.getElementById('rounding_mode');
+        const upStep      = parseFloat(selectEl?.dataset.upStep) || 1;
+        const downStep    = parseFloat(selectEl?.dataset.downStep) || 1;
+
+        switch (mode) {
+            case 'up':
+                return Math.ceil(cleanAmount / upStep) * upStep;
+            case 'down':
+                return Math.floor(cleanAmount / downStep) * downStep;
+            case 'nearest':
+                return Math.round(cleanAmount / upStep) * upStep;
+            case 'none':
+            default:
+                return Math.round(cleanAmount * 100) / 100;
+        }
     }
 
     function syncVendorDropdowns() {
         let selectedVendors = new Map();
         document.querySelectorAll('.item-row').forEach(row => {
             let checkbox = row.querySelector('.row-checkbox');
-            if(checkbox && checkbox.checked) {
+            if (checkbox && checkbox.checked) {
                 let vendorSelect = row.querySelector('.vendor-select');
-                if(vendorSelect) {
+                if (vendorSelect) {
                     let vId = vendorSelect.value;
                     let vName = vendorSelect.options[vendorSelect.selectedIndex]?.text;
-                    if(vId && vName && vId !== '') selectedVendors.set(vId, vName);
+                    if (vId && vName && vId !== '') selectedVendors.set(vId, vName);
                 }
             }
         });
@@ -646,7 +712,7 @@
         document.querySelectorAll('.dynamic-vendor-select').forEach(dropdown => {
             let currentVal = dropdown.value;
             dropdown.innerHTML = optionsHtml;
-            if(dropdown.querySelector(`option[value="${currentVal}"]`)) dropdown.value = currentVal;
+            if (dropdown.querySelector(`option[value="${currentVal}"]`)) dropdown.value = currentVal;
             else dropdown.value = "ALL";
         });
 
@@ -656,33 +722,38 @@
 
     function updateTemplateSelect(templateId, optionsHtml) {
         let tmpl = document.getElementById(templateId);
-        if(tmpl) {
+        if (tmpl) {
             let tempDiv = document.createElement('div');
             tempDiv.innerHTML = tmpl.innerHTML;
             let sel = tempDiv.querySelector('.dynamic-vendor-select');
-            if(sel) sel.innerHTML = optionsHtml;
+            if (sel) sel.innerHTML = optionsHtml;
             tmpl.innerHTML = tempDiv.innerHTML;
         }
     }
 
-    $(document).on('change', '.vendor-select', function() { syncVendorDropdowns(); });
+    $(document).on('change', '.vendor-select', function() {
+        syncVendorDropdowns();
+        calculateGrandTotal();
+    });
 
     function updateShippingAddress(forceReset = false) {
         var select = document.getElementById('billToSelect');
         var textarea = document.getElementById('shippingAddressInput');
-        var address = select.options[select.selectedIndex].getAttribute('data-address');
+        var address = select.options[select.selectedIndex]?.getAttribute('data-address');
         if (address && (forceReset || textarea.value.trim() === '')) textarea.value = address;
     }
 
     function calculateDueDate() {
         let poDateVal = document.getElementById('poDateInput').value;
         let termSelect = document.getElementById('paymentTermSelect');
-        let daysToAdd = parseInt(termSelect.options[termSelect.selectedIndex].getAttribute('data-days')) || 0;
-        if(poDateVal && daysToAdd > 0) {
+        let daysToAdd = parseInt(termSelect.options[termSelect.selectedIndex]?.getAttribute('data-days')) || 0;
+        if (poDateVal && daysToAdd > 0) {
             let poDate = new Date(poDateVal);
             poDate.setDate(poDate.getDate() + daysToAdd);
             document.getElementById('dueDateInput').value = poDate.toISOString().split('T')[0];
-        } else if(poDateVal) document.getElementById('dueDateInput').value = poDateVal;
+        } else if (poDateVal) {
+            document.getElementById('dueDateInput').value = poDateVal;
+        }
     }
 
     function addChargeRow() {
@@ -756,7 +827,7 @@
         let newUomName = selectedOption.getAttribute('data-name') || '';
 
         let uomNameInput = document.getElementById(`uom-name-${index}`);
-        if(uomNameInput) uomNameInput.value = newUomName;
+        if (uomNameInput) uomNameInput.value = newUomName;
 
         let qtyInput = document.getElementById(`qty-input-${index}`);
         let sisaBaseQty = parseFloat(qtyInput.getAttribute('data-base-remaining')) || 0;
@@ -768,7 +839,7 @@
         selectEl.setAttribute('data-current-conv', newConvRate);
 
         let helpText = document.getElementById(`max-val-${index}`);
-        if(helpText) helpText.innerText = newMaxVal.toFixed(2);
+        if (helpText) helpText.innerText = newMaxVal.toFixed(2);
 
         calculateRow(qtyInput);
     }
@@ -787,11 +858,10 @@
 
         clonedCard.find('input, select, textarea').each(function() {
             let name = $(this).attr('name');
-            if(name) { $(this).attr('name', name.replace(/po_items\[\d+\]/, 'po_items[' + splitIdx + ']')); }
-            if(!$(this).hasClass('ckeditor-spec')) { $(this).removeAttr('id'); }
+            if (name) { $(this).attr('name', name.replace(/po_items\[\d+\]/, 'po_items[' + splitIdx + ']')); }
+            if (!$(this).hasClass('ckeditor-spec')) { $(this).removeAttr('id'); }
         });
 
-        // Hubungkan kembali input nama alternatif pada kartu hasil Pecah Vendor ke datalist asli
         let origListAttr = originalCard.find('.input-alias-override').attr('list');
         if (origListAttr) {
             clonedCard.find('.input-alias-override').attr('list', origListAttr);
@@ -806,7 +876,7 @@
 
         let accHeader = clonedCard.find('.vendor-pr-header');
         let accBody = clonedCard.find('.vendor-pr-body');
-        if(accHeader.length > 0) {
+        if (accHeader.length > 0) {
             let newTarget = 'vendorDataSplit' + splitIdx;
             accHeader.attr('data-bs-target', '#' + newTarget);
             accBody.attr('id', newTarget);
@@ -828,7 +898,7 @@
 
         let origQtyInput = originalCard.find('.qty-input');
         let origQty = parseFloat(origQtyInput.val());
-        if(origQty > 0) {
+        if (origQty > 0) {
             let half = parseFloat((origQty / 2).toFixed(2));
             let rest = parseFloat((origQty - half).toFixed(2));
             origQtyInput.val(rest);
@@ -850,7 +920,7 @@
         let parentIdx = cardToDelete.attr('data-parent-idx');
         let parentCard = $('.item-card[data-original-idx="' + parentIdx + '"]').first();
 
-        if(parentCard.length > 0) {
+        if (parentCard.length > 0) {
             let deletedQtyInput = cardToDelete.find('.qty-input');
             let deletedQty = parseFloat(deletedQtyInput.val()) || 0;
             let deletedConv = parseFloat(cardToDelete.find('.uom-selector').attr('data-current-conv')) || 1;
@@ -874,7 +944,7 @@
     function toggleRow(checkbox) {
         let row = checkbox.closest('.item-row');
         let inputs = row.querySelectorAll('input:not([type="checkbox"]), select, textarea');
-        if(checkbox.checked) {
+        if (checkbox.checked) {
             row.classList.remove('opacity-50');
             inputs.forEach(i => i.disabled = false);
         } else {
@@ -893,7 +963,7 @@
         fileInput.accept = '.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx';
 
         fileInput.onchange = function() {
-            if(this.files.length > 0) {
+            if (this.files.length > 0) {
                 let hiddenContainer = document.getElementById('hiddenFileInputs_' + index);
                 let listContainer = document.getElementById('fileListContainer_' + index);
                 let inputId = 'fileInput_' + Date.now() + Math.random().toString(36).substr(2, 5);
@@ -920,14 +990,14 @@
 
     function removeSpecificFile(inputId, fileIndexToRemove, pillId) {
         let inputEle = document.getElementById(inputId);
-        if(inputEle) {
+        if (inputEle) {
             let dt = new DataTransfer();
             let files = inputEle.files;
-            for(let i = 0; i < files.length; i++) {
-                if(i !== fileIndexToRemove) dt.items.add(files[i]);
+            for (let i = 0; i < files.length; i++) {
+                if (i !== fileIndexToRemove) dt.items.add(files[i]);
             }
             inputEle.files = dt.files;
-            if(inputEle.files.length === 0) inputEle.remove();
+            if (inputEle.files.length === 0) inputEle.remove();
         }
         let pill = document.getElementById(pillId);
         pill.style.opacity = '0';
@@ -936,7 +1006,7 @@
 
     function calculateRow(el) {
         let row = el.closest('.item-row');
-        if(row.querySelector('.row-checkbox') && !row.querySelector('.row-checkbox').checked) return;
+        if (row.querySelector('.row-checkbox') && !row.querySelector('.row-checkbox').checked) return;
 
         let qty = parseFloat(row.querySelector('.qty-input').value) || 0;
         let price = parseFloat(row.querySelector('.price-input').value) || 0;
@@ -962,10 +1032,16 @@
     }
 
     function calculateGrandTotal() {
-        let totalGross = 0; let totalItemDisc = 0; let totalTaxItem = 0; let vendorDpp = {};
+        let totalGross = 0;
+        let totalItemDisc = 0;
+        let totalTaxItem = 0;
+        let vendorDpp = {};
+        let seenVendorsForRounding = new Set();
+        let totalRoundingDiff = 0;
+        const roundingMode = document.getElementById('rounding_mode')?.value || 'none';
 
         document.querySelectorAll('.item-row').forEach(row => {
-            if(row.querySelector('.row-checkbox').checked) {
+            if (row.querySelector('.row-checkbox').checked) {
                 let vId = row.querySelector('.vendor-select').value || 'UNKNOWN';
                 let qty = parseFloat(row.querySelector('.qty-input').value) || 0;
                 let price = parseFloat(row.querySelector('.price-input').value) || 0;
@@ -974,6 +1050,14 @@
                 let discAmt = parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
                 let taxAmt = parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
                 let dppRow = gross - discAmt;
+                let rawLineNet = Math.round((dppRow + taxAmt) * 100) / 100;
+
+                // Pembulatan hanya berlaku untuk baris item pertama per PO Vendor
+                if (!seenVendorsForRounding.has(vId)) {
+                    seenVendorsForRounding.add(vId);
+                    let roundedLineNet = applyRounding(rawLineNet, roundingMode);
+                    totalRoundingDiff = Math.round((totalRoundingDiff + (roundedLineNet - rawLineNet)) * 100) / 100;
+                }
 
                 totalGross += gross;
                 totalItemDisc += discAmt;
@@ -984,8 +1068,10 @@
             }
         });
 
-        let totalCharges = 0; document.querySelectorAll('.charge-input').forEach(i => totalCharges += parseFloat(i.value) || 0);
-        let totalExtraDisc = 0; document.querySelectorAll('.extradisc-input').forEach(i => totalExtraDisc += parseFloat(i.value) || 0);
+        let totalCharges = 0;
+        document.querySelectorAll('.charge-input').forEach(i => totalCharges += parseFloat(i.value) || 0);
+        let totalExtraDisc = 0;
+        document.querySelectorAll('.extradisc-input').forEach(i => totalExtraDisc += parseFloat(i.value) || 0);
 
         let totalDpp = totalGross - totalItemDisc;
 
@@ -1005,11 +1091,12 @@
             let vId = row.querySelector('select[name$="[vendor_id]"]').value;
             let type = row.querySelector('.tax-type-select').value;
             let val = parseFloat(row.querySelector('.global-tax-val').value) || 0;
-            let targetDpp = (vId === 'ALL') ? dppAfterGlobalDisc : ((vendorDpp[vId] || 0) * (1 - (globalDiscAmt/totalDpp || 0)));
+            let targetDpp = (vId === 'ALL') ? dppAfterGlobalDisc : ((vendorDpp[vId] || 0) * (1 - (globalDiscAmt / totalDpp || 0)));
             globalTaxAmt += (type === 'PERCENT') ? (targetDpp * val / 100) : val;
         });
 
-        let grandTotal = dppAfterGlobalDisc + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc;
+        let rawGrandTotal = Math.max(0, dppAfterGlobalDisc + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc);
+        let grandTotal = Math.max(0, rawGrandTotal + totalRoundingDiff);
 
         document.getElementById('lblSubtotal').innerText = formatCurrency(totalGross);
         document.getElementById('lblTotalItemDisc').innerText = "-" + formatCurrency(totalItemDisc);
@@ -1018,33 +1105,39 @@
         document.getElementById('lblTax').innerText = "+" + formatCurrency(totalTaxItem + globalTaxAmt);
         document.getElementById('lblCharges').innerText = "+" + formatCurrency(totalCharges);
         document.getElementById('lblExtraDisc').innerText = "-" + formatCurrency(totalExtraDisc);
+        document.getElementById('lblRawTotal').innerText = formatCurrency(rawGrandTotal);
+
+        const diffPrefix = totalRoundingDiff > 0 ? '+' : '';
+        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(totalRoundingDiff);
         document.getElementById('lblGrandTotal').innerText = formatCurrency(grandTotal);
     }
 
-    function formatCurrency(amount) { return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount); }
+    function formatCurrency(amount) {
+        return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
+    }
 
     function toggleTaxUI(typeSelect, isInit = false) {
         let container = typeSelect.closest('.input-group-modern');
-        if(!container) return;
+        if (!container) return;
         let masterSelect = container.querySelector('.tax-master-select');
         let valInput = container.querySelector('.tax-val-input');
-        if(!masterSelect || !valInput) return;
+        if (!masterSelect || !valInput) return;
 
         if (typeSelect.value === 'PERCENT') {
             masterSelect.classList.remove('d-none');
             if (masterSelect.value === 'MANUAL_PERCENT') {
                 masterSelect.style.flex = '0 0 110px';
                 valInput.classList.remove('d-none');
-                if(!isInit) valInput.value = 0;
+                if (!isInit) valInput.value = 0;
             } else {
                 masterSelect.style.flex = '1 1 auto';
                 valInput.classList.add('d-none');
-                if(!isInit) valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate') || 0;
+                if (!isInit) valInput.value = masterSelect.options[masterSelect.selectedIndex].getAttribute('data-rate') || 0;
             }
         } else {
             masterSelect.classList.add('d-none');
             valInput.classList.remove('d-none');
-            if(!isInit) valInput.value = 0;
+            if (!isInit) valInput.value = 0;
         }
     }
 
@@ -1084,9 +1177,9 @@
             }
         }
 
-        if(!this.checkValidity()) {
+        if (!this.checkValidity()) {
             let invalidElements = this.querySelectorAll(':invalid');
-            if(invalidElements.length > 0) {
+            if (invalidElements.length > 0) {
                 let firstInvalid = invalidElements[0];
                 invalidElements.forEach(el => {
                     el.classList.add('is-invalid');
@@ -1116,7 +1209,7 @@
 
         document.querySelectorAll('.item-row').forEach(row => {
             let checkbox = row.querySelector('.row-checkbox');
-            if(checkbox && checkbox.checked) {
+            if (checkbox && checkbox.checked) {
                 let prItemId = row.querySelector('input[name$="[pr_item_id]"]').value;
                 let itemName = row.querySelector('.fw-bolder.text-dark').innerText;
                 let qtyInput = row.querySelector('.qty-input');
@@ -1128,7 +1221,7 @@
 
                 let baseQtyOrdered = qty * convRate;
 
-                if(!prItemTotals[prItemId]) {
+                if (!prItemTotals[prItemId]) {
                     prItemTotals[prItemId] = { total: 0, max: baseRemaining, name: itemName };
                 }
                 prItemTotals[prItemId].total += baseQtyOrdered;
@@ -1142,7 +1235,7 @@
             }
         }
 
-        if(!isValidSisa) {
+        if (!isValidSisa) {
             $('input[type="file"]').prop('disabled', false);
             Swal.fire({
                 title: 'Kuantitas Melebihi PR!',
