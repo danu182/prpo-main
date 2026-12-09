@@ -599,6 +599,11 @@
                             <h2 class="mb-0 fw-bolder text-dark"><span class="curr-symbol-display fs-5">Rp</span> <span id="display_grand_total">0</span></h2>
                         </div>
 
+                        <div class="mt-1 d-flex justify-content-between align-items-center text-muted" style="font-size: 0.72rem;">
+                            <span>Selisih Pembulatan (Item #1):</span>
+                            <span class="fw-semibold text-primary"><span class="curr-symbol-display">Rp</span> <span id="display_rounding_diff">0</span></span>
+                        </div>
+
                         <button type="button" id="btnSubmitForm" class="py-3 mt-4 shadow-sm btn btn-warning w-100 rounded-pill fw-bold d-flex align-items-center justify-content-center text-dark" style="font-size: 1.05rem;">
                             <i class="bi bi-save2 fs-5 me-2"></i> Simpan Revisi
                         </button>
@@ -1127,36 +1132,43 @@ $(document).ready(function() {
 
     function calculate() {
         let totalGross = 0, totalItemDisc = 0, totalTax = 0, totalCharge = 0, totalExtDiscount = 0;
+        let rawItemsNet = 0, finalItemsNet = 0, firstItemRoundingDiff = 0;
+        const roundingMode = $('#rounding_mode').val() || 'none';
 
-        $('.item-row').each(function() {
-            const qty = parseFloat($(this).find('.qty').val()) || 0;
+        $('.item-row').each(function(index) {
+            const qty   = parseFloat($(this).find('.qty').val()) || 0;
             const price = parseFloat($(this).find('.price-real').val()) || 0;
             const gross = qty * price;
 
-            const discVal = parseFloat($(this).find('.disc-val-real').val()) || 0;
+            const discVal  = parseFloat($(this).find('.disc-val-real').val()) || 0;
             const discType = $(this).find('.disc-type').val();
             const itemDisc = (discType === 'fixed') ? discVal : (gross * discVal / 100);
-            const dpp = gross - itemDisc;
+            const dpp      = gross - itemDisc;
 
-            const taxVal = parseFloat($(this).find('.tax-val-real').val()) || 0;
+            const taxVal  = parseFloat($(this).find('.tax-val-real').val()) || 0;
             const taxType = $(this).find('.tax-type').val();
             const itemTax = (taxType === 'fixed') ? taxVal : (dpp * taxVal / 100);
 
-            totalGross += gross;
+            const rawLineNet   = Math.round((dpp + itemTax) * 100) / 100;
+            // Pembulatan HANYA berlaku pada baris item pertama (index === 0)
+            const finalLineNet = (index === 0) ? applyRounding(rawLineNet, roundingMode) : rawLineNet;
+
+            if (index === 0) {
+                firstItemRoundingDiff = Math.round((finalLineNet - rawLineNet) * 100) / 100;
+            }
+
+            totalGross    += gross;
             totalItemDisc += itemDisc;
-            totalTax += itemTax;
+            totalTax      += itemTax;
+            rawItemsNet   += rawLineNet;
+            finalItemsNet += finalLineNet;
         });
 
         $('.charge-row').each(function() { totalCharge += parseFloat($(this).find('.charge-real').val()) || 0; });
         $('.discount-row').each(function() { totalExtDiscount += parseFloat($(this).find('.ext-disc-real').val()) || 0; });
 
-        const subtotal = totalGross - totalItemDisc + totalTax;
-        let rawGrandTotal = subtotal + totalCharge - totalExtDiscount;
-        if (rawGrandTotal < 0) rawGrandTotal = 0;
-
-        // Terapkan mode pembulatan pilihan user berdasarkan kelipatan di system_settings
-        const roundingMode = $('#rounding_mode').val() || 'none';
-        const grandTotal = applyRounding(rawGrandTotal, roundingMode);
+        const rawGrandTotal = Math.max(0, rawItemsNet + totalCharge - totalExtDiscount);
+        const grandTotal    = Math.max(0, finalItemsNet + totalCharge - totalExtDiscount);
 
         $('#display_subtotal').text(formatNumber(totalGross));
         $('#display_item_discount').text(formatNumber(totalItemDisc));
@@ -1165,6 +1177,12 @@ $(document).ready(function() {
         $('#display_extra_discounts').text(formatNumber(totalExtDiscount));
         $('#display_raw_total').text(formatNumber(rawGrandTotal));
         $('#display_grand_total').text(formatNumber(grandTotal));
+
+        // Tampilkan selisih pembulatan item ke-1 secara transparan jika elemen tersedia
+        if ($('#display_rounding_diff').length) {
+            const prefix = firstItemRoundingDiff > 0 ? '+' : '';
+            $('#display_rounding_diff').text(prefix + formatNumber(firstItemRoundingDiff));
+        }
     }
 
     $(document).on('input', '.qty', calculate);

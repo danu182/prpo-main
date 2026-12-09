@@ -37,6 +37,16 @@
 
         // Boleh tambah lampiran susulan selama status belum Void / Cancelled / Rejected
         $canUploadLateAttachment = !in_array(strtolower($statusSlug), ['void', 'canceled', 'cancelled', 'rejected']);
+
+        // Ambil data pembulatan dari relasi bill_roundings (jika ada)
+        $roundingRecord = $bill->rounding ?? \App\Models\BillRounding::where('bill_request_id', $bill->id)->first();
+        $roundingDiff   = $roundingRecord ? (float) $roundingRecord->rounding_amount : 0.0;
+        $roundingModeLabel = match($roundingRecord->rounding_mode ?? $bill->rounding_mode ?? 'none') {
+            'up'      => 'Ke Atas',
+            'down'    => 'Ke Bawah',
+            'nearest' => 'Terdekat',
+            default   => 'Murni',
+        };
     @endphp
 
     {{-- HEADER & TOMBOL AKSI --}}
@@ -126,7 +136,7 @@
 
                         {{-- BLOK INFO INVOICE, REKENING & PERIODE --}}
                         <div class="col-md-12">
-                            <label class="mb-1 small text-muted fw-bold">DETAIL PEMBAYARAN & PERIODE</label>
+                            <label class="mb-1 small text-muted fw-bold">DETAIL PEMBAYARAN &amp; PERIODE</label>
                             <div class="gap-3 p-3 border d-flex flex-column flex-sm-row justify-content-between bg-light rounded-3">
                                 <div>
                                     <div class="mb-1 text-muted small">Mata Uang: <span class="fw-bold text-dark">{{ $billCurr }}</span></div>
@@ -156,15 +166,20 @@
                     <table class="table mb-0 align-middle table-borderless table-striped">
                         <thead class="bg-light text-secondary small fw-bold">
                             <tr>
-                                <th class="py-3 ps-4">NAMA ITEM & DESKRIPSI</th>
+                                <th class="py-3 ps-4">NAMA ITEM &amp; DESKRIPSI</th>
                                 <th class="py-3 text-center">QTY</th>
                                 <th class="py-3 text-end">HARGA SATUAN</th>
-                                <th class="py-3 text-end">PAJAK & DISKON</th>
+                                <th class="py-3 text-end">PAJAK &amp; DISKON</th>
                                 <th class="py-3 text-end pe-4">TOTAL BERSIH</th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach($bill->items as $item)
+                            @php
+                                $isRoundedItem = $roundingRecord
+                                    && ($roundingRecord->bill_item_id == $item->id || ($loop->first && is_null($roundingRecord->bill_item_id)))
+                                    && abs((float) $roundingRecord->rounding_amount) > 0;
+                            @endphp
                             <tr class="border-bottom border-light">
                                 <td class="py-3 ps-4">
                                     <div class="fw-bold text-dark fs-6">{{ $item->name }}</div>
@@ -212,7 +227,21 @@
                                     @endif
                                 </td>
                                 <td class="py-3 text-end pe-4 fw-bold text-primary">
-                                    {{ $billCurr }} {{ number_format($item->amount, $billDec, ',', '.') }}
+                                    <div>{{ $billCurr }} {{ number_format($item->amount, $billDec, ',', '.') }}</div>
+                                    @if($isRoundedItem)
+                                        @php
+                                            $itemDiff = (float) $roundingRecord->rounding_amount;
+                                            $diffFormatted = fmod(abs($itemDiff), 1) == 0
+                                                ? number_format(abs($itemDiff), 0, ',', '.')
+                                                : number_format(abs($itemDiff), 2, ',', '.');
+                                        @endphp
+                                        <div class="mt-1">
+                                            <span class="border badge bg-light text-secondary fw-normal" style="font-size: 0.68rem;"
+                                                  title="Sebelum pembulatan: {{ $billCurr }} {{ number_format($roundingRecord->raw_amount, 2, ',', '.') }}">
+                                                <i class="bi bi-calculator me-1"></i>Pembulatan: {{ $itemDiff > 0 ? '+' : '-' }}{{ $diffFormatted }}
+                                            </span>
+                                        </div>
+                                    @endif
                                 </td>
                             </tr>
                             @endforeach
@@ -359,7 +388,6 @@
                                 $roleDisplay = optional($approval->role)->name ?? 'Atasan';
                                 if($deptName) $roleDisplay .= ' - ' . $deptName;
 
-                                // Jika ditujukan ke user spesifik, tampilkan nama usernya sebagai judul utama tahap
                                 $stepTitleDisplay = $assignedUser
                                     ? $assignedUser->name . ' (' . $roleDisplay . ')'
                                     : $roleDisplay;
@@ -414,7 +442,7 @@
             {{-- AREA AUDIT TRAIL / HISTORY --}}
             <div class="mt-4 border-0 shadow-sm card rounded-4 bg-light">
                 <div class="p-4 card-body">
-                    <h6 class="mb-4 fw-bold text-dark"><i class="bi bi-clock-history me-2"></i>Riwayat Aktivitas & Audit Trail</h6>
+                    <h6 class="mb-4 fw-bold text-dark"><i class="bi bi-clock-history me-2"></i>Riwayat Aktivitas &amp; Audit Trail</h6>
 
                     <div class="timeline-wrapper ms-2">
                         @forelse($bill->histories->sortByDesc('created_at') as $history)
@@ -592,9 +620,9 @@
                     <h6 class="mb-4 fw-bold text-secondary small text-uppercase"><i class="bi bi-calculator-fill me-2"></i>Ringkasan Biaya</h6>
 
                     @php
-                        $grossItems = $bill->items->sum('subtotal');
-                        $totalItemDisc = $bill->items->sum('discount_amount');
-                        $totalExtDisc = $bill->discounts->sum('amount');
+                        $grossItems     = $bill->items->sum('subtotal');
+                        $totalItemDisc  = $bill->items->sum('discount_amount');
+                        $totalExtDisc   = $bill->discounts->sum('amount');
                         $totalDiscounts = $totalItemDisc + $totalExtDisc;
                     @endphp
 
@@ -622,6 +650,24 @@
                         <span class="fw-semibold">Total Biaya Tambahan</span>
                         <span class="fw-bold">+ {{ number_format($bill->total_charge, $billDec, ',', '.') }}</span>
                     </div>
+                    @endif
+
+                    {{-- RINCIAN SELISIH PEMBULATAN DARI TABEL BILL_ROUNDINGS --}}
+                    @if($roundingRecord && abs($roundingDiff) > 0)
+                        @php
+                            $rawBeforeRound = round((float) $bill->amount - $roundingDiff, 2);
+                            $diffAbsFmt     = fmod(abs($roundingDiff), 1) == 0
+                                ? number_format(abs($roundingDiff), 0, ',', '.')
+                                : number_format(abs($roundingDiff), 2, ',', '.');
+                        @endphp
+                        <div class="pt-3 mb-2 d-flex justify-content-between small text-muted border-top">
+                            <span>Total Sebelum Pembulatan</span>
+                            <span class="fw-semibold">{{ number_format($rawBeforeRound, 2, ',', '.') }}</span>
+                        </div>
+                        <div class="mb-3 d-flex justify-content-between small {{ $roundingDiff > 0 ? 'text-success' : 'text-danger' }}">
+                            <span class="fw-semibold">Pembulatan ({{ $roundingModeLabel }})</span>
+                            <span class="fw-bold">{{ $roundingDiff > 0 ? '+ ' : '- ' }}{{ $diffAbsFmt }}</span>
+                        </div>
                     @endif
 
                     <hr class="opacity-25 text-muted">

@@ -39,7 +39,7 @@
         .num-txt { text-align: right; white-space: nowrap; }
 
         .row-subtotal td { background-color: #f8fafc; }
-        .row-grandtotal td { background-color: #f1f5f9; }
+        .row-grandtotal td { background-color: #ffffff; }
 
         footer {
             position: fixed;
@@ -81,7 +81,7 @@
             $displayPeriod = trim($mPeriod[1]);
         }
 
-        $cleanNotes = trim(preg_replace('/\[Periode:\s*[^\]]+\]/i', '', $rawNotes));
+        $cleanNotes = trim(preg_replace('/\[Periode:\s*([^\]]+)\]/i', '', $rawNotes));
 
         $creator      = $bpr['creator'];
         $creatorDept  = optional(optional($creator)->department)->name ?? 'Umum';
@@ -152,38 +152,28 @@
             return $item;
         })->values()->all();
 
-        $hasItemDisc  = ($sumItemDisc > 0);
-        $hasExtraTax  = ($totalTax > 0);
+        $hasItemDisc    = ($sumItemDisc > 0);
+        $hasExtraTax    = ($totalTax > 0);
+        $hasAdjustments = ($hasItemDisc || $hasExtraTax || count($charges) > 0 || count($discounts) > 0);
 
         // Hitung subtotal item sebelum adjustment
         $itemsSubtotal = collect($normalizedItems)->sum(function ($item) use ($isDetail) {
             return $isDetail ? $item['_gross'] : $item['_dpp'];
         });
 
-        // Cek selisih pembulatan (rounding) — hanya tampilkan jika selisihnya >= 1 satuan pada mata uang tanpa desimal (IDR/JPY)
-        $dppTotalForGrand = collect($normalizedItems)->sum('_dpp');
-        $rawComputedGrand = $dppTotalForGrand + $totalTax + $totalCharges - $totalDisc;
-        $roundingDiff     = round($grandTotalVal - $rawComputedGrand, 2);
-        $minVisibleDiff   = ($decimals === 0) ? 0.5 : 0.01;
-        $hasRoundingDiff  = (abs($roundingDiff) >= $minVisibleDiff && abs($roundingDiff) <= 10000);
-
-        $hasAdjustments = ($hasItemDisc || $hasExtraTax || count($charges) > 0 || count($discounts) > 0 || $hasRoundingDiff);
-
-        // Tentukan jumlah baris tambahan sesuai mode cetak
+        // Tentukan jumlah baris tambahan sesuai mode cetak (tanpa baris rounding)
         if ($isDetail) {
             $extraRowsCount = ($hasAdjustments ? 1 : 0) // Baris Subtotal
                 + ($hasItemDisc ? 1 : 0)
                 + ($hasExtraTax ? 1 : 0)
                 + count($charges)
-                + count($discounts)
-                + ($hasRoundingDiff ? 1 : 0);
+                + count($discounts);
         } else {
-            // Mode ringkas: tampilkan ringkasan Pajak / Biaya Tambahan / Potongan / Pembulatan
+            // Mode ringkas: tampilkan ringkasan Pajak / Biaya Tambahan / Potongan
             $extraRowsCount = ($hasAdjustments ? 1 : 0) // Baris Subtotal
                 + ($hasExtraTax ? 1 : 0)
                 + ($totalCharges > 0 ? 1 : 0)
-                + (($sumItemDisc + $totalDisc) > 0 ? 1 : 0)
-                + ($hasRoundingDiff ? 1 : 0);
+                + (($sumItemDisc + $totalDisc) > 0 ? 1 : 0);
         }
 
         // Hitung total baris untuk rowspan Account No
@@ -399,23 +389,6 @@
                         </td>
                     </tr>
                 @endif
-            @endif
-
-            {{-- BARIS SELISIH PEMBULATAN (Tampil jika ada selisih pembulatan) --}}
-            @if($hasRoundingDiff)
-                <tr>
-                    <td colspan="4" style="text-align: right; padding-right: 15px; color: #475569;">Pembulatan (Rounding)</td>
-                    <td style="padding: 4px 6px; color: #475569;">
-                        <table class="amount-box">
-                            <tr>
-                                <td class="curr-txt">{{ $currency }}</td>
-                                <td class="num-txt">
-                                    {{ $roundingDiff < 0 ? '(' . number_format(abs($roundingDiff), $decimals, ',', '.') . ')' : number_format($roundingDiff, $decimals, ',', '.') }}
-                                </td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
             @endif
 
             {{-- BARIS GRAND TOTAL --}}

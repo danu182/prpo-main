@@ -3,106 +3,109 @@
 @section('content')
 <div class="pb-5 container-fluid">
 
-    {{-- HEADER KEMBALI --}}
+    {{-- HEADER --}}
     <div class="mb-4 d-flex justify-content-between align-items-center">
         <div>
-            <h3 class="mb-1 fw-bold text-dark"><i class="bi bi-diagram-3-fill me-2 text-primary"></i> Detail Departemen</h3>
+            <h3 class="mb-1 fw-bold text-dark">
+                <i class="bi bi-pencil-square me-2 text-warning"></i> Edit Departemen
+            </h3>
             <nav aria-label="breadcrumb">
                 <ol class="mb-0 breadcrumb small">
-                    <li class="breadcrumb-item"><a href="{{ route('departments.index') }}" class="text-decoration-none">Master Departemen</a></li>
-                    <li class="breadcrumb-item active fw-bold" aria-current="page">{{ $department->code }}</li>
+                    <li class="breadcrumb-item">
+                        <a href="{{ route('departments.index') }}" class="text-decoration-none">Master Departemen</a>
+                    </li>
+                    <li class="breadcrumb-item">
+                        <a href="{{ route('departments.show', $department) }}" class="text-decoration-none">{{ $department->code }}</a>
+                    </li>
+                    <li class="breadcrumb-item active fw-bold" aria-current="page">Edit</li>
                 </ol>
             </nav>
         </div>
-        <div class="gap-2 d-flex">
-            <a href="{{ route('departments.index') }}" class="px-4 border shadow-sm btn btn-light rounded-pill">
-                <i class="bi bi-arrow-left me-1"></i> Kembali
-            </a>
-            <a href="{{ route('departments.edit', $department->id) }}" class="px-4 shadow-sm btn btn-warning fw-bold text-dark rounded-pill">
-                <i class="bi bi-pencil-square me-1"></i> Edit
-            </a>
-        </div>
+        <a href="{{ route('departments.index') }}" class="px-4 border shadow-sm btn btn-light rounded-pill">
+            <i class="bi bi-arrow-left me-1"></i> Kembali
+        </a>
     </div>
 
-    <div class="row g-4">
-        {{-- KARTU INFORMASI DEPARTEMEN --}}
-        <div class="col-xl-4 col-lg-5">
-            <div class="border-0 shadow-sm card rounded-4 h-100">
-                <div class="py-3 bg-white card-header border-bottom">
-                    <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-info-circle me-2 text-primary"></i>Informasi Divisi</h6>
-                </div>
-                <div class="p-4 card-body">
-                    <table class="table mb-0 table-borderless table-sm">
-                        <tr>
-                            <td class="text-muted small ps-0" width="40%">Kode Departemen</td>
-                            <td class="pe-0">
-                                <span class="px-2 py-1 border shadow-sm badge bg-light text-dark font-monospace">{{ $department->code }}</span>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted small ps-0">Nama Departemen</td>
-                            <td class="fw-bold text-dark pe-0">{{ $department->name }}</td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted small ps-0">Status Aktif</td>
-                            <td class="pe-0">
-                                @if($department->is_active)
-                                    <span class="px-3 border badge bg-success-subtle text-success border-success-subtle rounded-pill">Aktif</span>
-                                @else
-                                    <span class="px-3 border badge bg-danger-subtle text-danger border-danger-subtle rounded-pill">Non-Aktif</span>
-                                @endif
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted small ps-0">Total Karyawan</td>
-                            <td class="fw-bold text-primary pe-0">{{ $department->users->count() }} Orang</td>
-                        </tr>
-                    </table>
-                </div>
-            </div>
+    @if ($errors->any())
+        <div class="mb-4 border-0 shadow-sm alert alert-danger rounded-4">
+            <div class="mb-1 fw-bold"><i class="bi bi-exclamation-triangle-fill me-2"></i>Terdapat Kesalahan:</div>
+            <ul class="mb-0 small">
+                @foreach ($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
         </div>
+    @endif
 
-        {{-- DAFTAR KARYAWAN DI DEPARTEMEN INI --}}
-        <div class="col-xl-8 col-lg-7">
-            <div class="border-0 shadow-sm card rounded-4 h-100">
+    <div class="row">
+        <div class="col-xl-6 col-lg-8">
+            <div class="border-0 shadow-sm card rounded-4">
                 <div class="py-3 bg-white card-header border-bottom">
-                    <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-people me-2 text-primary"></i>Daftar Karyawan</h6>
+                    <h6 class="mb-0 fw-bold text-dark">
+                        <i class="bi bi-diagram-3 me-2 text-primary"></i> Form Perubahan Data Divisi
+                    </h6>
                 </div>
-                <div class="p-0 card-body">
-                    <div class="table-responsive">
-                        <table class="table mb-0 align-middle table-hover">
-                            <thead class="table-light text-muted small text-uppercase fw-bold border-bottom">
-                                <tr>
-                                    <th class="py-3 ps-4" width="5%">No</th>
-                                    <th>Nama Karyawan</th>
-                                    <th>Email</th>
-                                    <th>Role / Akses</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @forelse($department->users as $idx => $user)
-                                    <tr>
-                                        <td class="ps-4 text-muted fw-bold">{{ $idx + 1 }}</td>
-                                        <td class="fw-bold text-dark">{{ $user->name }}</td>
-                                        <td class="text-muted">{{ $user->email }}</td>
-                                        <td>
-                                            <span class="px-2 py-1 border badge bg-primary-subtle text-primary border-primary-subtle">
-                                                {{ $user->roles->pluck('name')->first() ?? 'Staff' }}
-                                            </span>
-                                        </td>
-                                    </tr>
-                                @empty
-                                    <tr>
-                                        <td colspan="4" class="py-5 text-center text-muted">
-                                            <i class="mb-2 opacity-25 bi bi-person-x fs-1 d-block"></i>
-                                            Belum ada karyawan di departemen ini.
-                                        </td>
-                                    </tr>
-                                @endforelse
-                            </tbody>
-                        </table>
+                <form action="{{ route('departments.update', $department) }}" method="POST">
+                    @csrf
+                    @method('PUT')
+
+                    <div class="p-4 card-body">
+                        <div class="mb-3">
+                            <label for="code" class="form-label small fw-bold text-muted text-uppercase">
+                                Kode Departemen <span class="text-danger">*</span>
+                            </label>
+                            <input type="text"
+                                   name="code"
+                                   id="code"
+                                   maxlength="10"
+                                   class="form-control fw-bold text-uppercase font-monospace @error('code') is-invalid @enderror"
+                                   value="{{ old('code', $department->code) }}"
+                                   placeholder="Contoh: IT, FIN, HRD"
+                                   required>
+                            @error('code')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="name" class="form-label small fw-bold text-muted text-uppercase">
+                                Nama Departemen <span class="text-danger">*</span>
+                            </label>
+                            <input type="text"
+                                   name="name"
+                                   id="name"
+                                   class="form-control fw-semibold @error('name') is-invalid @enderror"
+                                   value="{{ old('name', $department->name) }}"
+                                   placeholder="Contoh: IT & WEB"
+                                   required>
+                            @error('name')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+
+                        <div class="pt-2 mb-0 form-check form-switch">
+                            <input class="form-check-input"
+                                   type="checkbox"
+                                   role="switch"
+                                   name="is_active"
+                                   id="is_active"
+                                   value="1"
+                                   {{ old('is_active', $department->is_active) ? 'checked' : '' }}>
+                            <label class="form-check-label fw-semibold text-dark" for="is_active">
+                                Status Departemen Aktif
+                            </label>
+                        </div>
                     </div>
-                </div>
+
+                    <div class="gap-2 px-4 py-3 bg-light card-footer border-top d-flex justify-content-end rounded-bottom-4">
+                        <a href="{{ route('departments.index') }}" class="px-4 border btn btn-white rounded-pill">
+                            Batal
+                        </a>
+                        <button type="submit" class="px-4 shadow-sm btn btn-warning fw-bold text-dark rounded-pill">
+                            <i class="bi bi-save2 me-1"></i> Simpan Perubahan
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>

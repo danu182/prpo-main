@@ -68,4 +68,16 @@ class BillRequest extends Model implements HasMedia
         return $this->hasMany(\App\Models\BillAttachment::class, 'bill_request_id');
     }
 
+
+    public function rounding()
+    {
+        return $this->hasOne(BillRounding::class, 'bill_request_id');
+    }
+
+    public function roundings()
+    {
+        return $this->hasMany(BillRounding::class, 'bill_request_id');
+    }
+
+
 }
