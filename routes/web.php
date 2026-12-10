@@ -158,6 +158,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/import-history/{batch_id}', [FixedAssetController::class, 'showImportBatch'])->name('show_import_batch');
         Route::get('/import-history/{batch_id}/print-bast', [FixedAssetController::class, 'printBastByBatch'])->name('print_bast_batch');
         Route::get('/import-history/{batch_id}/print-qr', [FixedAssetController::class, 'printMassQrLabel'])->name('print_mass_qr');
+        Route::get('/import-history/{batchId}/print-report', [FixedAssetController::class, 'printImportReport'])->name('print_import_report');
 
         Route::get('/transactions', [FixedAssetController::class, 'transactions'])->name('transactions');
         Route::get('/transactions/create', [FixedAssetController::class, 'createTransaction'])->name('transactions.create');

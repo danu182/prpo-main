@@ -1115,27 +1115,130 @@ class FixedAssetController extends Controller
         return Excel::download(new \App\Exports\AssetsTemplateExport, 'Template_Import_Aset_Lengkap.xlsx');
     }
 
+
     public function importHistory()
     {
-        $batches = \App\Models\FixedAssetImportBatch::with('user')->orderBy('created_at', 'desc')->paginate(10);
-        return view('fixed_assets.import_history', compact('batches'));
+        $batches = \App\Models\FixedAssetImportBatch::with('user')
+            ->orderBy('created_at', 'desc')
+            ->paginate(10);
+
+        $users = \App\Models\User::with('department')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        return view('fixed_assets.import_history', compact('batches', 'users'));
     }
 
-    public function printBastByBatch($batchId)
+    public function printBastByBatch(Request $request, $batchId)
     {
-        $batch = \App\Models\FixedAssetImportBatch::where('batch_number', $batchId)->firstOrFail();
+        $batch = \App\Models\FixedAssetImportBatch::with(['user.department', 'user.company'])
+            ->where('batch_number', $batchId)
+            ->firstOrFail();
+
         $assets = \App\Models\FixedAsset::where('batch_id', $batchId)
-                    ->whereNotNull('assigned_to')
-                    ->with(['item', 'user', 'company'])
-                    ->get();
+            ->whereNotNull('assigned_to')
+            ->with([
+                'item',
+                'user.department',
+                'user.company',
+                'assignee.department',
+                'assignee.company',
+                'company',
+                'histories',
+            ])
+            ->get();
 
         if ($assets->isEmpty()) {
             return back()->with('error', 'Tidak ada aset berstatus "In Use" (Dipinjam) pada Batch ini untuk dicetak BAST-nya.');
         }
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('fixed_assets.pdf_bast_massal', compact('assets', 'batch'))->setPaper('A4', 'portrait');
-        return $pdf->download("BAST_{$batchId}.pdf");
+        // 1. Pihak Pertama (Yang Menyerahkan)
+        $pihakPertamaId = $request->input('pihak_pertama_id');
+        $pihakPertama   = $pihakPertamaId
+            ? \App\Models\User::with(['department', 'company'])->find($pihakPertamaId)
+            : ($batch->user ?? auth()->user());
+
+        // 2. Saksi / Mengetahui (Opsional, bisa lebih dari 1)
+        $witnessIds = array_filter((array) $request->input('witness_ids', []));
+        $witnesses  = !empty($witnessIds)
+            ? \App\Models\User::with('department')->whereIn('id', $witnessIds)->get()
+            : collect();
+
+        // 3. Metode Tanda Tangan ('digital' atau 'manual')
+        $signatureMode = $request->input('signature_mode', $request->query('type', 'digital'));
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView(
+            'fixed_assets.pdf_bast_massal',
+            compact('assets', 'batch', 'pihakPertama', 'witnesses', 'signatureMode')
+        )->setPaper('A4', 'portrait');
+
+        $safeBatch = str_replace(['/', '\\'], '-', $batchId);
+        return $pdf->stream("BAST_Massal_{$safeBatch}.pdf");
     }
+
+
+    public function printImportReport(Request $request, $batchId)
+    {
+        $batch = \App\Models\FixedAssetImportBatch::with(['user.department', 'user.company'])
+            ->where('batch_number', $batchId)
+            ->firstOrFail();
+
+        $assets = \App\Models\FixedAsset::where('batch_id', $batchId)
+            ->with([
+                'item',
+                'company',
+                'warehouse',
+                'assignee.department',
+                'assetCategory',
+                'currency',
+                'status',
+            ])
+            ->orderBy('id', 'asc')
+            ->get();
+
+        // Fallback jika batch masih berstatus waiting_approval/rejected dan data masih berada di tabel staging
+        if ($assets->isEmpty() && method_exists($batch, 'items')) {
+            $assets = $batch->items()->with(['item', 'company', 'warehouse', 'assignee.department', 'assetCategory', 'currency'])->get();
+        }
+
+        if ($assets->isEmpty()) {
+            return back()->with('error', 'Tidak ada data item aset yang ditemukan pada Batch ini untuk dicetak laporannya.');
+        }
+
+        // 1. Dibuat Oleh (Yang Mengajukan / Mengupload Import)
+        $creatorId = $request->input('creator_id');
+        $creator   = $creatorId
+            ? \App\Models\User::with(['department', 'company'])->find($creatorId)
+            : ($batch->user ?? auth()->user());
+
+        // 2. Diperiksa / Diverifikasi Oleh (Opsional)
+        $verifierId = $request->input('verifier_id');
+        $verifier   = $verifierId
+            ? \App\Models\User::with(['department', 'company'])->find($verifierId)
+            : null;
+
+        // 3. Mengetahui / Menyetujui (Opsional, bisa lebih dari 1 orang)
+        $approverIds = array_filter((array) $request->input('approver_ids', []));
+        $approvers   = !empty($approverIds)
+            ? \App\Models\User::with(['department', 'company'])->whereIn('id', $approverIds)->get()
+            : collect();
+
+        // 4. Metode Tanda Tangan ('digital' atau 'manual')
+        $signatureMode = $request->input('signature_mode', 'digital');
+
+        // Gunakan A4 Landscape agar kolom spesifikasi, lokasi/PIC, harga perolehan, & nilai buku terbaca lega
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView(
+            'fixed_assets.pdf_import_report',
+            compact('batch', 'assets', 'creator', 'verifier', 'approvers', 'signatureMode')
+        )
+        ->setOption(['isPhpEnabled' => true])
+        ->setPaper('A4', 'landscape');
+
+        $safeBatch = str_replace(['/', '\\'], '-', $batchId);
+        return $pdf->stream("Laporan_Import_Aset_{$safeBatch}.pdf");
+    }
+
+
 
     public function showImportBatch($batchId)
     {

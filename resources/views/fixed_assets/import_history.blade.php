@@ -1,12 +1,14 @@
 @extends('layouts.app')
 
 @push('css')
+<link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" />
 <style>
     /* 🔥 TAMPILAN CLEAN & LOS (FLOATING ROWS) 🔥 */
     .table-los {
         width: 100%;
         border-collapse: separate;
-        border-spacing: 0 12px; /* Jarak antar baris diperlebar sedikit agar lebih elegan */
+        border-spacing: 0 12px;
     }
 
     .table-los thead th {
@@ -26,14 +28,13 @@
         border-radius: 14px;
         transition: all 0.25s ease;
         position: relative;
-        z-index: 1; /* Default z-index */
+        z-index: 1;
     }
 
-    /* 🔥 FIX DROPDOWN TERTUTUP: Baris yang di-hover maju ke depan 🔥 */
     .table-los tbody tr:hover {
         transform: translateY(-3px);
         box-shadow: 0 8px 15px rgba(0, 0, 0, 0.08);
-        z-index: 50; /* Maju ke depan agar dropdown tidak tertabrak baris bawahnya */
+        z-index: 50;
     }
 
     .table-los tbody td {
@@ -43,11 +44,9 @@
         color: #334155;
     }
 
-    /* Melengkungkan sudut baris kiri dan kanan */
     .table-los tbody tr td:first-child { border-top-left-radius: 14px; border-bottom-left-radius: 14px; }
     .table-los tbody tr td:last-child { border-top-right-radius: 14px; border-bottom-right-radius: 14px; }
 
-    /* Badge & Tombol Modern */
     .badge-soft {
         padding: 0.5em 0.85em;
         font-weight: 700;
@@ -59,13 +58,35 @@
     .btn-action-los { transition: all 0.2s; }
     .btn-action-los:hover { transform: scale(1.05); }
 
-    /* Memastikan dropdown selalu di atas */
     .dropdown-menu { z-index: 1050 !important; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1) !important; }
+
+    /* Kartu Pilihan Metode Tanda Tangan di Modal */
+    .sig-method-card {
+        border: 1.5px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 0.65rem 0.8rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        background-color: #ffffff;
+        color: #334155;
+        display: block;
+    }
+    .sig-method-card:hover {
+        border-color: #0d6efd;
+    }
+    .btn-check:checked + .sig-method-card {
+        background-color: #0d6efd;
+        border-color: #0d6efd;
+        color: #ffffff;
+        box-shadow: 0 4px 10px rgba(13, 110, 253, 0.25);
+    }
+    .btn-check:checked + .sig-method-card .sig-subtext {
+        color: rgba(255, 255, 255, 0.85) !important;
+    }
 </style>
 @endpush
 
 @section('content')
-{{-- CONTAINER FULL WIDTH --}}
 <div class="pb-5 container-fluid text-dark px-md-4">
 
     {{-- HEADER --}}
@@ -87,15 +108,15 @@
     </div>
 
     {{-- TABEL CLEAN (FLOATING ROWS) --}}
-    <div class="pb-5 w-100 position-relative"> {{-- Tambahan pb-5 agar dropdown baris terakhir tidak kepotong layar --}}
+    <div class="pb-5 w-100 position-relative">
         <table class="align-middle table-los">
             <thead>
                 <tr>
                     <th class="ps-4" width="20%">Waktu Upload</th>
-                    <th width="25%">Nomor Batch & Status</th>
+                    <th width="25%">Nomor Batch &amp; Status</th>
                     <th width="20%">Diupload Oleh</th>
                     <th class="text-center" width="12%">Dokumen Bukti</th>
-                    <th class="pe-4 text-end" width="23%">Aksi Detail & Cetak</th>
+                    <th class="pe-4 text-end" width="23%">Aksi Detail &amp; Cetak</th>
                 </tr>
             </thead>
             <tbody>
@@ -177,17 +198,31 @@
                                 <i class="bi bi-shield-check me-1"></i> Karantina
                             </a>
 
-                            @if(strtolower($batch->status) == 'approved')
                             <div class="dropdown d-inline-block">
-                                {{-- 🔥 Tambahan data-bs-boundary="window" agar dropdown melayang tembus batasan elemen 🔥 --}}
                                 <button class="shadow-sm btn btn-sm btn-success rounded-pill fw-bold dropdown-toggle btn-action-los" type="button" data-bs-toggle="dropdown" data-bs-boundary="window" aria-expanded="false">
                                     <i class="bi bi-printer-fill me-1"></i> Cetak Dokumen
                                 </button>
-                                <ul class="py-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="min-width: 220px;">
+                                <ul class="py-2 border-0 shadow-lg dropdown-menu dropdown-menu-end" style="min-width: 245px;">
                                     <li>
-                                        <a class="py-2 dropdown-item fw-bold text-success" href="{{ route('fixed-assets.print_bast_batch', $batch->batch_number) }}" target="_blank">
-                                            <i class="bi bi-file-earmark-check me-2"></i> BAST Serah Terima
-                                        </a>
+                                        <button type="button"
+                                                class="py-2 dropdown-item fw-bold text-primary btn-open-import-report-modal"
+                                                data-batch-number="{{ $batch->batch_number }}"
+                                                data-action-url="{{ route('fixed-assets.print_import_report', $batch->batch_number) }}"
+                                                data-default-creator="{{ $batch->user_id ?? auth()->id() }}">
+                                            <i class="bi bi-file-earmark-spreadsheet-fill me-2"></i> Laporan Daftar Item Import
+                                        </button>
+                                    </li>
+
+                                    @if(strtolower($batch->status) == 'approved')
+                                    <li><hr class="my-1 dropdown-divider"></li>
+                                    <li>
+                                        <button type="button"
+                                                class="py-2 dropdown-item fw-bold text-success btn-open-bast-modal"
+                                                data-batch-number="{{ $batch->batch_number }}"
+                                                data-action-url="{{ route('fixed-assets.print_bast_batch', $batch->batch_number) }}"
+                                                data-default-p1="{{ $batch->user_id ?? auth()->id() }}">
+                                            <i class="bi bi-file-earmark-check me-2"></i> BAST Serah Terima Massal
+                                        </button>
                                     </li>
                                     <li><hr class="my-1 dropdown-divider"></li>
                                     <li>
@@ -195,9 +230,9 @@
                                             <i class="bi bi-qr-code-scan me-2"></i> Cetak Label QR Massal
                                         </a>
                                     </li>
+                                    @endif
                                 </ul>
                             </div>
-                            @endif
                         </div>
                     </td>
                 </tr>
@@ -207,7 +242,7 @@
                         <div class="py-5">
                             <i class="mb-3 opacity-25 bi bi-inbox display-1 d-block text-secondary"></i>
                             <h5 class="fw-bold text-dark">Belum Ada Riwayat Import</h5>
-                            <p class="mb-0 small text-muted">Semua proses import massal (karantina & approval) akan tercatat di sini.</p>
+                            <p class="mb-0 small text-muted">Semua proses import massal (karantina &amp; approval) akan tercatat di sini.</p>
                         </div>
                     </td>
                 </tr>
@@ -223,4 +258,262 @@
     </div>
     @endif
 </div>
+
+{{-- MODAL PILIHAN PENANDA TANGAN BAST MASSAL --}}
+<div class="modal fade" id="modalPrintBastMassal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
+            <div class="py-3 text-white border-0 modal-header bg-dark">
+                <h6 class="mb-0 modal-title fw-bold">
+                    <i class="bi bi-printer-fill me-2"></i> Cetak BAST (<span id="modalBastBatchTitle">-</span>)
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="formPrintBastMassal" method="GET" target="_blank">
+                <div class="p-4 modal-body bg-light text-start">
+                    {{-- 1. PIHAK PERTAMA --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">1. Pihak Pertama (Yang Menyerahkan) <span class="text-danger">*</span></label>
+                        <select name="pihak_pertama_id" id="bastPihakPertamaSelect" class="form-select" required>
+                            @foreach($users ?? [] as $u)
+                                <option value="{{ $u->id }}">
+                                    {{ $u->name }}{{ optional($u->department)->name ? ' (' . optional($u->department)->name . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    {{-- 2. PIHAK KEDUA (OTOMATIS PER PEMINJAM) --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">2. Pihak Kedua (Yang Menerima)</label>
+                        <input type="text" class="bg-white form-control form-control-sm text-muted fw-semibold" value="Otomatis sesuai Peminjam / PIC masing-masing aset di Batch" readonly>
+                    </div>
+
+                    {{-- 3. SAKSI / MENGETAHUI (OPSIONAL) --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">3. Saksi / Mengetahui (Opsional)</label>
+                        <select name="witness_ids[]" id="bastWitnessSelect" class="form-select" multiple="multiple" data-placeholder="Pilih Saksi / Mengetahui (bisa lebih dari 1)...">
+                            @foreach($users ?? [] as $u)
+                                <option value="{{ $u->id }}">
+                                    {{ $u->name }}{{ optional($u->department)->name ? ' (' . optional($u->department)->name . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="mt-1 form-text text-muted" style="font-size: 0.72rem;">
+                            <i class="bi bi-info-circle-fill text-primary me-1"></i>Nama yang ditambahkan di sini akan otomatis dicetak di kolom <strong>Mengetahui / Saksi</strong>.
+                        </div>
+                    </div>
+
+                    {{-- 4. METODE TANDA TANGAN PADA PDF --}}
+                    <div>
+                        <label class="form-label small fw-bold text-dark">Metode Tanda Tangan pada PDF <span class="text-danger">*</span></label>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="signature_mode" id="sigModeDigital" value="digital" checked>
+                                <label class="sig-method-card h-100" for="sigModeDigital">
+                                    <div class="fw-bold small"><i class="bi bi-pen-fill me-1"></i> Tanda Tangan Digital</div>
+                                    <div class="sig-subtext text-muted" style="font-size: 0.68rem;">Tampilkan gambar TTD dari profil user</div>
+                                </label>
+                            </div>
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="signature_mode" id="sigModeManual" value="manual">
+                                <label class="sig-method-card h-100" for="sigModeManual">
+                                    <div class="fw-bold small"><i class="bi bi-pencil-square me-1"></i> Tanda Tangan Manual</div>
+                                    <div class="sig-subtext text-muted" style="font-size: 0.68rem;">Kosongkan kolom untuk TTD basah</div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="gap-2 py-2 bg-white modal-footer border-top">
+                    <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 btn btn-dark rounded-pill fw-bold" id="btnSubmitPrintBast">
+                        <i class="bi bi-printer-fill me-1"></i> Cetak PDF
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{{-- MODAL PILIHAN PENANDA TANGAN LAPORAN HASIL IMPORT ASET --}}
+<div class="modal fade" id="modalPrintImportReport" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="overflow-hidden border-0 shadow-lg modal-content rounded-4">
+            <div class="py-3 text-white border-0 modal-header bg-dark">
+                <h6 class="mb-0 modal-title fw-bold">
+                    <i class="bi bi-file-earmark-text-fill me-2 text-info"></i> Cetak Laporan Import (<span id="modalReportBatchTitle">-</span>)
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="formPrintImportReport" method="GET" target="_blank">
+                <div class="p-4 modal-body bg-light text-start">
+                    {{-- 1. DIBUAT OLEH --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">1. Dibuat / Diupload Oleh <span class="text-danger">*</span></label>
+                        <select name="creator_id" id="reportCreatorSelect" class="form-select" required>
+                            @foreach($users ?? [] as $u)
+                                <option value="{{ $u->id }}">
+                                    {{ $u->name }}{{ optional($u->department)->name ? ' (' . optional($u->department)->name . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    {{-- 2. DIPERIKSA / DIVERIFIKASI OLEH (OPSIONAL) --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">2. Diperiksa / Diverifikasi Oleh (Opsional)</label>
+                        <select name="verifier_id" id="reportVerifierSelect" class="form-select">
+                            <option value="">-- Tidak Perlu Pemeriksa --</option>
+                            @foreach($users ?? [] as $u)
+                                <option value="{{ $u->id }}">
+                                    {{ $u->name }}{{ optional($u->department)->name ? ' (' . optional($u->department)->name . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    {{-- 3. MENGETAHUI / MENYETUJUI (BISA LEBIH DARI 1 ORANG) --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">3. Mengetahui / Menyetujui (Opsional, bisa banyak)</label>
+                        <select name="approver_ids[]" id="reportApproverSelect" class="form-select" multiple="multiple" data-placeholder="Pilih Pimpinan / Approver (bisa lebih dari 1)...">
+                            @foreach($users ?? [] as $u)
+                                <option value="{{ $u->id }}">
+                                    {{ $u->name }}{{ optional($u->department)->name ? ' (' . optional($u->department)->name . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="mt-1 form-text text-muted" style="font-size: 0.72rem;">
+                            <i class="bi bi-info-circle-fill text-primary me-1"></i>Setiap nama yang dipilih akan otomatis dibuatkan kolom tanda tangan di bagian bawah laporan (otomatis terbagi rapi 4 kolom per baris di kertas Landscape).
+                        </div>
+                    </div>
+
+                    {{-- 4. METODE TANDA TANGAN PADA PDF --}}
+                    <div>
+                        <label class="form-label small fw-bold text-dark">Metode Tanda Tangan pada PDF <span class="text-danger">*</span></label>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="signature_mode" id="repSigDigital" value="digital" checked>
+                                <label class="sig-method-card h-100" for="repSigDigital">
+                                    <div class="fw-bold small"><i class="bi bi-pen-fill me-1"></i> Tanda Tangan Digital</div>
+                                    <div class="sig-subtext text-muted" style="font-size: 0.68rem;">Tampilkan gambar TTD dari profil user</div>
+                                </label>
+                            </div>
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="signature_mode" id="repSigManual" value="manual">
+                                <label class="sig-method-card h-100" for="repSigManual">
+                                    <div class="fw-bold small"><i class="bi bi-pencil-square me-1"></i> Tanda Tangan Manual</div>
+                                    <div class="sig-subtext text-muted" style="font-size: 0.68rem;">Kosongkan kolom untuk TTD basah</div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="gap-2 py-2 bg-white modal-footer border-top">
+                    <button type="button" class="px-4 border btn btn-light rounded-pill fw-bold" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="px-4 btn btn-primary rounded-pill fw-bold">
+                        <i class="bi bi-printer-fill me-1"></i> Cetak Laporan PDF
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 @endsection
+
+@push('scripts')
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+<script>
+    $(document).ready(function() {
+        // Inisialisasi Select2 Modal BAST Massal
+        $('#bastPihakPertamaSelect').select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            dropdownParent: $('#modalPrintBastMassal')
+        });
+
+        $('#bastWitnessSelect').select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            placeholder: 'Pilih Saksi / Mengetahui (bisa lebih dari 1)...',
+            allowClear: true,
+            dropdownParent: $('#modalPrintBastMassal')
+        });
+
+        // Inisialisasi Select2 Modal Laporan Import
+        $('#reportCreatorSelect, #reportVerifierSelect').select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            dropdownParent: $('#modalPrintImportReport')
+        });
+
+        $('#reportApproverSelect').select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            placeholder: 'Pilih Pimpinan / Approver (bisa lebih dari 1)...',
+            allowClear: true,
+            dropdownParent: $('#modalPrintImportReport')
+        });
+
+        // Handler Buka Modal BAST Massal
+        $(document).on('click', '.btn-open-bast-modal', function() {
+            const batchNumber = $(this).data('batch-number');
+            const actionUrl   = $(this).data('action-url');
+            const defaultP1   = $(this).data('default-p1');
+
+            $('#modalBastBatchTitle').text(batchNumber);
+            $('#formPrintBastMassal').attr('action', actionUrl);
+
+            if (defaultP1) {
+                $('#bastPihakPertamaSelect').val(defaultP1).trigger('change');
+            }
+            $('#bastWitnessSelect').val(null).trigger('change');
+            $('#sigModeDigital').prop('checked', true);
+
+            const modalEl = document.getElementById('modalPrintBastMassal');
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        });
+
+        $('#formPrintBastMassal').on('submit', function() {
+            const modalEl = document.getElementById('modalPrintBastMassal');
+            const modal   = bootstrap.Modal.getInstance(modalEl);
+            if (modal) {
+                setTimeout(() => modal.hide(), 250);
+            }
+        });
+
+        // Handler Buka Modal Laporan Daftar Item Import
+        $(document).on('click', '.btn-open-import-report-modal', function() {
+            const batchNumber    = $(this).data('batch-number');
+            const actionUrl      = $(this).data('action-url');
+            const defaultCreator = $(this).data('default-creator');
+
+            $('#modalReportBatchTitle').text(batchNumber);
+            $('#formPrintImportReport').attr('action', actionUrl);
+
+            if (defaultCreator) {
+                $('#reportCreatorSelect').val(defaultCreator).trigger('change');
+            }
+            $('#reportVerifierSelect').val('').trigger('change');
+            $('#reportApproverSelect').val(null).trigger('change');
+            $('#repSigDigital').prop('checked', true);
+
+            const modalEl = document.getElementById('modalPrintImportReport');
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        });
+
+        $('#formPrintImportReport').on('submit', function() {
+            const modalEl = document.getElementById('modalPrintImportReport');
+            const modal   = bootstrap.Modal.getInstance(modalEl);
+            if (modal) {
+                setTimeout(() => modal.hide(), 250);
+            }
+        });
+    });
+</script>
+@endpush
+
+
+
+
