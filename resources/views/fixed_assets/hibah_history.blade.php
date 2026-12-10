@@ -13,7 +13,7 @@
     .table-modern { margin-bottom: 0; }
     .table-modern thead th {
         background-color: #f8fafc;
-        color: #475569; /* Warna lebih gelap agar tajam */
+        color: #475569;
         font-size: 0.75rem;
         text-transform: uppercase;
         letter-spacing: 0.05em;
@@ -27,7 +27,7 @@
         vertical-align: middle;
         border-bottom: 1px solid #f1f5f9;
         color: #334155;
-        font-size: 0.85rem; /* Ukuran standar mudah dibaca */
+        font-size: 0.85rem;
     }
     .table-modern tbody tr { transition: all 0.2s ease; background-color: #ffffff; }
     .table-modern tbody tr:hover { background-color: #f8fafc !important; }
@@ -50,60 +50,12 @@
     .price-current {
         font-size: 1.05rem;
         font-weight: 800;
-        color: #15803d; /* Hijau solid yang tajam */
+        color: #15803d;
     }
 </style>
 @endpush
 
 @section('content')
-
-{{-- 🔥 MESIN PINTAR: MENGHITUNG OTOMATIS DATA ASET HIBAH AGAR TIDAK ERROR 🔥 --}}
-@php
-    $search = request('search');
-    $status = request('status');
-
-    // Fokus hanya pada aset Hibah
-    $baseQuery = \App\Models\FixedAsset::where('batch_id', 'like', 'HIBAH-%');
-
-    // Kalkulasi KPI
-    $totalAssets = (clone $baseQuery)->count();
-    $inUse = (clone $baseQuery)->whereHas('status', function($q) { $q->where('slug', 'in_use'); })->count();
-    $inWarehouse = (clone $baseQuery)->whereHas('status', function($q) { $q->whereIn('slug', ['available', 'returned']); })->count();
-    $totalValue = (clone $baseQuery)->sum('purchase_price');
-
-    // Filter Pencarian
-    if ($search) {
-        $baseQuery->where(function($q) use ($search) {
-            $q->where('asset_number', 'like', "%{$search}%")
-              ->orWhere('serial_number', 'like', "%{$search}%")
-              ->orWhere('name', 'like', "%{$search}%")
-              ->orWhereHas('assignee', function($userQ) use ($search) {
-                  $userQ->where('name', 'like', "%{$search}%");
-              });
-        });
-    }
-
-    // Filter Status
-    if ($status) {
-        if ($status == 'in_use') {
-            $baseQuery->whereHas('status', function($q) { $q->where('slug', 'in_use'); });
-        } elseif ($status == 'in_warehouse') {
-            $baseQuery->whereHas('status', function($q) { $q->whereIn('slug', ['available', 'returned']); });
-        }
-    }
-
-    // Ambil Data Pagination
-    $assets = $baseQuery->with(['item.category', 'company', 'status', 'assignee.department', 'warehouse'])
-                        ->latest()
-                        ->paginate(15)
-                        ->withQueryString();
-
-    $totalCurrentValue = collect($assets->items())->sum('purchase_price');
-@endphp
-{{-- 🔥 MESIN PINTAR SELESAI 🔥 --}}
-
-
-{{-- 🔥 FULL WIDTH CONTAINER 🔥 --}}
 <div class="pb-5 container-fluid px-md-4">
 
     {{-- 1. HEADER --}}
@@ -154,7 +106,6 @@
                     <div class="mb-1 text-dark small fw-bold text-uppercase">Total Nilai Perolehan</div>
                     <div class="fs-4 fw-bold text-dark">Rp {{ number_format($totalValue, 0, ',', '.') }}</div>
 
-                    {{-- Nilai Buku yang ditampilkan di sini dihitung dari aset di halaman ini saja demi performa --}}
                     <div class="pt-2 mt-2 border-opacity-25 border-top border-info">
                         <div class="text-dark small fw-medium">Nilai Buku (Halaman Ini):</div>
                         <div class="fs-6 fw-bold text-danger">Rp {{ number_format($totalCurrentValue, 0, ',', '.') }}</div>
@@ -213,7 +164,7 @@
                             $subCategoryCode = optional(optional($asset->item)->category)->code ?? '';
 
                             if(empty($subCategoryName)) {
-                                $namaBarangLower = strtolower($asset->name);
+                                $namaBarangLower = strtolower($asset->name ?? '');
                                 if(str_contains($namaBarangLower, 'laptop') || str_contains($namaBarangLower, 'macbook')) {
                                     $subCategoryName = 'Laptops'; $subCategoryCode = 'LAP';
                                 } elseif(str_contains($namaBarangLower, 'pc') || str_contains($namaBarangLower, 'desktop') || str_contains($namaBarangLower, 'imac')) {
@@ -277,8 +228,6 @@
                                 @php
                                     $statusName = optional($asset->status)->name ?? 'Normal';
                                     $statusSlug = optional($asset->status)->slug;
-
-                                    // 🔥 Logika Murni Menggunakan SLUG 🔥
                                     $isDisposedOrVoid = in_array($statusSlug, ['disposed', 'void', 'batal', 'canceled', 'cancelled']);
 
                                     if($statusSlug === 'in_use') {
@@ -288,7 +237,7 @@
                                     } elseif($statusSlug === 'available' || $statusSlug === 'returned') {
                                         $badgeClass = 'bg-warning-subtle text-warning-emphasis border border-warning-subtle';
                                     } else {
-                                        $badgeClass = 'bg-secondary-subtle text-secondary'; // Untuk Maintenance, dll
+                                        $badgeClass = 'bg-secondary-subtle text-secondary';
                                     }
                                 @endphp
                                 <span class="badge {{ $badgeClass }} px-2 py-1 mb-2" style="font-size: 0.7rem;">

@@ -1308,19 +1308,76 @@ class FixedAssetController extends Controller
         return response()->json($aliases);
     }
 
-    public function hibahHistory()
+    public function hibahHistory(Request $request)
     {
-        $hibahs = \App\Models\FixedAsset::select(
-                'batch_id', 'created_at', 'supporting_document', 'notes',
-                \DB::raw('COUNT(id) as total_items'),
-                \DB::raw('MAX(name) as sample_name')
-            )
-            ->where('batch_id', 'like', 'HBH-%')
-            ->groupBy('batch_id', 'created_at', 'supporting_document', 'notes')
-            ->orderBy('created_at', 'desc')
-            ->paginate(10);
+        $search = $request->input('search');
+        $status = $request->input('status');
 
-        return view('fixed_assets.hibah_history', compact('hibahs'));
+        // Base query khusus aset Hibah / Manual (mencakup HBH-, HIBAH-, atau input manual non-PO & non-import)
+        $baseQuery = \App\Models\FixedAsset::where(function ($q) {
+            $q->where('batch_id', 'like', 'HBH-%')
+              ->orWhere('batch_id', 'like', 'HIBAH-%')
+              ->orWhere(function ($sub) {
+                  $sub->whereNull('goods_receipt_id')
+                      ->where(function ($b) {
+                          $b->whereNull('batch_id')
+                            ->orWhere('batch_id', 'not like', '%IMP%');
+                      });
+              });
+        });
+
+        // Kalkulasi KPI
+        $totalAssets = (clone $baseQuery)->count();
+        $inUse       = (clone $baseQuery)->whereHas('status', function ($q) {
+            $q->where('slug', 'in_use');
+        })->count();
+        $inWarehouse = (clone $baseQuery)->whereHas('status', function ($q) {
+            $q->whereIn('slug', ['available', 'returned']);
+        })->count();
+        $totalValue  = (clone $baseQuery)->sum('purchase_price');
+
+        // Filter Pencarian Universal
+        if (!empty($search)) {
+            $baseQuery->where(function ($q) use ($search) {
+                $q->where('asset_number', 'like', "%{$search}%")
+                  ->orWhere('serial_number', 'like', "%{$search}%")
+                  ->orWhere('name', 'like', "%{$search}%")
+                  ->orWhere('item_alias_name', 'like', "%{$search}%")
+                  ->orWhereHas('assignee', function ($userQ) use ($search) {
+                      $userQ->where('name', 'like', "%{$search}%");
+                  });
+            });
+        }
+
+        // Filter Status Keberadaan
+        if (!empty($status)) {
+            if ($status === 'in_use') {
+                $baseQuery->whereHas('status', function ($q) {
+                    $q->where('slug', 'in_use');
+                });
+            } elseif ($status === 'in_warehouse') {
+                $baseQuery->whereHas('status', function ($q) {
+                    $q->whereIn('slug', ['available', 'returned']);
+                });
+            }
+        }
+
+        // Ambil Data Pagination
+        $assets = $baseQuery->with(['item.category', 'company', 'status', 'assignee.department', 'warehouse'])
+            ->latest()
+            ->paginate(15)
+            ->withQueryString();
+
+        $totalCurrentValue = collect($assets->items())->sum('net_book_value');
+
+        return view('fixed_assets.hibah_history', compact(
+            'assets',
+            'totalAssets',
+            'inUse',
+            'inWarehouse',
+            'totalValue',
+            'totalCurrentValue'
+        ));
     }
 
     // =========================================================================
