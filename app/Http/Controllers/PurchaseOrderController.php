@@ -33,6 +33,45 @@ use Webklex\PDFMerger\Facades\PDFMergerFacade as PDFMerger;
 
 class PurchaseOrderController extends Controller
 {
+    /**
+     * Helper internal untuk menghitung pembulatan keseluruhan PO (termasuk Pajak/Diskon Global & Charges)
+     * dan tetap mengaitkannya ke baris item pertama untuk audit di po_roundings.
+     */
+    private function computePoRounding(float $rawGrandTotal, string $roundingMode): array
+    {
+        $config   = RoundingService::getConfig();
+        $mode     = in_array($roundingMode, ['none', 'up', 'down', 'nearest'], true)
+            ? $roundingMode
+            : ($config['default_mode'] ?? 'none');
+        $step     = $mode === 'down' ? (float) ($config['down_step'] ?? 1) : (float) ($config['up_step'] ?? 1);
+        $rawClean = round(max(0, $rawGrandTotal), 2);
+
+        if ($mode === 'none' || $rawClean <= 0) {
+            return [
+                'rounding_mode'   => $mode,
+                'step_value'      => $step,
+                'raw_amount'      => $rawClean,
+                'rounding_amount' => 0.0,
+                'final_amount'    => $rawClean,
+            ];
+        }
+
+        // Gunakan method bawaan RoundingService::calculateForLine pada indeks ke-0
+        $detail = RoundingService::calculateForLine(0, $rawClean, $mode);
+
+        if ($detail) {
+            return $detail;
+        }
+
+        return [
+            'rounding_mode'   => 'none',
+            'step_value'      => $step,
+            'raw_amount'      => $rawClean,
+            'rounding_amount' => 0.0,
+            'final_amount'    => $rawClean,
+        ];
+    }
+
     // =========================================================================
     // 1. TAMPILKAN ITEM SIAP PO
     // =========================================================================
@@ -113,11 +152,10 @@ class PurchaseOrderController extends Controller
             $vendorName = \App\Models\Vendor::find($request->vendor_id)->name ?? 'Vendor';
             $this->logHistory($po->id, 'PO Diterbitkan', "Draft PO Nomor: **{$po->po_number}**\nVendor: **{$vendorName}**");
 
-            $grandSubtotal     = 0;
-            $grandTax          = 0;
-            $prItemIdsToHeal   = [];
-            $totalRoundingDiff = 0.0;
-            $lineIndex         = 0;
+            $grandSubtotal   = 0;
+            $grandTax        = 0;
+            $prItemIdsToHeal = [];
+            $firstPoItemId   = null;
 
             foreach ($request->input('items', []) as $itemData) {
                 $qty = (float) ($itemData['qty'] ?? 0);
@@ -144,13 +182,6 @@ class PurchaseOrderController extends Controller
                     $taxAmt  = ($dpp * $tax->percent) / 100;
                 }
 
-                // Pembulatan HANYA berlaku pada baris item pertama ($lineIndex === 0)
-                $rawLineTotal = round($dpp + $taxAmt, 2);
-                $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
-                if ($roundDetail) {
-                    $totalRoundingDiff += $roundDetail['rounding_amount'];
-                }
-
                 $masterItem = \App\Models\Item::find($itemData['item_id']);
                 $itemName   = $itemData['item_name_override'] ?? ($masterItem->name ?? '-');
 
@@ -173,16 +204,8 @@ class PurchaseOrderController extends Controller
                     'discount_value'           => $discVal,
                 ]);
 
-                if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
-                    PoRounding::create([
-                        'purchase_order_id'      => $po->id,
-                        'purchase_order_item_id' => $createdPoItem->id,
-                        'rounding_mode'          => $roundDetail['rounding_mode'],
-                        'step_value'             => $roundDetail['step_value'],
-                        'raw_amount'             => $roundDetail['raw_amount'],
-                        'rounding_amount'        => $roundDetail['rounding_amount'],
-                        'rounded_amount'         => $roundDetail['final_amount'],
-                    ]);
+                if ($firstPoItemId === null) {
+                    $firstPoItemId = $createdPoItem->id;
                 }
 
                 if (!empty($itemData['item_name_override'])) {
@@ -191,7 +214,6 @@ class PurchaseOrderController extends Controller
 
                 $grandSubtotal += $dpp;
                 $grandTax      += $taxAmt;
-                $lineIndex++;
             }
 
             $totalCharges = 0;
@@ -215,12 +237,26 @@ class PurchaseOrderController extends Controller
             $globalDiscVal    = (float) ($request->global_discount_value ?? 0);
             $globalDiscAmount = (strtoupper($globalDiscType) == 'PERCENT') ? ($grandSubtotal * $globalDiscVal / 100) : $globalDiscVal;
 
-            $poGrandTotal = round(max(0, ($grandSubtotal - $globalDiscAmount) + $grandTax + $totalCharges + $totalRoundingDiff), 2);
+            $rawPoGrandTotal = max(0, ($grandSubtotal - $globalDiscAmount) + $grandTax + $totalCharges);
+            $roundResult     = $this->computePoRounding($rawPoGrandTotal, $roundingMode);
+
+            if ($roundResult['rounding_mode'] !== 'none') {
+                PoRounding::create([
+                    'purchase_order_id'      => $po->id,
+                    'purchase_order_item_id' => $firstPoItemId,
+                    'rounding_mode'          => $roundResult['rounding_mode'],
+                    'step_value'             => $roundResult['step_value'],
+                    'raw_amount'             => $roundResult['raw_amount'],
+                    'rounding_amount'        => $roundResult['rounding_amount'],
+                    'rounded_amount'         => $roundResult['final_amount'],
+                ]);
+            }
+
             $po->update([
                 'subtotal'       => $grandSubtotal,
                 'tax_total'      => $grandTax,
                 'discount_total' => $globalDiscAmount,
-                'grand_total'    => $poGrandTotal,
+                'grand_total'    => $roundResult['final_amount'],
             ]);
 
             if (!empty($prItemIdsToHeal)) {
@@ -282,8 +318,6 @@ class PurchaseOrderController extends Controller
                     $poTotalItemDiscount = 0;
                     $poTotalTaxItem      = 0;
                     $processedLineItems  = [];
-                    $vendorLineIndex     = 0;
-                    $poRoundingDiff      = 0.0;
 
                     foreach ($items as $originalIndex => $itemData) {
                         $qty   = (float) ($itemData['qty'] ?? 0);
@@ -303,13 +337,6 @@ class PurchaseOrderController extends Controller
                         $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * $taxVal / 100) : $taxVal;
 
-                        // Pembulatan hanya pada baris item pertama untuk setiap PO vendor ($vendorLineIndex === 0)
-                        $rawLineTotal = round($dpp + $taxAmt, 2);
-                        $roundDetail  = RoundingService::calculateForLine($vendorLineIndex, $rawLineTotal, $roundingMode);
-                        if ($roundDetail) {
-                            $poRoundingDiff += $roundDetail['rounding_amount'];
-                        }
-
                         $poSubtotalGross     += $gross;
                         $poTotalItemDiscount += $discAmt;
                         $poTotalTaxItem      += $taxAmt;
@@ -326,10 +353,7 @@ class PurchaseOrderController extends Controller
                             'price'         => $price,
                             'discType'      => $discType,
                             'discVal'       => $discVal,
-                            'roundDetail'   => $roundDetail,
                         ];
-
-                        $vendorLineIndex++;
                     }
 
                     $globalDiscType   = strtoupper($request->input('global_discount_type', 'FIXED'));
@@ -388,7 +412,8 @@ class PurchaseOrderController extends Controller
 
                     $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                     $totalAllTaxes     = $poTotalTaxItem + $poGlobalTax;
-                    $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
+                    $rawPoGrandTotal   = max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal);
+                    $roundResult       = $this->computePoRounding($rawPoGrandTotal, $roundingMode);
 
                     $poPayload = [
                         'po_number'             => $newPoNumber,
@@ -412,7 +437,7 @@ class PurchaseOrderController extends Controller
                         'discount_total'        => $totalAllDiscounts,
                         'tax_total'             => $totalAllTaxes,
                         'charge_total'          => $poChargeTotal,
-                        'grand_total'           => $poGrandTotal,
+                        'grand_total'           => $roundResult['final_amount'],
                         'invoice_number'        => $request->invoice_number,
                         'account_number'        => $request->account_number,
                         'custom_workflow_id'    => $request->custom_workflow_id,
@@ -457,6 +482,8 @@ class PurchaseOrderController extends Controller
                         }
                     }
 
+                    $firstPoItemId = null;
+
                     foreach ($processedLineItems as $line) {
                         $itemData = $line['itemData'];
                         $prItem   = DB::table('purchase_request_items')->where('id', $itemData['pr_item_id'])->first();
@@ -489,18 +516,8 @@ class PurchaseOrderController extends Controller
                             'subtotal'                 => $line['dpp'],
                         ]);
 
-                        // Catat rincian pembulatan ke tabel terpisah `po_roundings`
-                        $roundDetail = $line['roundDetail'] ?? null;
-                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
-                            PoRounding::create([
-                                'purchase_order_id'      => $po->id,
-                                'purchase_order_item_id' => $newPoItem->id,
-                                'rounding_mode'          => $roundDetail['rounding_mode'],
-                                'step_value'             => $roundDetail['step_value'],
-                                'raw_amount'             => $roundDetail['raw_amount'],
-                                'rounding_amount'        => $roundDetail['rounding_amount'],
-                                'rounded_amount'         => $roundDetail['final_amount'],
-                            ]);
+                        if ($firstPoItemId === null) {
+                            $firstPoItemId = $newPoItem->id;
                         }
 
                         if (!empty($itemData['item_name_override'])) {
@@ -522,6 +539,19 @@ class PurchaseOrderController extends Controller
                                 }
                             }
                         }
+                    }
+
+                    // Catat rincian pembulatan ke tabel terpisah `po_roundings` (terkait item #1 PO vendor ini)
+                    if ($roundResult['rounding_mode'] !== 'none') {
+                        PoRounding::create([
+                            'purchase_order_id'      => $po->id,
+                            'purchase_order_item_id' => $firstPoItemId,
+                            'rounding_mode'          => $roundResult['rounding_mode'],
+                            'step_value'             => $roundResult['step_value'],
+                            'raw_amount'             => $roundResult['raw_amount'],
+                            'rounding_amount'        => $roundResult['rounding_amount'],
+                            'rounded_amount'         => $roundResult['final_amount'],
+                        ]);
                     }
 
                     $customWorkflowId = $request->input('custom_workflow_id');
@@ -722,8 +752,7 @@ class PurchaseOrderController extends Controller
                 $poSubtotalGross     = 0;
                 $poTotalItemDiscount = 0;
                 $poTotalTax          = 0;
-                $poRoundingDiff      = 0.0;
-                $lineIndex           = 0;
+                $firstPoItemId       = null;
                 $safePoNumber        = str_replace(['/', '\\'], '-', $po->po_number);
                 $storagePath         = (DB::table('system_settings')->where('setting_key', 'path_po_attachment')->value('setting_value') ?: 'attachments/purchase_orders') . '/' . $safePoNumber;
 
@@ -749,13 +778,6 @@ class PurchaseOrderController extends Controller
                         $taxVal  = (float) ($itemData['tax_value'] ?? 0);
                         $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * ($taxVal / 100)) : $taxVal;
-
-                        // Pembulatan HANYA untuk baris pertama yang aktif ($lineIndex === 0)
-                        $rawLineTotal = round($dpp + $taxAmt, 2);
-                        $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
-                        if ($roundDetail) {
-                            $poRoundingDiff += $roundDetail['rounding_amount'];
-                        }
 
                         $files = $request->file("po_items.{$itemId}.attachments");
                         if (!empty($files)) {
@@ -806,23 +828,13 @@ class PurchaseOrderController extends Controller
                             'tax_amount'      => $taxAmt,
                         ]);
 
-                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
-                            PoRounding::create([
-                                'purchase_order_id'      => $po->id,
-                                'purchase_order_item_id' => $poItem->id,
-                                'rounding_mode'          => $roundDetail['rounding_mode'],
-                                'step_value'             => $roundDetail['step_value'],
-                                'raw_amount'             => $roundDetail['raw_amount'],
-                                'rounding_amount'        => $roundDetail['rounding_amount'],
-                                'rounded_amount'         => $roundDetail['final_amount'],
-                            ]);
+                        if ($firstPoItemId === null) {
+                            $firstPoItemId = $poItem->id;
                         }
 
                         if (!empty($itemData['item_name_override'])) {
                             \App\Models\ItemAlias::recordAlias($poItem->item_id, $itemData['item_name_override'], 'PO');
                         }
-
-                        $lineIndex++;
                     }
                 }
 
@@ -843,13 +855,6 @@ class PurchaseOrderController extends Controller
                         $taxVal  = (float) ($newItemData['tax_value'] ?? 0);
                         $taxType = strtoupper($newItemData['tax_type'] ?? 'FIXED');
                         $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * ($taxVal / 100)) : $taxVal;
-
-                        // Jika seluruh item lama dihapus sehingga item baru menjadi baris ke-1 ($lineIndex === 0)
-                        $rawLineTotal = round($dpp + $taxAmt, 2);
-                        $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
-                        if ($roundDetail) {
-                            $poRoundingDiff += $roundDetail['rounding_amount'];
-                        }
 
                         $poSubtotalGross     += $gross;
                         $poTotalItemDiscount += $discAmt;
@@ -880,23 +885,13 @@ class PurchaseOrderController extends Controller
                             'tax_amount'        => $taxAmt,
                         ]);
 
-                        if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
-                            PoRounding::create([
-                                'purchase_order_id'      => $po->id,
-                                'purchase_order_item_id' => $createdNewPoItem->id,
-                                'rounding_mode'          => $roundDetail['rounding_mode'],
-                                'step_value'             => $roundDetail['step_value'],
-                                'raw_amount'             => $roundDetail['raw_amount'],
-                                'rounding_amount'        => $roundDetail['rounding_amount'],
-                                'rounded_amount'         => $roundDetail['final_amount'],
-                            ]);
+                        if ($firstPoItemId === null) {
+                            $firstPoItemId = $createdNewPoItem->id;
                         }
 
                         if (!empty($newItemData['item_name_override'])) {
                             \App\Models\ItemAlias::recordAlias($newItemData['item_id'], $newItemData['item_name_override'], 'PO');
                         }
-
-                        $lineIndex++;
                     }
                 }
 
@@ -963,7 +958,20 @@ class PurchaseOrderController extends Controller
 
                 $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                 $totalAllTaxes     = $poTotalTax + $poGlobalTax;
-                $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
+                $rawPoGrandTotal   = max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal);
+                $roundResult       = $this->computePoRounding($rawPoGrandTotal, $roundingMode);
+
+                if ($roundResult['rounding_mode'] !== 'none') {
+                    PoRounding::create([
+                        'purchase_order_id'      => $po->id,
+                        'purchase_order_item_id' => $firstPoItemId,
+                        'rounding_mode'          => $roundResult['rounding_mode'],
+                        'step_value'             => $roundResult['step_value'],
+                        'raw_amount'             => $roundResult['raw_amount'],
+                        'rounding_amount'        => $roundResult['rounding_amount'],
+                        'rounded_amount'         => $roundResult['final_amount'],
+                    ]);
+                }
 
                 // 6. Update header PO
                 $updatePayload = [
@@ -983,7 +991,7 @@ class PurchaseOrderController extends Controller
                     'discount_total'        => $totalAllDiscounts,
                     'tax_total'             => $totalAllTaxes,
                     'charge_total'          => $poChargeTotal,
-                    'grand_total'           => $poGrandTotal,
+                    'grand_total'           => $roundResult['final_amount'],
                     'invoice_number'        => $request->invoice_number,
                     'account_number'        => $request->account_number,
                 ];
@@ -1825,8 +1833,6 @@ class PurchaseOrderController extends Controller
                 $poTotalItemDiscount = 0;
                 $poTotalTaxItem      = 0;
                 $processedLineItems  = [];
-                $lineIndex           = 0;
-                $poRoundingDiff      = 0.0;
 
                 foreach ($request->po_items as $index => $itemData) {
                     $qty   = (float) ($itemData['qty'] ?? 0);
@@ -1842,13 +1848,6 @@ class PurchaseOrderController extends Controller
                     $taxVal  = (float) ($itemData['tax_value'] ?? 0);
                     $taxType = strtoupper($itemData['tax_type'] ?? 'FIXED');
                     $taxAmt  = ($taxType === 'PERCENT') ? ($dpp * $taxVal / 100) : $taxVal;
-
-                    // Pembulatan HANYA untuk baris item pertama ($lineIndex === 0)
-                    $rawLineTotal = round($dpp + $taxAmt, 2);
-                    $roundDetail  = RoundingService::calculateForLine($lineIndex, $rawLineTotal, $roundingMode);
-                    if ($roundDetail) {
-                        $poRoundingDiff += $roundDetail['rounding_amount'];
-                    }
 
                     $poSubtotalGross     += $gross;
                     $poTotalItemDiscount += $discAmt;
@@ -1866,10 +1865,7 @@ class PurchaseOrderController extends Controller
                         'discType'      => $discType,
                         'discVal'       => $discVal,
                         'originalIndex' => $index,
-                        'roundDetail'   => $roundDetail,
                     ];
-
-                    $lineIndex++;
                 }
 
                 if (empty($processedLineItems)) throw new \Exception('Minimal harus ada 1 barang yang valid (Kuantitas > 0).');
@@ -1907,7 +1903,8 @@ class PurchaseOrderController extends Controller
 
                 $totalAllDiscounts = $poTotalItemDiscount + $poGlobalDiscount;
                 $totalAllTaxes     = $poTotalTaxItem + $poGlobalTax;
-                $poGrandTotal      = round(max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal + $poRoundingDiff), 2);
+                $rawPoGrandTotal   = max(0, $dppAfterGlobalDisc + $totalAllTaxes + $poChargeTotal - $poExtraDiscountTotal);
+                $roundResult       = $this->computePoRounding($rawPoGrandTotal, $roundingMode);
 
                 $poPayload = [
                     'po_number'             => $newPoNumber,
@@ -1931,7 +1928,7 @@ class PurchaseOrderController extends Controller
                     'discount_total'        => $totalAllDiscounts,
                     'tax_total'             => $totalAllTaxes,
                     'charge_total'          => $poChargeTotal,
-                    'grand_total'           => $poGrandTotal,
+                    'grand_total'           => $roundResult['final_amount'],
                     'invoice_number'        => $request->invoice_number,
                     'account_number'        => $request->account_number,
                 ];
@@ -1975,6 +1972,8 @@ class PurchaseOrderController extends Controller
                     }
                 }
 
+                $firstPoItemId = null;
+
                 foreach ($processedLineItems as $line) {
                     $itemData   = $line['itemData'];
                     $masterItem = \App\Models\Item::find($itemData['item_id']);
@@ -2007,18 +2006,8 @@ class PurchaseOrderController extends Controller
                         'subtotal'                 => $line['dpp'],
                     ]);
 
-                    // Catat rincian pembulatan ke tabel terpisah `po_roundings`
-                    $roundDetail = $line['roundDetail'] ?? null;
-                    if ($roundDetail && $roundDetail['rounding_mode'] !== 'none') {
-                        PoRounding::create([
-                            'purchase_order_id'      => $po->id,
-                            'purchase_order_item_id' => $newPoItem->id,
-                            'rounding_mode'          => $roundDetail['rounding_mode'],
-                            'step_value'             => $roundDetail['step_value'],
-                            'raw_amount'             => $roundDetail['raw_amount'],
-                            'rounding_amount'        => $roundDetail['rounding_amount'],
-                            'rounded_amount'         => $roundDetail['final_amount'],
-                        ]);
+                    if ($firstPoItemId === null) {
+                        $firstPoItemId = $newPoItem->id;
                     }
 
                     if (!empty($itemData['item_name_override'])) {
@@ -2040,6 +2029,19 @@ class PurchaseOrderController extends Controller
                             }
                         }
                     }
+                }
+
+                // Catat rincian pembulatan ke tabel terpisah `po_roundings` (terkait item #1 PO)
+                if ($roundResult['rounding_mode'] !== 'none') {
+                    PoRounding::create([
+                        'purchase_order_id'      => $po->id,
+                        'purchase_order_item_id' => $firstPoItemId,
+                        'rounding_mode'          => $roundResult['rounding_mode'],
+                        'step_value'             => $roundResult['step_value'],
+                        'raw_amount'             => $roundResult['raw_amount'],
+                        'rounding_amount'        => $roundResult['rounding_amount'],
+                        'rounded_amount'         => $roundResult['final_amount'],
+                    ]);
                 }
 
                 $this->logHistory($po->id, 'CREATED', "Direct PO (Tanpa PR) berhasil dibuat.");

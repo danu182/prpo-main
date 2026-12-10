@@ -627,7 +627,7 @@
     }
 
     // ==========================================
-    // LOGIKA PERHITUNGAN (PEMBULATAN HANYA ITEM PERTAMA)
+    // LOGIKA PERHITUNGAN (MEMBULATKAN KESELURUHAN PO TERMASUK PAJAK/DISKON GLOBAL)
     // ==========================================
     function calculateRow(el) {
         let row = el.closest('.item-row');
@@ -658,22 +658,14 @@
         let totalGross = 0;
         let totalItemDisc = 0;
         let totalTaxItem = 0;
-        let firstItemRoundingDiff = 0;
         const roundingMode = document.getElementById('rounding_mode')?.value || 'none';
 
-        document.querySelectorAll('.item-row').forEach((row, index) => {
+        document.querySelectorAll('.item-row').forEach((row) => {
             let qty = parseFloat(row.querySelector('.qty-input').value) || 0;
             let price = parseFloat(row.querySelector('.price-input').value) || 0;
             let gross = qty * price;
             let itemDisc = parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
             let itemTax = parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
-            let dppLine = gross - itemDisc;
-            let rawLineNet = Math.round((dppLine + itemTax) * 100) / 100;
-
-            if (index === 0) {
-                let roundedLineNet = applyRounding(rawLineNet, roundingMode);
-                firstItemRoundingDiff = Math.round((roundedLineNet - rawLineNet) * 100) / 100;
-            }
 
             totalGross += gross;
             totalItemDisc += itemDisc;
@@ -696,8 +688,9 @@
         let globalTaxVal = parseFloat(document.getElementById('globalTaxValue').value) || 0;
         let globalTaxAmt = (globalTaxType === 'PERCENT') ? (dppAfterGlobal * globalTaxVal / 100) : globalTaxVal;
 
-        let rawGrandTotal = Math.max(0, dppAfterGlobal + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc);
-        let grandTotal = Math.max(0, rawGrandTotal + firstItemRoundingDiff);
+        let rawGrandTotal = Math.round(Math.max(0, dppAfterGlobal + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc) * 100) / 100;
+        let grandTotal = rawGrandTotal > 0 ? Math.max(0, applyRounding(rawGrandTotal, roundingMode)) : 0;
+        let roundingDiff = Math.round((grandTotal - rawGrandTotal) * 100) / 100;
 
         document.getElementById('lblSubtotal').innerText = formatCurrency(totalGross);
         document.getElementById('lblTotalItemDisc').innerText = "-" + formatCurrency(totalItemDisc);
@@ -708,8 +701,8 @@
         document.getElementById('lblExtraDisc').innerText = "-" + formatCurrency(totalExtraDisc);
         document.getElementById('lblRawTotal').innerText = formatCurrency(rawGrandTotal);
 
-        const diffPrefix = firstItemRoundingDiff > 0 ? '+' : '';
-        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(firstItemRoundingDiff);
+        const diffPrefix = roundingDiff > 0 ? '+' : '';
+        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(roundingDiff);
         document.getElementById('lblGrandTotal').innerText = formatCurrency(grandTotal);
     }
 

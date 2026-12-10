@@ -1036,8 +1036,7 @@
         let totalItemDisc = 0;
         let totalTaxItem = 0;
         let vendorDpp = {};
-        let seenVendorsForRounding = new Set();
-        let totalRoundingDiff = 0;
+        let vendorTaxItem = {};
         const roundingMode = document.getElementById('rounding_mode')?.value || 'none';
 
         document.querySelectorAll('.item-row').forEach(row => {
@@ -1050,53 +1049,118 @@
                 let discAmt = parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
                 let taxAmt = parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
                 let dppRow = gross - discAmt;
-                let rawLineNet = Math.round((dppRow + taxAmt) * 100) / 100;
-
-                // Pembulatan hanya berlaku untuk baris item pertama per PO Vendor
-                if (!seenVendorsForRounding.has(vId)) {
-                    seenVendorsForRounding.add(vId);
-                    let roundedLineNet = applyRounding(rawLineNet, roundingMode);
-                    totalRoundingDiff = Math.round((totalRoundingDiff + (roundedLineNet - rawLineNet)) * 100) / 100;
-                }
 
                 totalGross += gross;
                 totalItemDisc += discAmt;
                 totalTaxItem += taxAmt;
 
-                if (!vendorDpp[vId]) vendorDpp[vId] = 0;
+                if (!vendorDpp[vId]) {
+                    vendorDpp[vId] = 0;
+                    vendorTaxItem[vId] = 0;
+                }
                 vendorDpp[vId] += dppRow;
+                vendorTaxItem[vId] += taxAmt;
             }
         });
-
-        let totalCharges = 0;
-        document.querySelectorAll('.charge-input').forEach(i => totalCharges += parseFloat(i.value) || 0);
-        let totalExtraDisc = 0;
-        document.querySelectorAll('.extradisc-input').forEach(i => totalExtraDisc += parseFloat(i.value) || 0);
 
         let totalDpp = totalGross - totalItemDisc;
 
         let globalDiscAmt = 0;
+        let vendorGlobalDisc = {};
         document.querySelectorAll('.global-disc-row').forEach(row => {
             let vId = row.querySelector('select[name$="[vendor_id]"]').value;
             let type = row.querySelector('select[name$="[type]"]').value;
             let val = parseFloat(row.querySelector('.global-disc-val').value) || 0;
-            let targetDpp = (vId === 'ALL') ? totalDpp : (vendorDpp[vId] || 0);
-            globalDiscAmt += (type === 'PERCENT') ? (targetDpp * val / 100) : val;
+            if (vId === 'ALL') {
+                Object.keys(vendorDpp).forEach(k => {
+                    let amt = (type === 'PERCENT') ? (vendorDpp[k] * val / 100) : val;
+                    vendorGlobalDisc[k] = (vendorGlobalDisc[k] || 0) + amt;
+                    globalDiscAmt += amt;
+                });
+            } else {
+                let targetDpp = vendorDpp[vId] || 0;
+                let amt = (type === 'PERCENT') ? (targetDpp * val / 100) : val;
+                vendorGlobalDisc[vId] = (vendorGlobalDisc[vId] || 0) + amt;
+                globalDiscAmt += amt;
+            }
         });
 
         let dppAfterGlobalDisc = totalDpp - globalDiscAmt;
 
         let globalTaxAmt = 0;
+        let vendorGlobalTax = {};
         document.querySelectorAll('.global-tax-row').forEach(row => {
             let vId = row.querySelector('select[name$="[vendor_id]"]').value;
             let type = row.querySelector('.tax-type-select').value;
             let val = parseFloat(row.querySelector('.global-tax-val').value) || 0;
-            let targetDpp = (vId === 'ALL') ? dppAfterGlobalDisc : ((vendorDpp[vId] || 0) * (1 - (globalDiscAmt / totalDpp || 0)));
-            globalTaxAmt += (type === 'PERCENT') ? (targetDpp * val / 100) : val;
+            if (vId === 'ALL') {
+                Object.keys(vendorDpp).forEach(k => {
+                    let dppAfter = vendorDpp[k] - (vendorGlobalDisc[k] || 0);
+                    let amt = (type === 'PERCENT') ? (dppAfter * val / 100) : val;
+                    vendorGlobalTax[k] = (vendorGlobalTax[k] || 0) + amt;
+                    globalTaxAmt += amt;
+                });
+            } else {
+                let dppAfter = (vendorDpp[vId] || 0) - (vendorGlobalDisc[vId] || 0);
+                let amt = (type === 'PERCENT') ? (dppAfter * val / 100) : val;
+                vendorGlobalTax[vId] = (vendorGlobalTax[vId] || 0) + amt;
+                globalTaxAmt += amt;
+            }
         });
 
-        let rawGrandTotal = Math.max(0, dppAfterGlobalDisc + totalTaxItem + globalTaxAmt + totalCharges - totalExtraDisc);
-        let grandTotal = Math.max(0, rawGrandTotal + totalRoundingDiff);
+        let totalCharges = 0;
+        let vendorCharges = {};
+        document.querySelectorAll('.charge-row').forEach(row => {
+            let vId = row.querySelector('select[name$="[vendor_id]"]')?.value || 'ALL';
+            let amt = parseFloat(row.querySelector('.charge-input')?.value) || 0;
+            if (!amt) return;
+            if (vId === 'ALL') {
+                Object.keys(vendorDpp).forEach(k => {
+                    vendorCharges[k] = (vendorCharges[k] || 0) + amt;
+                    totalCharges += amt;
+                });
+            } else {
+                vendorCharges[vId] = (vendorCharges[vId] || 0) + amt;
+                totalCharges += amt;
+            }
+        });
+
+        let totalExtraDisc = 0;
+        let vendorExtraDisc = {};
+        document.querySelectorAll('.extradisc-row').forEach(row => {
+            let vId = row.querySelector('select[name$="[vendor_id]"]')?.value || 'ALL';
+            let amt = parseFloat(row.querySelector('.extradisc-input')?.value) || 0;
+            if (!amt) return;
+            if (vId === 'ALL') {
+                Object.keys(vendorDpp).forEach(k => {
+                    vendorExtraDisc[k] = (vendorExtraDisc[k] || 0) + amt;
+                    totalExtraDisc += amt;
+                });
+            } else {
+                vendorExtraDisc[vId] = (vendorExtraDisc[vId] || 0) + amt;
+                totalExtraDisc += amt;
+            }
+        });
+
+        // Hitung pembulatan per PO Vendor (sinkron dengan PurchaseOrderController::storeFromPr)
+        let rawGrandTotal = 0;
+        let grandTotal = 0;
+        Object.keys(vendorDpp).forEach(vId => {
+            let vDppAfterDisc = vendorDpp[vId] - (vendorGlobalDisc[vId] || 0);
+            let vTaxTotal     = (vendorTaxItem[vId] || 0) + (vendorGlobalTax[vId] || 0);
+            let vCharge       = vendorCharges[vId] || 0;
+            let vExtraDisc    = vendorExtraDisc[vId] || 0;
+
+            let vRawTotal     = Math.round(Math.max(0, vDppAfterDisc + vTaxTotal + vCharge - vExtraDisc) * 100) / 100;
+            let vRoundedTotal = vRawTotal > 0 ? Math.max(0, applyRounding(vRawTotal, roundingMode)) : 0;
+
+            rawGrandTotal += vRawTotal;
+            grandTotal    += vRoundedTotal;
+        });
+
+        rawGrandTotal = Math.round(rawGrandTotal * 100) / 100;
+        grandTotal    = Math.round(grandTotal * 100) / 100;
+        let totalRoundingDiff = Math.round((grandTotal - rawGrandTotal) * 100) / 100;
 
         document.getElementById('lblSubtotal').innerText = formatCurrency(totalGross);
         document.getElementById('lblTotalItemDisc').innerText = "-" + formatCurrency(totalItemDisc);
