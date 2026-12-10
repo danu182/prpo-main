@@ -22,23 +22,58 @@
 </style>
 @endpush
 
+
 @section('content')
 @php
-    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    // 1. Baca semua baris konfigurasi pembulatan dari tabel system_settings
     $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
-        ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+        ->where('setting_key', 'like', '%rounding%')
         ->pluck('setting_value', 'setting_key');
 
-    $rConfig = $roundingConfig ?? [
-        'default_mode' => $rSettings['rounding_default_mode'] ?? 'none',
-        'up_step'      => max(0.01, (float) ($rSettings['rounding_up_step'] ?? 1)),
-        'down_step'    => max(0.01, (float) ($rSettings['rounding_down_step'] ?? 1)),
+    // 2. Periksa semua kemungkinan key dari RoundingService::getConfig() dan system_settings
+    $serviceCfg = $roundingConfig ?? \App\Services\RoundingService::getConfig();
+    $rawDefault = $serviceCfg['mode']
+        ?? $serviceCfg['default_mode']
+        ?? $serviceCfg['rounding_mode']
+        ?? $serviceCfg['default']
+        ?? ($rSettings['rounding_default_mode']
+            ?? $rSettings['rounding_mode']
+            ?? $rSettings['default_rounding_mode']
+            ?? 'none');
+
+    $defaultMode = strtolower(trim((string) $rawDefault));
+
+    // Normalisasi nilai agar tetap terbaca baik tersimpan dalam bahasa Inggris maupun Indonesia
+    $modeMap = [
+        'nearest'  => 'nearest',
+        'terdekat' => 'nearest',
+        'round'    => 'nearest',
+        'up'       => 'up',
+        'ceil'     => 'up',
+        'ke atas'  => 'up',
+        'down'     => 'down',
+        'floor'    => 'down',
+        'ke bawah' => 'down',
+        'none'     => 'none',
+        'murni'    => 'none',
+        ''         => 'none',
+    ];
+    $normalizedMode = $modeMap[$defaultMode] ?? 'none';
+
+    $upStepVal   = (float) ($serviceCfg['up_step'] ?? $serviceCfg['step_up'] ?? $serviceCfg['step'] ?? $rSettings['rounding_up_step'] ?? $rSettings['rounding_step'] ?? 1);
+    $downStepVal = (float) ($serviceCfg['down_step'] ?? $serviceCfg['step_down'] ?? $serviceCfg['step'] ?? $rSettings['rounding_down_step'] ?? $rSettings['rounding_step'] ?? 1);
+
+    $rConfig = [
+        'default_mode' => $normalizedMode,
+        'up_step'      => max(0.01, $upStepVal),
+        'down_step'    => max(0.01, $downStepVal),
     ];
 
-    $activeRoundingMode = old('rounding_mode', $rConfig['default_mode']);
+    $activeRoundingMode = strtolower(trim((string) old('rounding_mode', $rConfig['default_mode'])));
     $upStepFormatted    = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
     $downStepFormatted  = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
 @endphp
+
 
 <form action="{{ route('po.store_from_pr', $pr->pr_number) }}" method="POST" id="poForm" enctype="multipart/form-data" novalidate>
     @csrf

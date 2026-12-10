@@ -34,15 +34,31 @@ use Webklex\PDFMerger\Facades\PDFMergerFacade as PDFMerger;
 class PurchaseOrderController extends Controller
 {
     /**
+     * Helper internal untuk mengambil mode default pembulatan dari RoundingService / system_settings.
+     */
+    private function resolveDefaultRoundingMode(): string
+    {
+        $config  = RoundingService::getConfig();
+        $rawMode = $config['mode']
+            ?? $config['default_mode']
+            ?? DB::table('system_settings')->where('setting_key', 'rounding_default_mode')->value('setting_value')
+            ?? 'none';
+
+        $normalized = strtolower(trim((string) $rawMode));
+        return in_array($normalized, ['none', 'up', 'down', 'nearest'], true) ? $normalized : 'none';
+    }
+
+    /**
      * Helper internal untuk menghitung pembulatan keseluruhan PO (termasuk Pajak/Diskon Global & Charges)
      * dan tetap mengaitkannya ke baris item pertama untuk audit di po_roundings.
      */
-    private function computePoRounding(float $rawGrandTotal, string $roundingMode): array
+    private function computePoRounding(float $rawGrandTotal, ?string $roundingMode): array
     {
-        $config   = RoundingService::getConfig();
-        $mode     = in_array($roundingMode, ['none', 'up', 'down', 'nearest'], true)
-            ? $roundingMode
-            : ($config['default_mode'] ?? 'none');
+        $config      = RoundingService::getConfig();
+        $defaultMode = $this->resolveDefaultRoundingMode();
+        $inputMode   = strtolower(trim((string) $roundingMode));
+        $mode        = in_array($inputMode, ['none', 'up', 'down', 'nearest'], true) ? $inputMode : $defaultMode;
+
         $step     = $mode === 'down' ? (float) ($config['down_step'] ?? 1) : (float) ($config['up_step'] ?? 1);
         $rawClean = round(max(0, $rawGrandTotal), 2);
 
@@ -123,8 +139,7 @@ class PurchaseOrderController extends Controller
             $statusDraft     = \App\Models\Status::where('type', 'PO')->whereIn('slug', ['draft', 'pending_approval'])->first();
             $shippingAddress = $request->shipping_address ?: (\App\Models\Company::find($request->bill_to_company_id)->address ?? '-');
 
-            $roundingConfig = RoundingService::getConfig();
-            $roundingMode   = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
+            $roundingMode = $request->input('rounding_mode') ?: $this->resolveDefaultRoundingMode();
 
             $poPayload = [
                 'po_number'           => $poNumber,
@@ -306,8 +321,7 @@ class PurchaseOrderController extends Controller
                 }
 
                 $paymentTermName = \App\Models\PaymentTerm::find($request->payment_term_id)->name ?? null;
-                $roundingConfig  = RoundingService::getConfig();
-                $roundingMode    = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
+                $roundingMode    = $request->input('rounding_mode') ?: $this->resolveDefaultRoundingMode();
                 $prItemIdsToHeal = [];
 
                 foreach ($itemsByVendor as $vendorId => $items) {
@@ -742,9 +756,8 @@ class PurchaseOrderController extends Controller
                     throw new \Exception('Gagal: PO ini sudah tidak dapat diedit karena statusnya ' . optional($po->status)->name);
                 }
 
-                $roundingConfig = RoundingService::getConfig();
-                $existingMode   = optional($po->rounding)->rounding_mode ?? ($po->rounding_mode ?? $roundingConfig['default_mode']);
-                $roundingMode   = $request->input('rounding_mode') ?: $existingMode;
+                $existingMode = optional($po->rounding)->rounding_mode ?? ($po->rounding_mode ?? $this->resolveDefaultRoundingMode());
+                $roundingMode = $request->input('rounding_mode') ?: $existingMode;
 
                 // Bersihkan log pembulatan lama sebelum menghitung ulang
                 PoRounding::where('purchase_order_id', $po->id)->delete();
@@ -1826,8 +1839,7 @@ class PurchaseOrderController extends Controller
                 $newPoNumber     = \App\Services\DocumentNumberService::po($request->billing_company_id, $request->po_date);
                 $storagePath     = (DB::table('system_settings')->where('setting_key', 'path_po_attachment')->value('setting_value') ?: 'attachments/purchase_orders') . '/' . str_replace(['/', '\\'], '-', $newPoNumber);
                 $paymentTermName = \App\Models\PaymentTerm::find($request->payment_term_id)->name ?? null;
-                $roundingConfig  = RoundingService::getConfig();
-                $roundingMode    = $request->input('rounding_mode') ?: $roundingConfig['default_mode'];
+                $roundingMode    = $request->input('rounding_mode') ?: $this->resolveDefaultRoundingMode();
 
                 $poSubtotalGross     = 0;
                 $poTotalItemDiscount = 0;

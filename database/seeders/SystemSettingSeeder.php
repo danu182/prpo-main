@@ -74,8 +74,9 @@ class SystemSettingSeeder extends Seeder
                 'setting_value' => 'attachments/asset_manual',
                 'description'   => 'Folder penyimpanan lampiran Registrasi Aset Manual (Hibah)'
             ],
+
             // ==========================================
-            // MODUL stok opname
+            // MODUL STOK OPNAME
             // ==========================================
             [
                 'setting_key'   => 'path_stock_opnames',
@@ -83,21 +84,39 @@ class SystemSettingSeeder extends Seeder
                 'description'   => 'Folder penyimpanan lampiran stok opname'
             ],
 
-
-             // ==========================================
-            // MODUL users
+            // ==========================================
+            // MODUL USERS
             // ==========================================
             [
                 'setting_key'   => 'path_user_profile',
                 'setting_value' => 'users',
                 'description'   => 'Folder penyimpanan lampiran foto profile dan tanda tanagan users'
             ],
+
+            // ==========================================
+            // KONFIGURASI PEMBULATAN (ROUNDING)
+            // ==========================================
+            [
+                'setting_key'   => 'rounding_default_mode',
+                'setting_value' => 'nearest',
+                'description'   => 'Mode default pembulatan nominal (none, up, down, nearest)'
+            ],
+            [
+                'setting_key'   => 'rounding_down_step',
+                'setting_value' => '1',
+                'description'   => 'Kelipatan langkah pembulatan ke bawah'
+            ],
+            [
+                'setting_key'   => 'rounding_up_step',
+                'setting_value' => '1',
+                'description'   => 'Kelipatan langkah pembulatan ke atas dan terdekat'
+            ],
         ];
 
         foreach ($settings as $data) {
             SystemSetting::updateOrCreate(
-                ['setting_key' => $data['setting_key']], // Cari berdasarkan key ini
-                $data                                    // Update atau Create dengan data ini
+                ['setting_key' => $data['setting_key']],
+                $data
             );
         }
     }

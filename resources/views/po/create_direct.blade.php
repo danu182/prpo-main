@@ -20,6 +20,7 @@
 </style>
 @endpush
 
+
 @section('content')
 @php
     $itemAliasesMap = [];
@@ -29,18 +30,47 @@
         }
     }
 
-    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    // Paksa baca segar (fresh = true) agar tidak tertahan static cache
+    \App\Services\RoundingService::clearCache();
+    $serviceCfg = \App\Services\RoundingService::getConfig(true);
+
+    // Fallback baca semua kemungkinan key rounding di system_settings
     $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
-        ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
+        ->where('setting_key', 'like', '%rounding%')
         ->pluck('setting_value', 'setting_key');
 
-    $rConfig = $roundingConfig ?? [
-        'default_mode' => $rSettings['rounding_default_mode'] ?? 'none',
-        'up_step'      => max(0.01, (float) ($rSettings['rounding_up_step'] ?? 1)),
-        'down_step'    => max(0.01, (float) ($rSettings['rounding_down_step'] ?? 1)),
+    $rawDefault = ($serviceCfg['default_mode'] !== 'none' ? $serviceCfg['default_mode'] : null)
+        ?? $rSettings['rounding_default_mode']
+        ?? $rSettings['rounding_mode']
+        ?? $rSettings['opex_rounding_mode']
+        ?? $serviceCfg['default_mode']
+        ?? 'none';
+
+    $defaultMode = strtolower(trim((string) $rawDefault));
+
+    $modeMap = [
+        'nearest'  => 'nearest',
+        'terdekat' => 'nearest',
+        'round'    => 'nearest',
+        'up'       => 'up',
+        'ceil'     => 'up',
+        'ke atas'  => 'up',
+        'down'     => 'down',
+        'floor'    => 'down',
+        'ke bawah' => 'down',
+        'none'     => 'none',
+        'murni'    => 'none',
+        ''         => 'none',
+    ];
+    $normalizedMode = $modeMap[$defaultMode] ?? 'none';
+
+    $rConfig = [
+        'default_mode' => $normalizedMode,
+        'up_step'      => max(0.01, (float) ($serviceCfg['up_step'] ?? 1)),
+        'down_step'    => max(0.01, (float) ($serviceCfg['down_step'] ?? 1)),
     ];
 
-    $activeRoundingMode = old('rounding_mode', $rConfig['default_mode']);
+    $activeRoundingMode = strtolower(trim((string) old('rounding_mode', $rConfig['default_mode'])));
     $upStepFormatted    = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
     $downStepFormatted  = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
 @endphp

@@ -53,7 +53,7 @@
     ];
 
     $savedPoRoundingMode = optional($po->rounding)->rounding_mode ?? ($po->rounding_mode ?? $rConfig['default_mode']);
-    $activeRoundingMode  = old('rounding_mode', $savedPoRoundingMode);
+    $activeRoundingMode  = strtolower(trim((string) old('rounding_mode', $savedPoRoundingMode)));
     $upStepFormatted     = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
     $downStepFormatted   = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
 @endphp
