@@ -209,9 +209,12 @@ class BillRequestController extends Controller
             return in_array(optional($b->status)->slug, ['approved', 'partial', 'pending']);
         });
 
-        $overdueBills = $allFilteredBills->filter(function ($b) {
+        $todayStart = now()->startOfDay();
+        $overdueBills = $allFilteredBills->filter(function ($b) use ($todayStart) {
             $slug = optional($b->status)->slug;
-            return $b->due_date && \Carbon\Carbon::parse($b->due_date)->isPast() && !in_array($slug, ['paid', 'rejected', 'cancelled']);
+            return $b->due_date
+                && \Carbon\Carbon::parse($b->due_date)->startOfDay()->lt($todayStart)
+                && !in_array($slug, ['paid', 'rejected', 'cancelled']);
         });
 
         $summary = [

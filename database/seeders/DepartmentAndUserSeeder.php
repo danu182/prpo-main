@@ -64,7 +64,7 @@ class DepartmentAndUserSeeder extends Seeder
         $deptData = [
             // Departemen Utama dari Excel HR terbaru
             ['name' => 'HR & GA',                     'code' => 'HR'],
-            ['name' => 'IT & WEB',                    'code' => 'IT'],
+            ['name' => 'IT',                          'code' => 'IT'],
             ['name' => 'ACCOUNTING',                  'code' => 'ACC'],
             ['name' => 'EDITORIAL',                   'code' => 'ED'],
             ['name' => 'MARKETING',                   'code' => 'MA'],
@@ -146,7 +146,7 @@ class DepartmentAndUserSeeder extends Seeder
             ['227',  '1605230449', 'James Jia Chang Louie',              'EDITORIAL',                   '-',                          'Manager',           'NORMAL 2'],
             ['25',   '1008161163', 'Muhamad Ridwan',                     'ACCOUNTING',                  '-',                          'Manager',           'NORMAL 2'],
             ['256',  '1708077476', 'Riga Adithya Ramadhan',              'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
-            ['258',  '1709180478', 'Imam Subahtiar',                     'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['258',  '1709180478', 'Imam Subahtiar',                     'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['26',   '1011013165', 'Dwi Hartanto',                       'SALES',                       '-',                          'Senior Manager',    'NORMAL 2'],
             ['290',  '1805025504', 'Dikri Ilhami',                       'HR & GA',                     '-',                          'Non-Staff',         'NORMAL 2'],
             ['293',  '1809030293', 'Aditya Wisnu Yaniarso',              'PHOTOGRAPHER & VIDEOGRAPHER', '-',                          'Staff',             'NORMAL 2'],
@@ -154,7 +154,7 @@ class DepartmentAndUserSeeder extends Seeder
             ['309',  '1902187524', 'Anindya Rizky Devy',                 'EDITORIAL',                   '-',                          'Staff',             'NORMAL 2'],
             ['319',  '1906101532', 'Irfana Thahirah Putri',              'EDITORIAL',                   '-',                          'Staff',             'NORMAL 2'],
             ['32',   '1104253190', 'Arlen S. Adam',                      'EDITORIAL',                   'GRAPHIC DESIGNER',           'Senior Staff',      'NORMAL 2'],
-            ['351',  '2102161555', 'Geoffrey Mohammad Ihsan',            'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['351',  '2102161555', 'Geoffrey Mohammad Ihsan',            'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['355',  '2106027559', 'Hanifan',                            'HR & GA',                     '-',                          'Non-Staff',         'NORMAL 2'],
             ['360',  '2201101564', 'Agus Pramono',                       'EDITORIAL',                   'GRAPHIC DESIGNER',           'Senior Staff',      'NORMAL 2'],
             ['364',  '2203141568', 'Deswita Reghita Cahyani',            'SALES',                       '-',                          'Staff',             'NORMAL 2'],
@@ -172,16 +172,16 @@ class DepartmentAndUserSeeder extends Seeder
             ['396',  '2404160596', 'Rinawati',                           'HR & GA',                     '-',                          'Staff',             'NORMAL 2'],
             ['397',  '2404220597', 'Elfrida Chintya Puri',               'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
             ['398',  '2404220598', 'Myranda Fae',                        'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
-            ['403',  '2407010603', 'Gabriel Putra Advent',               'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['403',  '2407010603', 'Gabriel Putra Advent',               'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['404',  '2408261604', 'Rizal Kurniawan',                    'HR & GA',                     '-',                          'Staff',             'NORMAL 2'],
             ['405',  '2410010605', 'Fataya Niken Larassati',             'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
             ['409',  '2411188032', 'Dykie Madhianto Khairi',             'SALES',                       '-',                          'Assistant Manager', 'NORMAL 2'],
             ['411',  '2501030608', 'Idwan',                              'HR & GA',                     '-',                          'Non-Staff',         'NORMAL 2'],
             ['412',  '2502037609', 'Muhamad Nur Wahid',                  'HR & GA',                     '-',                          'Non-Staff',         'NORMAL 2'],
             ['413',  '2503110610', 'Budi Utomo',                         'PRODUCTION',                  '-',                          'Supervisor',        'NORMAL 2'],
-            ['414',  '2504077611', 'Guspariaman Warasi',                 'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['414',  '2504077611', 'Guspariaman Warasi',                 'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['415',  '2505138034', 'Wafiq Giotama',                      'SALES',                       '-',                          'Manager',           'NORMAL 2'],
-            ['416',  '2505191612', 'Danu Marwanto',                      'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['416',  '2505191612', 'Danu Marwanto',                      'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['418',  '2507141614', 'Sudiksha Ajit Lachman',              'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
             ['419',  '2509080615', 'Shahnaz Tsaniyah',                   'MARKETING',                   '-',                          'Staff',             'NORMAL 2'],
             ['421',  '2509098037', 'Akhmad Zahran Nurrafi',              'SALES',                       '-',                          'Manager',           'NORMAL 2'],
@@ -191,10 +191,10 @@ class DepartmentAndUserSeeder extends Seeder
             ['425',  '2512018039', 'Triyasa Panji Bagaskoro',            'MARKETING',                   '-',                          'Staff',             'NORMAL 2'],
             ['426',  '2512101619', 'Putri Lathifah',                     'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
             ['428',  '2601061621', 'Ahmad Jarkasyi',                     'HR & GA',                     '-',                          'Non-Staff',         'NORMAL 2'],
-            ['430',  '2602090623', 'Vitalis Kusumo Radityo',             'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['430',  '2602090623', 'Vitalis Kusumo Radityo',             'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['431',  '2606020624', 'Hanindhira',                         'EDITORIAL',                   '-',                          'Manager',           'NORMAL 2'],
             ['432',  '2404014029', 'Ivonunda Nurmahadita Kusuma Nindya', 'SALES',                       '-',                          'Supervisor',        'NORMAL 2'],
-            ['433',  '2608030625', 'Haikal Afifsyah',                    'IT & WEB',                    '-',                          'Staff',             'NORMAL 2'],
+            ['433',  '2608030625', 'Haikal Afifsyah',                    'IT',                          '-',                          'Staff',             'NORMAL 2'],
             ['434',  '2609011627', 'Petralea Mabelle Adila Masandhi',    'ACCOUNTING',                  '-',                          'Staff',             'NORMAL 2'],
             ['435',  '2610017628', 'Daniya Sekarning Ayu',               'EDITORIAL',                   '-',                          'Staff',             'NORMAL 2'],
             ['436',  '2610197630', 'Albert Ginting',                     'MARKETING',                   '-',                          'Assistant Manager', 'NORMAL 2'],
@@ -295,7 +295,7 @@ class DepartmentAndUserSeeder extends Seeder
             if ($deptUpper === 'ACCOUNTING') {
                 $assignedRoles[] = 'Finance';
             }
-            if (in_array($deptUpper, ['HR & GA', 'IT & WEB'])) {
+            if (in_array($deptUpper, ['HR & GA', 'IT'])) {
                 $assignedRoles[] = 'Opex & Asset';
             }
 

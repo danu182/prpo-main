@@ -5,7 +5,6 @@ namespace Database\Seeders;
 use Illuminate\Database\Seeder;
 use App\Models\ApprovalWorkflow;
 use App\Models\ApprovalWorkflowStep;
-use App\Models\Department;
 use App\Models\User;
 use Spatie\Permission\Models\Role;
 
@@ -26,8 +25,21 @@ class ApprovalWorkflowSeeder extends Seeder
         // ===================================================================
         // 2. CARI USER SPESIFIK BERDASARKAN NAMA
         // ===================================================================
-        $danu = User::where('name', 'Danu Marwanto')->first();
-        $resliana = User::where('name', 'Resliana')->first();
+        $danu     = User::where('name', 'like', '%Danu Marwanto%')->first();
+        $arie     = User::where('name', 'like', '%Arie Kusumastuti%')->first();
+        $resliana = User::where('name', 'like', '%Resliana Yosephine%')->first()
+                    ?? User::where('name', 'like', '%Resliana%')->first();
+
+        // Bersihkan matriks lama PO & OPEX yang masih memakai nama lama agar tidak dobel
+        ApprovalWorkflow::whereIn('name', [
+            'Matriks Persetujuan PO (Umum)',
+            'Matriks Persetujuan PO (Danu - Arie - Resliana)',
+            'Matriks OPEX (Umum)',
+            'Matriks OPEX (Danu - Arie - Resliana)',
+        ])->each(function ($wf) {
+            $wf->steps()->delete();
+            $wf->delete();
+        });
 
         // ===================================================================
         // 3. MATRIKS PURCHASE REQUEST (PR) -> BERLAKU SEMUA DEVISI (DANU)
@@ -35,11 +47,11 @@ class ApprovalWorkflowSeeder extends Seeder
         $workflowPR = ApprovalWorkflow::updateOrCreate(
             [
                 'document_type' => 'App\Models\PurchaseRequest',
-                'department_id' => null // Berlaku untuk semua departemen
+                'department_id' => null,
+                'name'          => 'Matriks Persetujuan PR (Umum)',
             ],
             [
-                'name'      => 'Matriks Persetujuan PR (Umum)',
-                'is_active' => true
+                'is_active' => true,
             ]
         );
         $workflowPR->steps()->delete();
@@ -47,75 +59,145 @@ class ApprovalWorkflowSeeder extends Seeder
         ApprovalWorkflowStep::create([
             'approval_workflow_id' => $workflowPR->id,
             'step_order'           => 1,
-            'role_id'              => $roleManager->id, // Formalitas Role
-            'user_id'              => $danu ? $danu->id : null, // 🔥 DIPERBAIKI: Menggunakan user_id
-            'min_amount'           => 0
+            'role_id'              => $roleManager->id,
+            'user_id'              => $danu ? $danu->id : null,
+            'min_amount'           => 0,
         ]);
 
         // ===================================================================
-        // 4. MATRIKS PURCHASE ORDER (PO) -> BERLAKU SEMUA DEVISI (DANU -> RESLIANA)
+        // 4A. MATRIKS PURCHASE ORDER (PO) - JALUR 1 (2 LAPIS)
+        //     Urutan: Danu Marwanto -> Resliana Yosephine
         // ===================================================================
-        $workflowPO = ApprovalWorkflow::updateOrCreate(
+        $workflowPO1 = ApprovalWorkflow::updateOrCreate(
             [
                 'document_type' => 'App\Models\PurchaseOrder',
-                'department_id' => null
+                'department_id' => null,
+                'name'          => 'Matriks Persetujuan PO (Danu - Resliana)',
             ],
             [
-                'name'      => 'Matriks Persetujuan PO (Umum)',
-                'is_active' => true
+                'is_active' => true,
             ]
         );
-        $workflowPO->steps()->delete();
+        $workflowPO1->steps()->delete();
 
         // Lapis 1: Danu Marwanto
         ApprovalWorkflowStep::create([
-            'approval_workflow_id' => $workflowPO->id,
+            'approval_workflow_id' => $workflowPO1->id,
             'step_order'           => 1,
             'role_id'              => $roleManager->id,
-            'user_id'              => $danu ? $danu->id : null, // 🔥 DIPERBAIKI
-            'min_amount'           => 0
+            'user_id'              => $danu ? $danu->id : null,
+            'min_amount'           => 0,
         ]);
 
-        // Lapis 2: Resliana
+        // Lapis 2: Resliana Yosephine
         ApprovalWorkflowStep::create([
-            'approval_workflow_id' => $workflowPO->id,
+            'approval_workflow_id' => $workflowPO1->id,
             'step_order'           => 2,
-            'role_id'              => $roleManager->id,
-            'user_id'              => $resliana ? $resliana->id : null, // 🔥 DIPERBAIKI
-            'min_amount'           => 0
+            'role_id'              => $roleDirektur->id,
+            'user_id'              => $resliana ? $resliana->id : null,
+            'min_amount'           => 0,
         ]);
 
         // ===================================================================
-        // 5. MATRIKS BILLS OPEX -> BERLAKU SEMUA DEVISI (DANU -> RESLIANA)
+        // 4B. MATRIKS PURCHASE ORDER (PO) - JALUR 2 (2 LAPIS)
+        //     Urutan: Arie Kusumastuti -> Resliana Yosephine
         // ===================================================================
-        $workflowOpexUmum = ApprovalWorkflow::updateOrCreate(
+        $workflowPO2 = ApprovalWorkflow::updateOrCreate(
+            [
+                'document_type' => 'App\Models\PurchaseOrder',
+                'department_id' => null,
+                'name'          => 'Matriks Persetujuan PO (Arie - Resliana)',
+            ],
+            [
+                'is_active' => true,
+            ]
+        );
+        $workflowPO2->steps()->delete();
+
+        // Lapis 1: Arie Kusumastuti
+        ApprovalWorkflowStep::create([
+            'approval_workflow_id' => $workflowPO2->id,
+            'step_order'           => 1,
+            'role_id'              => $roleManager->id,
+            'user_id'              => $arie ? $arie->id : null,
+            'min_amount'           => 0,
+        ]);
+
+        // Lapis 2: Resliana Yosephine
+        ApprovalWorkflowStep::create([
+            'approval_workflow_id' => $workflowPO2->id,
+            'step_order'           => 2,
+            'role_id'              => $roleDirektur->id,
+            'user_id'              => $resliana ? $resliana->id : null,
+            'min_amount'           => 0,
+        ]);
+
+        // ===================================================================
+        // 5A. MATRIKS BILLS OPEX - JALUR 1 (2 LAPIS)
+        //     Urutan: Danu Marwanto -> Resliana Yosephine
+        // ===================================================================
+        $workflowOpex1 = ApprovalWorkflow::updateOrCreate(
             [
                 'document_type' => 'App\Models\BillRequest',
-                'department_id' => null
+                'department_id' => null,
+                'name'          => 'Matriks OPEX (Danu - Resliana)',
             ],
             [
-                'name'      => 'Matriks OPEX (Umum)',
-                'is_active' => true
+                'is_active' => true,
             ]
         );
-        $workflowOpexUmum->steps()->delete();
+        $workflowOpex1->steps()->delete();
 
         // Lapis 1: Danu Marwanto
         ApprovalWorkflowStep::create([
-            'approval_workflow_id' => $workflowOpexUmum->id,
+            'approval_workflow_id' => $workflowOpex1->id,
             'step_order'           => 1,
             'role_id'              => $roleManager->id,
-            'user_id'              => $danu ? $danu->id : null, // 🔥 DIPERBAIKI
-            'min_amount'           => 0
+            'user_id'              => $danu ? $danu->id : null,
+            'min_amount'           => 0,
         ]);
 
-        // Lapis 2: Resliana
+        // Lapis 2: Resliana Yosephine
         ApprovalWorkflowStep::create([
-            'approval_workflow_id' => $workflowOpexUmum->id,
+            'approval_workflow_id' => $workflowOpex1->id,
             'step_order'           => 2,
+            'role_id'              => $roleDirektur->id,
+            'user_id'              => $resliana ? $resliana->id : null,
+            'min_amount'           => 0,
+        ]);
+
+        // ===================================================================
+        // 5B. MATRIKS BILLS OPEX - JALUR 2 (2 LAPIS)
+        //     Urutan: Arie Kusumastuti -> Resliana Yosephine
+        // ===================================================================
+        $workflowOpex2 = ApprovalWorkflow::updateOrCreate(
+            [
+                'document_type' => 'App\Models\BillRequest',
+                'department_id' => null,
+                'name'          => 'Matriks OPEX (Arie - Resliana)',
+            ],
+            [
+                'is_active' => true,
+            ]
+        );
+        $workflowOpex2->steps()->delete();
+
+        // Lapis 1: Arie Kusumastuti
+        ApprovalWorkflowStep::create([
+            'approval_workflow_id' => $workflowOpex2->id,
+            'step_order'           => 1,
             'role_id'              => $roleManager->id,
-            'user_id'              => $resliana ? $resliana->id : null, // 🔥 DIPERBAIKI
-            'min_amount'           => 0
+            'user_id'              => $arie ? $arie->id : null,
+            'min_amount'           => 0,
+        ]);
+
+        // Lapis 2: Resliana Yosephine
+        ApprovalWorkflowStep::create([
+            'approval_workflow_id' => $workflowOpex2->id,
+            'step_order'           => 2,
+            'role_id'              => $roleDirektur->id,
+            'user_id'              => $resliana ? $resliana->id : null,
+            'min_amount'           => 0,
         ]);
 
         // ===================================================================
@@ -131,7 +213,7 @@ class ApprovalWorkflowSeeder extends Seeder
             'approval_workflow_id' => $workflowItemImport->id,
             'step_order'           => 1,
             'role_id'              => $roleManager->id,
-            'min_amount'           => 0
+            'min_amount'           => 0,
         ]);
 
         // ===================================================================
@@ -147,20 +229,20 @@ class ApprovalWorkflowSeeder extends Seeder
             'approval_workflow_id' => $workflowAssetImport->id,
             'step_order'           => 1,
             'role_id'              => $roleManager->id,
-            'min_amount'           => 0
+            'min_amount'           => 0,
         ]);
 
         // ===================================================================
-        // 🔥 8. MATRIKS STOCK OPNAME (Penyesuaian Saldo Fisik Gudang) 🔥
+        // 8. MATRIKS STOCK OPNAME (Penyesuaian Saldo Fisik Gudang)
         // ===================================================================
         $workflowOpname = ApprovalWorkflow::updateOrCreate(
             [
                 'document_type' => 'App\Models\StockOpname',
-                'department_id' => null
+                'department_id' => null,
             ],
             [
                 'name'      => 'Matriks Persetujuan Stock Opname',
-                'is_active' => true
+                'is_active' => true,
             ]
         );
         $workflowOpname->steps()->delete();
@@ -170,7 +252,7 @@ class ApprovalWorkflowSeeder extends Seeder
             'approval_workflow_id' => $workflowOpname->id,
             'step_order'           => 1,
             'role_id'              => $roleSupervisor->id,
-            'min_amount'           => 0
+            'min_amount'           => 0,
         ]);
 
         // Lapis 2: Manager baru akan dimintai approval jika selisihnya di atas Rp 5.000.000
@@ -178,9 +260,13 @@ class ApprovalWorkflowSeeder extends Seeder
             'approval_workflow_id' => $workflowOpname->id,
             'step_order'           => 2,
             'role_id'              => $roleManager->id,
-            'min_amount'           => 5000000
+            'min_amount'           => 5000000,
         ]);
 
-        $this->command->info('✅ Mesin Matriks Persetujuan (Workflow) dengan Spesifik User berhasil di-deploy!');
+        if (!$danu)     $this->command->warn('⚠️ User "Danu Marwanto" tidak ditemukan di database.');
+        if (!$arie)     $this->command->warn('⚠️ User "Arie Kusumastuti" tidak ditemukan di database.');
+        if (!$resliana) $this->command->warn('⚠️ User "Resliana Yosephine" tidak ditemukan di database.');
+
+        $this->command->info('✅ Matriks 2 Lapis (Danu -> Resliana & Arie -> Resliana) untuk PO dan Bills OPEX berhasil di-deploy!');
     }
 }
