@@ -255,6 +255,13 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::prefix('inventory')->name('inventory.')->middleware(['can:view_inventory'])->group(function () {
+
+
+        Route::get('/dashboard', [InventoryController::class, 'dashboard'])->name('dashboard');
+
+
+        Route::get('/{item_id}/uom-aliases', [InventoryController::class, 'getItemUomAndAliases'])->name('uom_aliases');
+        
         Route::get('/', [InventoryController::class, 'index'])->name('index');
         Route::post('/adjustment', [InventoryController::class, 'storeAdjustment'])->name('adjustment');
         Route::post('/usage', [InventoryController::class, 'storeUsage'])->name('usage');
@@ -287,6 +294,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/print-label/{asset_id?}', [InventoryController::class, 'printLabel'])->name('print_label');
 
         Route::get('/{inventory}', [InventoryController::class, 'show'])->name('show');
+
+
+
     });
 
     Route::prefix('stock-transfers')->name('stock-transfers.')->middleware(['can:manage_gi'])->group(function () {
@@ -366,10 +376,10 @@ Route::middleware('auth')->group(function () {
     Route::prefix('vendor-invoices')->name('vendor-invoices.')->middleware(['can:view_invoices'])->group(function () {
         Route::get('/', [VendorInvoiceController::class, 'index'])->name('index');
         Route::get('/vendor-payments', [VendorInvoiceController::class, 'paymentList'])->name('vendor-payments.list');
-        
+
         // untuk Pembayaran leboh dari 1 PT
         Route::get('/vendor-payments/{id}/print-bpr', [VendorInvoiceController::class, 'printPaymentBpr'])->name('vendor-payments.print-bpr');
-        
+
         Route::post('/bulk-from-gr', [VendorInvoiceController::class, 'createBulkFromGr'])->name('createBulkFromGr');
         Route::post('/from-gr/{slug}', [VendorInvoiceController::class, 'createFromGr'])->name('createFromGr')->where('slug', '.*');
 

@@ -32,10 +32,18 @@ class InventoryController extends Controller
         $warehouses = \App\Models\Warehouse::orderBy('name')->get();
         $categories = \App\Models\Category::orderBy('name')->get();
 
-        $allItems = \App\Models\Item::where(function($q) {
-            $q->whereNotIn('item_type_code', ['JSA', 'NST'])
-              ->orWhereNull('item_type_code');
-        })->orderBy('name')->get();
+        $allItems = \App\Models\Item::with(['uom', 'itemUoms', 'aliases'])
+            ->where(function ($q) {
+                $q->whereNotIn('item_type_code', ['JSA', 'NST'])
+                  ->orWhereNull('item_type_code');
+            })
+            ->orderBy('name')
+            ->get();
+
+        $currencies = \App\Models\Currency::where('is_active', 1)
+            ->orderByRaw("CASE WHEN code = 'IDR' THEN 0 ELSE 1 END")
+            ->orderBy('code')
+            ->get();
 
         $criticalStocks = \App\Models\InventoryStock::with(['item.uom', 'warehouse'])
             ->whereHas('item', function($q) {
@@ -69,6 +77,9 @@ class InventoryController extends Controller
 
         // ... (bagian transform rekonsiliasi stok tetap sama persis) ...
 
+
+        
+
         return view('inventory.index', compact(
             'stocks',
             'warehouses',
@@ -77,7 +88,8 @@ class InventoryController extends Controller
             'warehouseId',
             'categoryId',
             'allItems',
-            'criticalStocks'
+            'criticalStocks',
+            'currencies',
         ));
     }
 
@@ -146,91 +158,7 @@ class InventoryController extends Controller
         }
     }
 
-    // public function show($id, Request $request)
-    // {
-    //     $warehouseId = $request->input('warehouse_id');
-    //     $item = \App\Models\Item::with('uom')->where('item_type_code', 'STK')->findOrFail($id);
-
-    //     $mutQuery = \App\Models\StockMutation::where('item_id', $id);
-    //     if ($warehouseId) $mutQuery->where('warehouse_id', $warehouseId);
-
-    //     $masuk = (clone $mutQuery)->where('type', 'IN')->sum('qty');
-    //     $keluarFisik = (clone $mutQuery)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
-    //     $bulkStock = $masuk - $keluarFisik;
-
-    //     $assetStock = \App\Models\FixedAsset::where('item_id', $id)
-    //         ->whereHas('status', function($q) { $q->where('slug', 'available'); })
-    //         ->when($warehouseId, function($q) use ($warehouseId) { $q->where('warehouse_id', $warehouseId); })->count();
-
-    //     $currentStock = $bulkStock + $assetStock;
-
-    //     $mutations = \App\Models\StockMutation::with('warehouse')
-    //         ->where('item_id', $id)
-    //         ->when($warehouseId, function($q) use ($warehouseId) {
-    //             $q->where('warehouse_id', $warehouseId);
-    //         })
-    //         ->orderBy('created_at', 'desc')
-    //         ->orderBy('id', 'desc')
-    //         ->paginate(20)
-    //         ->withQueryString();
-
-    //     if ($mutations->count() > 0) {
-    //         $oldestMutationOnPage = $mutations->last();
-
-    //         $pastIn = \App\Models\StockMutation::where('item_id', $id)
-    //             ->when($warehouseId, function($q) use ($warehouseId) { $q->where('warehouse_id', $warehouseId); })
-    //             ->where(function($q) use ($oldestMutationOnPage) {
-    //                 $q->where('created_at', '<', $oldestMutationOnPage->created_at)
-    //                   ->orWhere(function($q2) use ($oldestMutationOnPage) {
-    //                       $q2->where('created_at', '=', $oldestMutationOnPage->created_at)->where('id', '<', $oldestMutationOnPage->id);
-    //                   });
-    //             })->where('type', 'IN')->sum('qty');
-
-    //         $pastOut = \App\Models\StockMutation::where('item_id', $id)
-    //             ->when($warehouseId, function($q) use ($warehouseId) { $q->where('warehouse_id', $warehouseId); })
-    //             ->where(function($q) use ($oldestMutationOnPage) {
-    //                 $q->where('created_at', '<', $oldestMutationOnPage->created_at)
-    //                   ->orWhere(function($q2) use ($oldestMutationOnPage) {
-    //                       $q2->where('created_at', '=', $oldestMutationOnPage->created_at)->where('id', '<', $oldestMutationOnPage->id);
-    //                   });
-    //             })
-    //             ->where('type', '!=', 'IN')
-    //             ->where('notes', 'not like', '%[CAPITALIZE]%')
-    //             ->where('notes', 'not like', '%Kapitalisasi%')
-    //             ->sum('qty');
-
-    //         $runningBalance = $pastIn - $pastOut;
-
-    //         $reversed = $mutations->reverse();
-    //         foreach ($reversed as $mut) {
-    //             $isCapitalize = str_contains($mut->notes, '[CAPITALIZE]') || str_contains(strtolower($mut->notes), 'kapitalisasi');
-
-    //             if ($isCapitalize) {
-    //                 $mut->dynamic_balance = $runningBalance;
-    //             } else {
-    //                 if ($mut->type === 'IN') {
-    //                     $runningBalance += $mut->qty;
-    //                 } else {
-    //                     $runningBalance -= $mut->qty;
-    //                 }
-    //                 $mut->dynamic_balance = $runningBalance;
-    //             }
-
-    //             if (preg_match('/User ID:\s*(\d+)/i', $mut->notes, $matches)) {
-    //                 $userId = $matches[1];
-    //                 $userName = \Illuminate\Support\Facades\DB::table('users')->where('id', $userId)->value('name');
-    //                 if ($userName) {
-    //                     $mut->notes = preg_replace('/User ID:\s*\d+/i', $userName, $mut->notes);
-    //                 }
-    //             }
-    //         }
-    //     }
-
-    //     $warehouses = \App\Models\Warehouse::orderBy('name')->get();
-
-    //     return view('inventory.show', compact('item', 'mutations', 'warehouses', 'warehouseId', 'currentStock', 'bulkStock', 'assetStock'));
-    // }
-
+    
     public function show($id, Request $request)
     {
         $warehouseId = $request->input('warehouse_id');
@@ -446,71 +374,107 @@ class InventoryController extends Controller
 
 
 
-    public function storeAdjustment(Request $request)
-    {
-        $request->validate([
-            'item_id' => 'required',
-            'warehouse_id' => 'required',
-            'qty' => 'required|numeric|min:0.1',
-            'notes' => 'required'
-        ]);
+    // public function storeAdjustment(Request $request)
+    // {
+    //     $request->validate([
+    //         'item_id'      => 'required|exists:items,id',
+    //         'warehouse_id' => 'required|exists:warehouses,id',
+    //         'qty'          => 'required|numeric|min:0.1',
+    //         'currency_id'  => 'nullable|exists:currencies,id',
+    //         'unit_price'   => 'nullable|numeric|min:0',
+    //         'notes'        => 'required|string',
+    //     ]);
 
-        try {
-            DB::transaction(function () use ($request) {
-                $userCompanyId = auth()->user()->company_id ?? 1;
-                $item = Item::lockForUpdate()->findOrFail($request->item_id);
+    //     try {
+    //         DB::transaction(function () use ($request) {
+    //             $warehouseObj = Warehouse::findOrFail($request->warehouse_id);
+    //             $companyId    = $warehouseObj->company_id ?? auth()->user()->company_id ?? 1;
+    //             $item         = Item::lockForUpdate()->findOrFail($request->item_id);
 
-                $stock = InventoryStock::firstOrCreate(
-                    [
-                        'company_id'   => $userCompanyId,
-                        'item_id'      => $request->item_id,
-                        'warehouse_id' => $request->warehouse_id,
-                    ],
-                    ['stock_qty' => 0]
-                );
+    //             $stock = InventoryStock::firstOrCreate(
+    //                 [
+    //                     'company_id'   => $companyId,
+    //                     'item_id'      => $request->item_id,
+    //                     'warehouse_id' => $request->warehouse_id,
+    //                 ],
+    //                 ['stock_qty' => 0]
+    //             );
 
-                $stock->increment('stock_qty', $request->qty);
+    //             $trueIn = StockMutation::where('item_id', $request->item_id)
+    //                 ->where('warehouse_id', $request->warehouse_id)
+    //                 ->where('type', 'IN')
+    //                 ->sum('qty');
+    //             $trueOut = StockMutation::where('item_id', $request->item_id)
+    //                 ->where('warehouse_id', $request->warehouse_id)
+    //                 ->where('type', '!=', 'IN')
+    //                 ->where('reference_number', 'not like', 'GI-AST%')
+    //                 ->sum('qty');
+    //             $trueQty = (float) ($trueIn - $trueOut);
 
-                $balanceBefore = (float) $item->current_stock;
-                $balanceAfter  = $balanceBefore + $request->qty;
-                $item->update(['current_stock' => $balanceAfter]);
+    //             $stock->update(['stock_qty' => $trueQty + (float) $request->qty]);
 
-                $trueIn = \App\Models\StockMutation::where('item_id', $request->item_id)->where('warehouse_id', $request->warehouse_id)->where('type', 'IN')->sum('qty');
-                $trueOut = \App\Models\StockMutation::where('item_id', $request->item_id)->where('warehouse_id', $request->warehouse_id)->where('type', '!=', 'IN')->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
-                $trueQty = $trueIn - $trueOut;
+    //             $balanceBefore = (float) $item->current_stock;
+    //             $balanceAfter  = $balanceBefore + (float) $request->qty;
 
-                $openingRef = DocumentNumberService::stockOpening();
+    //             $currencyObj = $request->filled('currency_id')
+    //                 ? \App\Models\Currency::find($request->currency_id)
+    //                 : \App\Models\Currency::where('code', 'IDR')->first();
 
-                StockMutation::create([
-                    'item_id'          => $request->item_id,
-                    'warehouse_id'     => $request->warehouse_id,
-                    'type'             => 'IN',
-                    'qty'              => $request->qty,
-                    'balance_before'   => $trueQty,
-                    'balance_after'    => $trueQty + $request->qty,
-                    'reference_number' => $openingRef,
-                    'notes'            => $request->notes,
-                    'created_by'       => auth()->id()
-                ]);
+    //             $currCode   = strtoupper($currencyObj->code ?? 'IDR');
+    //             $currSymbol = $currencyObj->symbol ?? ($currCode === 'IDR' ? 'Rp' : $currCode);
+    //             $decimals   = in_array($currCode, ['IDR', 'JPY']) ? 0 : 2;
 
-                if (class_exists(InventoryMovement::class)) {
-                    InventoryMovement::create([
-                        'inventory_stock_id' => $stock->id,
-                        'warehouse_id'       => $request->warehouse_id,
-                        'type'               => 'IN',
-                        'qty'                => $request->qty,
-                        'reference_number'   => $openingRef,
-                        'notes'              => $request->notes,
-                        'created_by'         => auth()->id()
-                    ]);
-                }
-            });
+    //             $updateItemData = ['current_stock' => $balanceAfter];
+    //             if ($request->filled('unit_price') && (float) $request->unit_price > 0) {
+    //                 $updateItemData['purchase_price'] = (float) $request->unit_price;
 
-            return back()->with('success', 'Stok berhasil diregister ke Gudang!');
-        } catch (\Exception $e) {
-            return back()->with('error', 'Gagal mendaftar stok: ' . $e->getMessage());
-        }
-    }
+    //                 $itemColumns = \Illuminate\Support\Facades\Schema::getColumnListing('items');
+    //                 if ($currencyObj && in_array('currency_id', $itemColumns)) {
+    //                     $updateItemData['currency_id'] = $currencyObj->id;
+    //                 }
+    //                 if (in_array('currency', $itemColumns)) {
+    //                     $updateItemData['currency'] = $currCode;
+    //                 }
+    //             }
+    //             $item->update($updateItemData);
+
+    //             $openingRef = DocumentNumberService::stockOpening();
+
+    //             $finalNotes = $request->notes;
+    //             if ($request->filled('unit_price') && (float) $request->unit_price > 0) {
+    //                 $finalNotes .= " | Harga Satuan: {$currSymbol} " . number_format((float) $request->unit_price, $decimals, ',', '.');
+    //             }
+
+    //             StockMutation::create([
+    //                 'item_id'          => $request->item_id,
+    //                 'warehouse_id'     => $request->warehouse_id,
+    //                 'type'             => 'IN',
+    //                 'qty'              => $request->qty,
+    //                 'balance_before'   => $trueQty,
+    //                 'balance_after'    => $trueQty + (float) $request->qty,
+    //                 'reference_number' => $openingRef,
+    //                 'notes'            => $finalNotes,
+    //                 'created_by'       => auth()->id(),
+    //             ]);
+
+    //             if (class_exists(InventoryMovement::class)) {
+    //                 InventoryMovement::create([
+    //                     'inventory_stock_id' => $stock->id,
+    //                     'warehouse_id'       => $request->warehouse_id,
+    //                     'type'               => 'IN',
+    //                     'qty'                => $request->qty,
+    //                     'reference_number'   => $openingRef,
+    //                     'notes'              => $finalNotes,
+    //                     'created_by'         => auth()->id(),
+    //                 ]);
+    //             }
+    //         });
+
+    //         return back()->with('success', 'Stok berhasil diregister ke Gudang!');
+    //     } catch (\Exception $e) {
+    //         return back()->with('error', 'Gagal mendaftar stok: ' . $e->getMessage());
+    //     }
+    // }
 
     public function downloadTemplate()
     {
@@ -1338,6 +1302,481 @@ class InventoryController extends Controller
             'assetIds' => $data['assetIds'],
             'startPos' => $startPos
         ]);
+    }
+
+
+
+
+
+    // =========================================================================
+    // DASHBOARD GUDANG & INVENTORY
+    // =========================================================================
+    public function dashboard(Request $request)
+    {
+        $warehouseId = $request->input('warehouse_id');
+        $warehouses  = \App\Models\Warehouse::orderBy('name')->get();
+
+        // 1. Ambil seluruh item stok fisik (kecuali Jasa & Non-Stok)
+        $items = \App\Models\Item::with(['category', 'uom'])
+            ->where(function ($q) {
+                $q->whereNotIn('item_type_code', ['JSA', 'NST'])
+                  ->orWhereNull('item_type_code');
+            })
+            ->get();
+
+        // 2. Agregasi mutasi IN & OUT riil per item (abaikan GI-AST% agar sinkron dengan show() & valuation())
+        $mutInQuery = \App\Models\StockMutation::where('type', 'IN');
+        $mutOutQuery = \App\Models\StockMutation::where('type', '!=', 'IN')
+            ->where('reference_number', 'not like', 'GI-AST%');
+
+        if ($warehouseId) {
+            $mutInQuery->where('warehouse_id', $warehouseId);
+            $mutOutQuery->where('warehouse_id', $warehouseId);
+        }
+
+        $inMap  = $mutInQuery->selectRaw('item_id, SUM(qty) as total')->groupBy('item_id')->pluck('total', 'item_id');
+        $outMap = $mutOutQuery->selectRaw('item_id, SUM(qty) as total')->groupBy('item_id')->pluck('total', 'item_id');
+
+        // 3. Ambil harga satuan terakhir dari PO (fallback ke harga master item)
+        $latestPrices = \Illuminate\Support\Facades\DB::table('purchase_order_items as poi')
+            ->whereIn('id', function ($sub) {
+                $sub->selectRaw('MAX(id)')->from('purchase_order_items')->groupBy('item_id');
+            })
+            ->pluck('unit_price', 'item_id');
+
+        $totalSku        = $items->count();
+        $totalUnits      = 0;
+        $totalValuation  = 0;
+        $outOfStockCount = 0;
+        $categoryMap     = [];
+
+        foreach ($items as $item) {
+            $inQty  = (float) ($inMap[$item->id] ?? 0);
+            $outQty = (float) ($outMap[$item->id] ?? 0);
+            $qty    = max(0, $inQty - $outQty);
+
+            $unitPrice = (float) ($latestPrices[$item->id] ?? $item->purchase_price ?? $item->price ?? 0);
+            $val       = $qty * $unitPrice;
+
+            $totalUnits     += $qty;
+            $totalValuation += $val;
+
+            if ($qty <= 0) {
+                $outOfStockCount++;
+            }
+
+            $catName = optional($item->category)->name ?? 'Tanpa Kategori';
+            if (!isset($categoryMap[$catName])) {
+                $categoryMap[$catName] = ['qty' => 0, 'value' => 0];
+            }
+            $categoryMap[$catName]['qty']   += $qty;
+            $categoryMap[$catName]['value'] += $val;
+        }
+
+        // Urutkan kategori berdasarkan nilai valuasi tertinggi
+        uasort($categoryMap, fn($a, $b) => $b['value'] <=> $a['value']);
+
+        // 4. Deteksi Stok Kritis (Sinkron dengan Smart Restock: stok riil <= min_stock)
+        $stockLimitsQuery = \App\Models\InventoryStock::with(['item.uom', 'warehouse'])
+            ->whereHas('item', function ($q) {
+                $q->whereNotIn('item_type_code', ['JSA', 'NST'])
+                  ->orWhereNull('item_type_code');
+            })
+            ->whereNotNull('min_stock')
+            ->where('min_stock', '>', 0);
+
+        if ($warehouseId) {
+            $stockLimitsQuery->where('warehouse_id', $warehouseId);
+        }
+
+        $criticalItems = collect();
+        foreach ($stockLimitsQuery->get() as $st) {
+            $tIn = \App\Models\StockMutation::where('item_id', $st->item_id)
+                ->where('warehouse_id', $st->warehouse_id)
+                ->where('type', 'IN')->sum('qty');
+            $tOut = \App\Models\StockMutation::where('item_id', $st->item_id)
+                ->where('warehouse_id', $st->warehouse_id)
+                ->where('type', '!=', 'IN')
+                ->where('reference_number', 'not like', 'GI-AST%')->sum('qty');
+            $realQty = max(0, $tIn - $tOut);
+
+            if ($realQty <= (float) $st->min_stock) {
+                $st->real_qty = $realQty;
+                $criticalItems->push($st);
+            }
+        }
+        $criticalItems = $criticalItems->sortBy('real_qty')->values();
+
+        // 5. Ringkasan Saldo & Nilai per Gudang
+        $warehouseSummary = $warehouses->map(function ($wh) use ($items, $latestPrices) {
+            $whIn = \App\Models\StockMutation::where('warehouse_id', $wh->id)
+                ->where('type', 'IN')
+                ->selectRaw('item_id, SUM(qty) as total')->groupBy('item_id')->pluck('total', 'item_id');
+            $whOut = \App\Models\StockMutation::where('warehouse_id', $wh->id)
+                ->where('type', '!=', 'IN')
+                ->where('reference_number', 'not like', 'GI-AST%')
+                ->selectRaw('item_id, SUM(qty) as total')->groupBy('item_id')->pluck('total', 'item_id');
+
+            $units = 0;
+            $value = 0;
+            $skuCount = 0;
+
+            foreach ($items as $item) {
+                $q = max(0, (float) ($whIn[$item->id] ?? 0) - (float) ($whOut[$item->id] ?? 0));
+                if ($q > 0) {
+                    $skuCount++;
+                    $units += $q;
+                    $price = (float) ($latestPrices[$item->id] ?? $item->purchase_price ?? $item->price ?? 0);
+                    $value += ($q * $price);
+                }
+            }
+
+            return (object) [
+                'id'        => $wh->id,
+                'name'      => $wh->name,
+                'sku_count' => $skuCount,
+                'units'     => $units,
+                'value'     => $value,
+            ];
+        });
+
+        // 6. Tren Mutasi IN vs OUT 7 Hari Terakhir
+        $daysLabels = [];
+        $daysIn     = [];
+        $daysOut    = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $dateObj      = now()->subDays($i);
+            $dateStr      = $dateObj->format('Y-m-d');
+            $daysLabels[] = $dateObj->format('d M');
+
+            $qIn = \App\Models\StockMutation::whereDate('created_at', $dateStr)->where('type', 'IN');
+            $qOut = \App\Models\StockMutation::whereDate('created_at', $dateStr)
+                ->where('type', '!=', 'IN')
+                ->where('reference_number', 'not like', 'GI-AST%');
+
+            if ($warehouseId) {
+                $qIn->where('warehouse_id', $warehouseId);
+                $qOut->where('warehouse_id', $warehouseId);
+            }
+
+            $daysIn[]  = (float) $qIn->sum('qty');
+            $daysOut[] = (float) $qOut->sum('qty');
+        }
+
+        // 7. 10 Aktivitas Mutasi Terbaru
+        $recentMutations = \App\Models\StockMutation::with(['item.uom', 'warehouse'])
+            ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->limit(10)
+            ->get();
+
+        // 8. Aset Tetap Berstatus Available di Gudang
+        $availableAssetsCount = \App\Models\FixedAsset::whereHas('status', fn($q) => $q->where('slug', 'available'))
+            ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
+            ->count();
+
+        return view('inventory.dashboard', compact(
+            'warehouses',
+            'warehouseId',
+            'totalSku',
+            'totalUnits',
+            'totalValuation',
+            'outOfStockCount',
+            'availableAssetsCount',
+            'criticalItems',
+            'warehouseSummary',
+            'categoryMap',
+            'daysLabels',
+            'daysIn',
+            'daysOut',
+            'recentMutations'
+        ));
+    }
+
+
+
+    // =========================================================================
+    // AJAX: AMBIL SATUAN (UOM), KONVERSI MULTI-UOM & NAMA ALTERNATIF BARANG
+    // =========================================================================
+    public function getItemUomAndAliases($itemId)
+    {
+        $item = \App\Models\Item::with('uom')->findOrFail($itemId);
+
+        $baseUomName = optional($item->uom)->name ?? optional($item->uom)->code ?? ($item->unit ?? 'PCS');
+        $uoms = [
+            [
+                'label'      => $baseUomName . ' (Dasar)',
+                'uom_name'   => $baseUomName,
+                'multiplier' => 1,
+                'is_base'    => true,
+            ]
+        ];
+
+        $addedUoms = [strtolower($baseUomName) . '_1'];
+
+        $pushUomOption = function ($uName, $mult) use (&$uoms, &$addedUoms) {
+            $uName = trim((string) $uName);
+            $mult  = (float) $mult;
+            if ($uName === '' || $mult <= 0) return;
+
+            $key = strtolower($uName) . '_' . $mult;
+            if (in_array($key, $addedUoms)) return;
+            $addedUoms[] = $key;
+
+            $uoms[] = [
+                'label'      => $mult == 1.0 ? "{$uName} (Dasar)" : "{$uName} (Isi: {$mult})",
+                'uom_name'   => $uName,
+                'multiplier' => $mult,
+                'is_base'    => ($mult == 1.0),
+            ];
+        };
+
+        // Helper mengekstrak angka pengali dari baris objek/array apa pun nama kolomnya
+        $extractMultiplier = function ($row) {
+            $arr = is_array($row) ? $row : (method_exists($row, 'toArray') ? $row->toArray() : (array) $row);
+            $pivot = $arr['pivot'] ?? [];
+            $merged = array_merge($arr, is_array($pivot) ? $pivot : []);
+
+            $priorityKeys = [
+                'conversion_factor', 'conversion_rate', 'conversion_qty', 'conversion',
+                'multiplier', 'factor', 'rate', 'value', 'qty_in_base', 'base_qty',
+                'unit_qty', 'pack_qty', 'isi', 'qty'
+            ];
+
+            foreach ($priorityKeys as $k) {
+                if (isset($merged[$k]) && is_numeric($merged[$k]) && (float) $merged[$k] > 0) {
+                    return (float) $merged[$k];
+                }
+            }
+            return null;
+        };
+
+        // 1. Cek relasi Eloquent pada Model Item
+        foreach (['uoms', 'conversions', 'unitConversions', 'uomConversions', 'itemUoms', 'alternativeUoms', 'units', 'itemUnits'] as $relName) {
+            if (method_exists($item, $relName)) {
+                try {
+                    foreach ($item->{$relName}()->get() as $r) {
+                        $mult  = $extractMultiplier($r);
+                        $uName = $r->name ?? $r->code ?? $r->uom_name ?? $r->unit_name ?? null;
+                        $uId   = $r->pivot->uom_id ?? $r->uom_id ?? $r->to_uom_id ?? $r->unit_id ?? null;
+
+                        if (!$uName && $uId && \Illuminate\Support\Facades\Schema::hasTable('uoms')) {
+                            $uRow  = \DB::table('uoms')->where('id', $uId)->first();
+                            $uName = $uRow->name ?? $uRow->code ?? null;
+                        }
+                        if ($uName && $mult) {
+                            $pushUomOption($uName, $mult);
+                        }
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+        }
+
+        // 2. Pindai tabel konversi di database yang punya kolom item_id
+        $dbName = \DB::getDatabaseName();
+        $rawTables = \DB::select('SHOW TABLES');
+        $keyName = 'Tables_in_' . $dbName;
+
+        foreach ($rawTables as $t) {
+            $tName = $t->{$keyName} ?? reset((array) $t);
+            if (!str_contains($tName, 'uom') && !str_contains($tName, 'unit') && !str_contains($tName, 'convers')) {
+                continue;
+            }
+
+            $tCols = \Illuminate\Support\Facades\Schema::getColumnListing($tName);
+            if (!in_array('item_id', $tCols)) continue;
+
+            foreach (\DB::table($tName)->where('item_id', $item->id)->get() as $r) {
+                $mult  = $extractMultiplier($r);
+                $uName = $r->uom_name ?? $r->unit_name ?? $r->name ?? null;
+                $uId   = $r->uom_id ?? $r->to_uom_id ?? $r->from_uom_id ?? $r->unit_id ?? null;
+
+                if (!$uName && $uId && \Illuminate\Support\Facades\Schema::hasTable('uoms')) {
+                    $uRow  = \DB::table('uoms')->where('id', $uId)->first();
+                    $uName = $uRow->name ?? $uRow->code ?? null;
+                }
+                if ($uName && $mult) {
+                    $pushUomOption($uName, $mult);
+                }
+            }
+        }
+
+        // 3. Ambil Nama Alternatif / Varian dari item_aliases
+        $aliases = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('item_aliases')) {
+            $aliasCol = \Illuminate\Support\Facades\Schema::hasColumn('item_aliases', 'alias_name') ? 'alias_name' : 'name';
+            $aliases = \DB::table('item_aliases')
+                ->where('item_id', $item->id)
+                ->orderBy($aliasCol)
+                ->pluck($aliasCol)
+                ->filter()
+                ->unique()
+                ->values()
+                ->toArray();
+        }
+
+        return response()->json([
+            'base_uom' => $baseUomName,
+            'uoms'     => $uoms,
+            'aliases'  => $aliases,
+        ]);
+    }
+
+
+
+    public function storeAdjustment(Request $request)
+    {
+        $request->validate([
+            'item_id'        => 'required|exists:items,id',
+            'warehouse_id'   => 'required|exists:warehouses,id',
+            'qty'            => 'required|numeric|min:0.01',
+            'uom_name'       => 'nullable|string|max:50',
+            'uom_multiplier' => 'nullable|numeric|min:0.0001',
+            'alias_name'     => 'nullable|string|max:191',
+            'new_alias_name' => 'nullable|string|max:191',
+            'currency_id'    => 'nullable|exists:currencies,id',
+            'unit_price'     => 'nullable|numeric|min:0',
+            'notes'          => 'required|string',
+        ]);
+
+        try {
+            DB::transaction(function () use ($request) {
+                $warehouseObj = Warehouse::findOrFail($request->warehouse_id);
+                $companyId    = $warehouseObj->company_id ?? auth()->user()->company_id ?? 1;
+                $item         = Item::with('uom')->lockForUpdate()->findOrFail($request->item_id);
+
+                // 1. Hitung konversi Multi-UoM ke Satuan Dasar (Base UoM)
+                $multiplier  = max(0.0001, (float) ($request->uom_multiplier ?: 1));
+                $inputQty    = (float) $request->qty;
+                $baseQty     = $inputQty * $multiplier;
+                $baseUomName = optional($item->uom)->name ?? optional($item->uom)->code ?? ($item->unit ?? 'PCS');
+                $inputUom    = trim($request->uom_name ?: $baseUomName);
+
+                // 2. Tangani Nama Alternatif / Alias Barang (simpan ke item_aliases jika baru)
+                $selectedAlias = trim((string) ($request->new_alias_name ?: $request->alias_name));
+                if ($selectedAlias !== '' && \Illuminate\Support\Facades\Schema::hasTable('item_aliases')) {
+                    $aliasCol = \Illuminate\Support\Facades\Schema::hasColumn('item_aliases', 'alias_name') ? 'alias_name' : 'name';
+                    $exists   = \DB::table('item_aliases')
+                        ->where('item_id', $item->id)
+                        ->where($aliasCol, $selectedAlias)
+                        ->exists();
+
+                    if (!$exists) {
+                        $insertAlias = [
+                            'item_id'    => $item->id,
+                            $aliasCol    => $selectedAlias,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ];
+                        \DB::table('item_aliases')->insert($insertAlias);
+                    }
+                }
+
+                // 3. Perbarui saldo InventoryStock dalam satuan dasar
+                $stock = InventoryStock::firstOrCreate(
+                    [
+                        'company_id'   => $companyId,
+                        'item_id'      => $request->item_id,
+                        'warehouse_id' => $request->warehouse_id,
+                    ],
+                    ['stock_qty' => 0]
+                );
+
+                $trueIn = StockMutation::where('item_id', $request->item_id)
+                    ->where('warehouse_id', $request->warehouse_id)
+                    ->where('type', 'IN')
+                    ->sum('qty');
+                $trueOut = StockMutation::where('item_id', $request->item_id)
+                    ->where('warehouse_id', $request->warehouse_id)
+                    ->where('type', '!=', 'IN')
+                    ->where('reference_number', 'not like', 'GI-AST%')
+                    ->sum('qty');
+                $trueQty = (float) ($trueIn - $trueOut);
+
+                $stock->update(['stock_qty' => $trueQty + $baseQty]);
+
+                $balanceBefore = (float) $item->current_stock;
+                $balanceAfter  = $balanceBefore + $baseQty;
+
+                // 4. Konversi harga satuan input menjadi harga per satuan dasar (Base UoM)
+                $currencyObj = $request->filled('currency_id')
+                    ? \App\Models\Currency::find($request->currency_id)
+                    : \App\Models\Currency::where('code', 'IDR')->first();
+
+                $currCode   = strtoupper($currencyObj->code ?? 'IDR');
+                $currSymbol = $currencyObj->symbol ?? ($currCode === 'IDR' ? 'Rp' : $currCode);
+                $decimals   = in_array($currCode, ['IDR', 'JPY']) ? 0 : 2;
+
+                $inputUnitPrice = $request->filled('unit_price') ? (float) $request->unit_price : null;
+                $baseUnitPrice  = ($inputUnitPrice !== null && $inputUnitPrice > 0)
+                    ? ($inputUnitPrice / $multiplier)
+                    : null;
+
+                $updateItemData = ['current_stock' => $balanceAfter];
+                if ($baseUnitPrice !== null && $baseUnitPrice > 0) {
+                    $updateItemData['purchase_price'] = round($baseUnitPrice, 4);
+
+                    $itemColumns = \Illuminate\Support\Facades\Schema::getColumnListing('items');
+                    if ($currencyObj && in_array('currency_id', $itemColumns)) {
+                        $updateItemData['currency_id'] = $currencyObj->id;
+                    }
+                    if (in_array('currency', $itemColumns)) {
+                        $updateItemData['currency'] = $currCode;
+                    }
+                }
+                $item->update($updateItemData);
+
+                // 5. Susun catatan lengkap (Alias, Konversi UoM, dan Harga)
+                $openingRef = DocumentNumberService::stockOpening();
+                $notesParts = [trim($request->notes)];
+
+                if ($selectedAlias !== '') {
+                    $notesParts[] = "Varian/Alias: {$selectedAlias}";
+                }
+                if ($multiplier != 1.0 || strcasecmp($inputUom, $baseUomName) !== 0) {
+                    $notesParts[] = "Konversi: {$inputQty} {$inputUom} (x{$multiplier} = {$baseQty} {$baseUomName})";
+                }
+                if ($inputUnitPrice !== null && $inputUnitPrice > 0) {
+                    $priceText = "Harga: {$currSymbol} " . number_format($inputUnitPrice, $decimals, ',', '.') . "/{$inputUom}";
+                    if ($multiplier != 1.0) {
+                        $priceText .= " ({$currSymbol} " . number_format($baseUnitPrice, $decimals, ',', '.') . "/{$baseUomName})";
+                    }
+                    $notesParts[] = $priceText;
+                }
+
+                $finalNotes = implode(' | ', $notesParts);
+
+                StockMutation::create([
+                    'item_id'          => $request->item_id,
+                    'warehouse_id'     => $request->warehouse_id,
+                    'type'             => 'IN',
+                    'qty'              => $baseQty,
+                    'balance_before'   => $trueQty,
+                    'balance_after'    => $trueQty + $baseQty,
+                    'reference_number' => $openingRef,
+                    'notes'            => $finalNotes,
+                    'created_by'       => auth()->id(),
+                ]);
+
+                if (class_exists(InventoryMovement::class)) {
+                    InventoryMovement::create([
+                        'inventory_stock_id' => $stock->id,
+                        'warehouse_id'       => $request->warehouse_id,
+                        'type'               => 'IN',
+                        'qty'                => $baseQty,
+                        'reference_number'   => $openingRef,
+                        'notes'              => $finalNotes,
+                        'created_by'         => auth()->id(),
+                    ]);
+                }
+            });
+
+            return back()->with('success', 'Stok berhasil diregister ke Gudang!');
+        } catch (\Exception $e) {
+            return back()->with('error', 'Gagal mendaftar stok: ' . $e->getMessage());
+        }
     }
 
 

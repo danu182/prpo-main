@@ -316,25 +316,107 @@
 
                     <div class="mb-3">
                         <label class="form-label fw-bold small text-muted">Pilih Barang <span class="text-danger">*</span></label>
-                        <select name="item_id" class="shadow-sm form-select select2-items" style="width: 100%" required>
+                        <select name="item_id" id="regItemSelect" class="shadow-sm form-select select2-items" style="width: 100%" required>
                             <option value="">-- Ketik Nama / Kode Barang --</option>
                             @foreach($allItems as $item)
-                                <option value="{{ $item->id }}">{{ $item->code }} - {{ $item->name }}</option>
+                                @php
+                                    $baseUomName = 'PCS';
+                                    if ($item->uom_id && $item->uom) {
+                                        $baseUomName = $item->uom->name ?? $item->uom->uom_name ?? 'PCS';
+                                    } elseif (!empty($item->unit)) {
+                                        $baseUomName = $item->unit;
+                                    }
+                                    $aliasListJson = $item->aliases ? $item->aliases->pluck('alias_name')->toArray() : [];
+                                @endphp
+                                <option value="{{ $item->id }}"
+                                        data-base-uom="{{ $baseUomName }}"
+                                        data-uoms="{{ json_encode($item->itemUoms ?? []) }}"
+                                        data-aliases="{{ json_encode($aliasListJson) }}">
+                                    {{ $item->code }} - {{ $item->name }}
+                                </option>
                             @endforeach
                         </select>
                     </div>
 
+                    {{-- NAMA ALTERNATIF / VARIAN (OPSIONAL) --}}
+                    {{-- <div class="mb-3">
+                        <label class="form-label fw-bold small text-muted">Nama Alternatif / Varian <span class="text-secondary fw-normal">(Opsional)</span></label>
+                        <select name="alias_name" id="regAliasSelect" class="mb-2 shadow-sm form-select">
+                            <option value="">-- Tanpa Nama Alternatif / Pilih Alias --</option>
+                            <option value="__NEW__">+ Ketik Nama Alternatif Baru...</option>
+                        </select>
+                        <input type="text" name="new_alias_name" id="regNewAliasInput" class="shadow-sm form-control d-none" placeholder="Ketik nama alternatif/merk (otomatis tersimpan ke master alias)">
+                    </div> --}}
+
                     <div class="mb-3">
-                        <label class="form-label fw-bold small text-muted">Jumlah Masuk (Kuantitas) <span class="text-danger">*</span></label>
+                        <div class="mb-1 d-flex justify-content-between align-items-center">
+                            <label class="mb-0 form-label fw-bold small text-muted">Nama Alternatif / Varian (Custom)</label>
+                            <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle" style="font-size: 0.65rem;">
+                                Auto-Simpan Kamus Varian
+                            </span>
+                        </div>
+                        <input type="text" name="alias_name" id="regAliasInput" list="regAliasDatalist" class="shadow-sm form-control" placeholder="Pilih dari daftar atau ketik nama varian baru...">
+                        <datalist id="regAliasDatalist"></datalist>
+                        <div id="regAliasHint" class="mt-1 form-text text-muted" style="font-size: 0.72rem;">
+                            Belum ada nama alternatif tersimpan untuk barang ini. Ketik nama baru untuk menyimpannya otomatis.
+                        </div>
+                    </div>
+
+                    {{-- KUANTITAS & MULTI-UOM --}}
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-muted">Jumlah Masuk &amp; Satuan (UoM) <span class="text-danger">*</span></label>
                         <div class="shadow-sm input-group">
                             <span class="bg-white input-group-text"><i class="bi bi-123 text-muted"></i></span>
-                            <input type="number" name="qty" class="form-control fw-bold text-success" step="0.01" min="0.1" placeholder="Contoh: 10" required>
+                            <input type="number" name="qty" id="regQtyInput" class="form-control fw-bold text-success" step="0.01" min="0.01" placeholder="Contoh: 10" required>
+                            <select id="regUomSelect" class="bg-white form-select fw-bold text-dark" style="max-width: 185px;">
+                                <option value="1" data-uom="PCS">PCS (Dasar)</option>
+                                <option value="__CUSTOM__">Satuan Custom (Pack/Box)...</option>
+                            </select>
+                        </div>
+
+                        {{-- Input Custom Konversi UoM jika memilih Satuan Custom --}}
+                        <div id="regCustomUomBox" class="p-2 mt-2 bg-white border rounded-3 d-none">
+                            <div class="row g-2 align-items-center">
+                                <div class="col-6">
+                                    <label class="mb-1 small text-muted fw-bold" style="font-size: 0.7rem;">Nama Satuan</label>
+                                    <input type="text" id="regCustomUomName" class="form-control form-control-sm" placeholder="Misal: PACK / DUS">
+                                </div>
+                                <div class="col-6">
+                                    <label class="mb-1 small text-muted fw-bold" style="font-size: 0.7rem;">Isi per Satuan (<span id="regBaseUomLabel">PCS</span>)</label>
+                                    <input type="number" id="regCustomUomMult" class="form-control form-control-sm fw-bold" min="0.01" step="any" value="10" placeholder="10">
+                                </div>
+                            </div>
+                        </div>
+
+                        <input type="hidden" name="uom_name" id="regHiddenUomName" value="PCS">
+                        <input type="hidden" name="uom_multiplier" id="regHiddenUomMult" value="1">
+
+                        <div id="regConversionPreview" class="mt-1 fw-semibold text-primary d-none" style="font-size: 0.75rem;"></div>
+                    </div>
+
+                    {{-- HARGA SATUAN & MATA UANG --}}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark">Harga per Satuan Terpilih (Opsional)</label>
+                        <div class="shadow-sm input-group">
+                            <select name="currency_id" class="bg-white form-select fw-bold text-dark" style="max-width: 115px;">
+                                @forelse($currencies ?? [] as $curr)
+                                    <option value="{{ $curr->id }}" {{ strtoupper($curr->code) === 'IDR' ? 'selected' : '' }}>
+                                        {{ $curr->code }} ({{ $curr->symbol ?? $curr->code }})
+                                    </option>
+                                @empty
+                                    <option value="">IDR (Rp)</option>
+                                @endforelse
+                            </select>
+                            <input type="number" name="unit_price" class="form-control" min="0" step="any" placeholder="Kosongkan jika ikut master / 0 jika hadiah">
+                        </div>
+                        <div class="form-text text-muted" style="font-size: 0.72rem;">
+                            Jika memilih <strong>Pack (Isi 10)</strong>, harga otomatis dibagi 10 untuk harga satuan dasar.
                         </div>
                     </div>
 
                     <div class="mb-2">
-                        <label class="form-label fw-bold small text-muted">Keterangan / Referensi</label>
-                        <textarea name="notes" class="shadow-sm form-control" rows="2" placeholder="Contoh: Saldo awal dari stock opname..." required></textarea>
+                        <label class="form-label fw-bold small text-muted">Keterangan / Referensi <span class="text-danger">*</span></label>
+                        <textarea name="notes" class="shadow-sm form-control" rows="2" placeholder="Contoh: Saldo awal dari stock opname / hadiah vendor..." required></textarea>
                     </div>
 
                 </div>
@@ -442,33 +524,19 @@
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script>
-    $(document).ready(function() {
-        // Inisialisasi Select2 di dalam Modal agar dropdown barangnya bisa diketik/dicari
-        $('.select2-items').select2({
-            dropdownParent: $('#modalRegisterStok'),
-            theme: "default"
-        });
-    });
-</script>
-
-<script>
     function openLimitModal(itemId) {
-        // Tampilkan Modal
         var myModal = new bootstrap.Modal(document.getElementById('modalStockLimit'));
         myModal.show();
 
-        // Reset Konten
         document.getElementById('limitItemName').innerText = "Memuat data...";
-        document.getElementById('limitItemId').value = itemId; // Suntikkan ID ke form
+        document.getElementById('limitItemId').value = itemId;
         document.getElementById('limitTableBody').innerHTML = '<tr><td colspan="4" class="py-4 text-center text-muted"><div class="spinner-border text-warning spinner-border-sm me-2"></div>Memuat gudang...</td></tr>';
 
-        // Gunakan Base URL Laravel agar tidak bocor
         let ajaxUrl = "{{ url('inventory') }}/" + itemId + "/stock-limits";
 
-        // Tembak AJAX ke Controller
         fetch(ajaxUrl)
             .then(response => {
-                if(!response.ok) throw new Error("Terjadi kesalahan pada server (500)");
+                if (!response.ok) throw new Error("Terjadi kesalahan pada server (500)");
                 return response.json();
             })
             .then(data => {
@@ -485,14 +553,12 @@
                                 <input type="hidden" name="limits[${index}][warehouse_id]" value="${stock.warehouse_id}">
                                 <div class="overflow-hidden border shadow-sm input-group input-group-sm rounded-3">
                                     <input type="number" name="limits[${index}][min_stock]" class="text-center border-0 form-control fw-bold text-dark" value="${stock.min_stock}" min="0" step="any">
-                                    <!-- 🔥 LABEL SATUAN UOM 🔥 -->
                                     <span class="px-2 border-0 input-group-text bg-light text-muted small fw-bold">${data.uom}</span>
                                 </div>
                             </td>
                             <td>
                                 <div class="overflow-hidden border shadow-sm input-group input-group-sm rounded-3">
                                     <input type="number" name="limits[${index}][max_stock]" class="text-center border-0 form-control fw-bold text-primary" value="${stock.max_stock}" min="0" step="any">
-                                    <!-- 🔥 LABEL SATUAN UOM 🔥 -->
                                     <span class="px-2 border-0 input-group-text bg-light text-muted small fw-bold">${data.uom}</span>
                                 </div>
                             </td>
@@ -507,6 +573,90 @@
                 document.getElementById('limitTableBody').innerHTML = '<tr><td colspan="4" class="py-4 text-center text-danger fw-bold">Gagal memuat data. Silakan cek Inspect Element -> Network (F12).</td></tr>';
             });
     }
-</script>
 
+    $(document).ready(function() {
+        const $itemSelect = $('#regItemSelect').select2({
+            dropdownParent: $('#modalRegisterStok'),
+            theme: "default"
+        });
+
+        let currentBaseUom = 'PCS';
+
+        function syncUomConversion() {
+            const qty = parseFloat($('#regQtyInput').val()) || 0;
+            const selectedVal = $('#regUomSelect').val();
+            let mult = 1;
+            let uomName = currentBaseUom;
+
+            if (selectedVal === '__CUSTOM__') {
+                $('#regCustomUomBox').removeClass('d-none');
+                uomName = ($('#regCustomUomName').val() || 'PACK').trim();
+                mult = parseFloat($('#regCustomUomMult').val()) || 1;
+            } else {
+                $('#regCustomUomBox').addClass('d-none');
+                mult = parseFloat(selectedVal) || 1;
+                uomName = $('#regUomSelect option:selected').data('uom') || currentBaseUom;
+            }
+
+            $('#regHiddenUomName').val(uomName);
+            $('#regHiddenUomMult').val(mult);
+
+            if (mult !== 1 && qty > 0) {
+                const totalBase = qty * mult;
+                $('#regConversionPreview')
+                    .removeClass('d-none')
+                    .html(`<i class="bi bi-calculator me-1"></i>Total masuk ke kartu stok: <strong>${totalBase.toLocaleString('id-ID')} ${currentBaseUom}</strong>`);
+            } else {
+                $('#regConversionPreview').addClass('d-none').text('');
+            }
+        }
+
+        // Langsung baca data-base-uom, data-uoms, dan data-aliases dari option terpilih (seperti di Create PO Direct)
+        $itemSelect.on('change', function() {
+            const selectedOption = this.options[this.selectedIndex];
+            if (!selectedOption || !this.value) return;
+
+            currentBaseUom = selectedOption.getAttribute('data-base-uom') || 'PCS';
+            $('#regBaseUomLabel').text(currentBaseUom);
+
+            // 1. Isi dropdown Satuan (Dasar + itemUoms)
+            let uomHtml = `<option value="1" data-uom="${currentBaseUom}">${currentBaseUom} (Dasar)</option>`;
+            const uomsJson = selectedOption.getAttribute('data-uoms');
+            if (uomsJson) {
+                try {
+                    const uoms = JSON.parse(uomsJson);
+                    uoms.forEach(u => {
+                        const convQty = parseFloat(u.conversion_qty) || 1;
+                        uomHtml += `<option value="${convQty}" data-uom="${u.uom_name}">${u.uom_name} (Isi: ${convQty})</option>`;
+                    });
+                } catch (e) {}
+            }
+            uomHtml += `<option value="__CUSTOM__">+ Satuan Custom (Pack/Box)...</option>`;
+            $('#regUomSelect').html(uomHtml);
+
+            // 2. Isi Datalist Saran Nama Alternatif / Varian
+            let aliases = [];
+            try {
+                aliases = JSON.parse(selectedOption.getAttribute('data-aliases') || '[]');
+            } catch (e) {}
+
+            let optionsHtml = '';
+            aliases.forEach(al => {
+                optionsHtml += `<option value="${al}">`;
+            });
+            $('#regAliasDatalist').html(optionsHtml);
+            $('#regAliasInput').val('');
+
+            if (aliases.length > 0) {
+                $('#regAliasHint').html(`<i class="bi bi-lightbulb-fill text-warning me-1"></i>Tersedia <strong>${aliases.length} saran nama alternatif</strong> tersimpan. Klik kolom di atas untuk memilih atau ketik nama baru.`);
+            } else {
+                $('#regAliasHint').text('Belum ada nama alternatif tersimpan untuk barang ini. Ketik nama baru untuk menyimpannya otomatis.');
+            }
+
+            syncUomConversion();
+        });
+
+        $('#regUomSelect, #regQtyInput, #regCustomUomName, #regCustomUomMult').on('change keyup', syncUomConversion);
+    });
+</script>
 @endpush

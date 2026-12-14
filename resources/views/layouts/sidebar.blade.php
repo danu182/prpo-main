@@ -172,7 +172,7 @@
         {{-- 5. WAREHOUSE & INVENTORY --}}
         @can('menu_warehouse')
         @php
-            $isWarehouseActive = request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of', 'rtv.*');
+            $isWarehouseActive = request()->routeIs('goods-issues.*', 'goods-issue-returns.*', 'stock-transfers.*', 'employee-inventories.*', 'stock-adjustments.*', 'stock-opnames.*', 'inventory.index', 'inventory.stock-as-of','inventory.dashboard', 'rtv.*');
         @endphp
         <div class="sidebar-dropdown">
             <a href="#menuWarehouse" class="sidebar-link {{ $isWarehouseActive ? 'active' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isWarehouseActive ? 'true' : 'false' }}">
@@ -180,6 +180,7 @@
             </a>
             <div class="collapse {{ $isWarehouseActive ? 'show' : '' }}" id="menuWarehouse">
                 @can('view_inventory')
+                    <a href="{{ route('inventory.dashboard') }}" class="sidebar-sublink {{ request()->routeIs('inventory.dashboard') ? 'active' : '' }}">Dashboard Stok Barang</a>
                     <a href="{{ route('inventory.index') }}" class="sidebar-sublink {{ request()->routeIs('inventory.index') ? 'active' : '' }}">Ringkasan Stok Barang</a>
                     <a href="{{ route('inventory.stock-as-of') }}" class="sidebar-sublink {{ request()->routeIs('inventory.stock-as-of') ? 'active' : '' }}">Laporan Mutasi Stok (Qty)</a>
                 @endcan
