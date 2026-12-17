@@ -25,21 +25,18 @@
 
 @section('content')
 @php
-    // 1. Baca semua baris konfigurasi pembulatan dari tabel system_settings
-    $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
-        ->where('setting_key', 'like', '%rounding%')
-        ->pluck('setting_value', 'setting_key');
+    // 1. Mata Uang Default Dinamis dari Master Table `currencies` (Tanpa Hardcode IDR)
+    $defaultCurrencyObj  = $currencies->firstWhere('is_default', true) ?? $currencies->first();
+    $defaultCurrencyCode = strtoupper((string) old('currency', $defaultCurrency ?? optional($defaultCurrencyObj)->code ?? ''));
+    $currenciesById      = $currencies->keyBy('id');
 
-    // 2. Periksa semua kemungkinan key dari RoundingService::getConfig() dan system_settings
-    $serviceCfg = $roundingConfig ?? \App\Services\RoundingService::getConfig();
-    $rawDefault = $serviceCfg['mode']
+    // 2. Konfigurasi Pembulatan dari Controller `$roundingConfig` (Fallback ke RoundingService)
+    $serviceCfg  = $roundingConfig ?? \App\Services\RoundingService::getConfig();
+    $rawDefault  = $serviceCfg['mode']
         ?? $serviceCfg['default_mode']
         ?? $serviceCfg['rounding_mode']
         ?? $serviceCfg['default']
-        ?? ($rSettings['rounding_default_mode']
-            ?? $rSettings['rounding_mode']
-            ?? $rSettings['default_rounding_mode']
-            ?? 'none');
+        ?? 'none';
 
     $defaultMode = strtolower(trim((string) $rawDefault));
 
@@ -60,8 +57,8 @@
     ];
     $normalizedMode = $modeMap[$defaultMode] ?? 'none';
 
-    $upStepVal   = (float) ($serviceCfg['up_step'] ?? $serviceCfg['step_up'] ?? $serviceCfg['step'] ?? $rSettings['rounding_up_step'] ?? $rSettings['rounding_step'] ?? 1);
-    $downStepVal = (float) ($serviceCfg['down_step'] ?? $serviceCfg['step_down'] ?? $serviceCfg['step'] ?? $rSettings['rounding_down_step'] ?? $rSettings['rounding_step'] ?? 1);
+    $upStepVal   = (float) ($serviceCfg['up_step'] ?? $serviceCfg['step_up'] ?? $serviceCfg['step'] ?? 1);
+    $downStepVal = (float) ($serviceCfg['down_step'] ?? $serviceCfg['step_down'] ?? $serviceCfg['step'] ?? 1);
 
     $rConfig = [
         'default_mode' => $normalizedMode,
@@ -123,7 +120,7 @@
                                     <td class="py-2 ps-3 fw-bold text-primary">{{ $epo->po_number }}</td>
                                     <td class="py-2 text-muted">{{ \Carbon\Carbon::parse($epo->po_date)->format('d M Y') }}</td>
                                     <td class="py-2 fw-bold text-dark">{{ optional($epo->vendor)->name ?? 'Vendor Dihapus' }}</td>
-                                    <td class="py-2 text-end text-success fw-bold">{{ $epo->currency ?? 'IDR' }} {{ number_format($epo->grand_total, 2, ',', '.') }}</td>
+                                    <td class="py-2 text-end text-success fw-bold">{{ $epo->currency ?? $defaultCurrencyCode }} {{ number_format($epo->grand_total, 2, ',', '.') }}</td>
                                     <td class="py-2 text-center">
                                         <span class="px-2 badge bg-secondary rounded-pill" style="font-size: 0.65rem;">
                                             {{ optional($epo->status)->name ?? 'DRAFT' }}
@@ -160,12 +157,9 @@
                             <label class="form-label small fw-bold text-dark">Mata Uang <span class="text-danger">*</span></label>
                             <select name="currency" id="currencySelect" class="form-select bg-light fw-bold text-primary form-input-custom" required onchange="updateCurrencySymbol()">
                                 @foreach($currencies as $curr)
-                                    @php
-                                        $isCurrSelected = old('currency')
-                                            ? (strtoupper(old('currency')) === strtoupper($curr->code))
-                                            : (strtoupper($curr->code) === strtoupper($defaultCurrency ?? 'IDR'));
-                                    @endphp
-                                    <option value="{{ $curr->code }}" {{ $isCurrSelected ? 'selected' : '' }}>{{ $curr->code }} - {{ $curr->name }}</option>
+                                    <option value="{{ $curr->code }}" {{ strtoupper($curr->code) === $defaultCurrencyCode ? 'selected' : '' }}>
+                                        {{ $curr->code }} - {{ $curr->name }}
+                                    </option>
                                 @endforeach
                             </select>
                         </div>
@@ -200,17 +194,16 @@
                 @foreach($pr->items as $index => $item)
                     @php
                         // =========================================================================
-                        // PURE NATIVE QUERY MYSQL UNTUK KEMASAN & SISA JATAH PR
+                        // RESOLUSI KEMASAN MULTI-UOM & SISA JATAH PR
                         // =========================================================================
-                        $masterItem = $item->item;
-                        $baseUomId = optional($masterItem)->uom_id;
-                        $baseUomName = strtoupper(optional(optional($masterItem)->uom)->name ?? 'PCS');
+                        $masterItem  = $item->item;
+                        $baseUomId   = optional($masterItem)->uom_id;
+                        $baseUomName = strtoupper(optional(optional($masterItem)->uom)->name ?? optional($masterItem)->unit ?? '');
 
                         $nativePrItem = \Illuminate\Support\Facades\DB::table('purchase_request_items')->where('id', $item->id)->first();
 
-                        $prUomId = $nativePrItem->uom_id ?? null;
-                        $rawPrUom = $nativePrItem->uom ?? $baseUomName;
-
+                        $prUomId    = $nativePrItem->uom_id ?? null;
+                        $rawPrUom   = $nativePrItem->uom ?? $baseUomName;
                         $prConvRate = 1;
                         $cleanPrUom = $baseUomName;
 
@@ -225,7 +218,7 @@
                         if ($matchedAltById) {
                             $prConvRate = (float) $matchedAltById->conversion_qty;
                             $cleanPrUom = strtoupper($matchedAltById->uom_name);
-                            $prUomId = $matchedAltById->id;
+                            $prUomId    = $matchedAltById->id;
                         } else {
                             if (is_string($rawPrUom) && str_starts_with(trim($rawPrUom), '{')) {
                                 $uomObj = json_decode($rawPrUom, true);
@@ -238,7 +231,7 @@
                             $stringToMatch = strtoupper(trim(preg_replace('/ \(Isi:.*\)/i', '', $rawPrUom)));
                             $stringToMatch = trim(preg_replace('/ \[PO\]| \[PR\]| \[GR\]/i', '', $stringToMatch));
 
-                            if ($masterItem && $stringToMatch !== $baseUomName && $stringToMatch !== 'PCS' && $stringToMatch !== 'UNIT') {
+                            if ($masterItem && $stringToMatch !== '' && $stringToMatch !== $baseUomName) {
                                 $matchedAltByName = \Illuminate\Support\Facades\DB::table('item_uoms')
                                     ->where('item_id', $masterItem->id)
                                     ->whereRaw('UPPER(uom_name) = ?', [$stringToMatch])
@@ -247,28 +240,28 @@
                                 if ($matchedAltByName) {
                                     $prConvRate = (float) $matchedAltByName->conversion_qty;
                                     $cleanPrUom = strtoupper($matchedAltByName->uom_name);
-                                    $prUomId = $matchedAltByName->id;
+                                    $prUomId    = $matchedAltByName->id;
                                 }
                             } else {
-                                $prUomId = $baseUomId;
+                                $prUomId    = $baseUomId;
                                 $cleanPrUom = $baseUomName;
                             }
                         }
 
                         $safePrUom = $prConvRate > 1 ? $cleanPrUom . ' (Isi: ' . $prConvRate . ' ' . $baseUomName . ')' : $cleanPrUom;
 
-                        $targetBaseQty = (float)$nativePrItem->qty * $prConvRate;
-                        $orderedBaseQty = (float)($nativePrItem->ordered_qty ?? 0) * $prConvRate;
-                        $sisaBaseQty = max(0, $targetBaseQty - $orderedBaseQty);
-
-                        $remainingNominal = $prConvRate > 0 ? ($sisaBaseQty / $prConvRate) : 0;
-                        $remainingNominal = round($remainingNominal, 4);
+                        $targetBaseQty    = (float) $nativePrItem->qty * $prConvRate;
+                        $orderedBaseQty   = (float) ($nativePrItem->ordered_qty ?? 0) * $prConvRate;
+                        $sisaBaseQty      = max(0, $targetBaseQty - $orderedBaseQty);
+                        $remainingNominal = $prConvRate > 0 ? round($sisaBaseQty / $prConvRate, 4) : 0;
 
                         $itemStatus = strtoupper(trim($nativePrItem->status ?? ''));
                         if ($sisaBaseQty <= 0 || !in_array($itemStatus, ['APPROVED', 'PARTIAL', 'PARTIAL_PO'])) { continue; }
 
                         $suggestedVendorId = $item->suggested_vendor_id;
-                        $quote = $suggestedVendorId ? optional($item->vendorQuotes)->where('vendor_id', $suggestedVendorId)->first() : optional($item->vendorQuotes)->first();
+                        $quote = $suggestedVendorId
+                            ? optional($item->vendorQuotes)->where('vendor_id', $suggestedVendorId)->first()
+                            : optional($item->vendorQuotes)->first();
                         $price = $quote ? ($quote->quoted_price ?? $quote->price ?? 0) : 0;
 
                         $existingAliases = optional($masterItem)->aliases ?? collect();
@@ -287,7 +280,7 @@
                             </div>
                             <div class="text-end">
                                 <div class="mb-1 small text-muted fw-bold text-uppercase">Netto Item</div>
-                                <h5 class="mb-0 fw-bolder text-primary"><span class="currency-label fs-6 text-muted me-1">IDR</span><span class="subtotal-display">0</span></h5>
+                                <h5 class="mb-0 fw-bolder text-primary"><span class="currency-label fs-6 text-muted me-1">{{ $defaultCurrencyCode }}</span><span class="subtotal-display">0</span></h5>
                                 <input type="hidden" class="subtotal-input" value="0">
                             </div>
                         </div>
@@ -306,10 +299,10 @@
                                         <button type="button" class="btn btn-sm btn-outline-info rounded-pill fw-bold btn-pecah" onclick="splitItem(this)"><i class="bi bi-diagram-2-fill"></i> Pecah Vendor</button>
                                     </div>
 
-                                    {{-- INPUT NAMA TOKO SPESIFIK --}}
+                                    {{-- INPUT NAMA TOKO SPESIFIK (PER ITEM AGAR AMAN SAAT MULTI-VENDOR / SPLIT) --}}
                                     <div class="mt-3 form-group">
                                         <label class="form-label small fw-bold text-dark">Nama Toko Spesifik (Opsional)</label>
-                                        <input type="text" name="vendor_sub_name" class="form-control form-input-custom" value="{{ old('vendor_sub_name') }}" placeholder="Contoh: Vortexindo.Computer (Jika beli di Tokopedia)">
+                                        <input type="text" name="po_items[{{ $index }}][vendor_sub_name]" class="form-control form-input-custom" value="{{ old("po_items.$index.vendor_sub_name") }}" placeholder="Contoh: Vortexindo.Computer (Jika beli di Marketplace)">
                                         <small class="text-muted">Gunakan ini jika Anda memilih vendor berupa Marketplace.</small>
                                     </div>
                                 </div>
@@ -367,11 +360,7 @@
                                                         <div class="gap-2 d-flex flex-column">
                                                             @foreach($item->vendorQuotes as $vq)
                                                                 @php
-                                                                    $vqCurr = 'IDR';
-                                                                    if($vq->currency_id) {
-                                                                        $currObj = \App\Models\Currency::find($vq->currency_id);
-                                                                        if($currObj) $vqCurr = $currObj->code;
-                                                                    }
+                                                                    $vqCurr = optional($currenciesById->get($vq->currency_id))->code ?? $defaultCurrencyCode;
                                                                 @endphp
                                                                 <div class="p-2 bg-white border border-opacity-50 shadow-sm border-info rounded-3">
                                                                     <div class="pb-2 mb-1 border-bottom border-info-subtle">
@@ -409,7 +398,7 @@
 
                                     <select name="po_items[{{ $index }}][uom_id]" class="shadow-sm form-select border-primary text-primary fw-bold uom-selector" data-current-conv="{{ $prConvRate }}" onchange="updateRowUom(this, {{ $index }})">
                                         <option value="{{ $prUomId }}" data-name="{{ $safePrUom }}" data-conv="{{ $prConvRate }}" selected>
-                                            {{ $cleanPrUom }} @if($prConvRate > 1) (Isi: {{(float)$prConvRate}} {{ $baseUomName }}) @endif [PR]
+                                            {{ $cleanPrUom }} @if($prConvRate > 1) (Isi: {{ (float) $prConvRate }} {{ $baseUomName }}) @endif [PR]
                                         </option>
 
                                         @if($prConvRate != 1)
@@ -419,9 +408,9 @@
                                         @if(optional($masterItem)->itemUoms)
                                             @foreach($masterItem->itemUoms as $altUom)
                                                 @php
-                                                    $altVal = $altUom->uom_id ?? $altUom->id;
-                                                    $altConv = (float)$altUom->conversion_qty;
-                                                    $safeAltVal = $altVal . str_repeat(' ', $loop->iteration + 1);
+                                                    $altVal          = $altUom->uom_id ?? $altUom->id;
+                                                    $altConv         = (float) $altUom->conversion_qty;
+                                                    $safeAltVal      = $altVal . str_repeat(' ', $loop->iteration + 1);
                                                     $isExactSameAsPr = ($altConv == $prConvRate && strtoupper(trim($altUom->uom_name)) === strtoupper($cleanPrUom));
                                                 @endphp
 
@@ -440,25 +429,34 @@
                                 <div class="col-md-3">
                                     <label class="form-label small fw-bold text-dark">Harga Satuan <span class="text-danger">*</span></label>
                                     <div class="shadow-sm input-group-modern">
-                                        <span class="input-group-text currency-label">IDR</span>
+                                        <span class="input-group-text currency-label">{{ $defaultCurrencyCode }}</span>
                                         <input type="number" name="po_items[{{ $index }}][unit_price]" class="form-control text-end fw-bold price-input" value="{{ $price }}" min="0" step="any" oninput="calculateRow(this)" required>
                                     </div>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label small fw-bold text-dark">Diskon per Item</label>
                                     <div class="shadow-sm input-group-modern">
-                                        <select name="po_items[{{ $index }}][discount_type]" class="text-center form-select fw-bold text-secondary disc-type" style="flex: 0 0 85px;" onchange="calculateRow(this)"><option value="PERCENT">%</option><option value="FIXED">IDR</option></select>
+                                        <select name="po_items[{{ $index }}][discount_type]" class="text-center form-select fw-bold text-secondary disc-type" style="flex: 0 0 85px;" onchange="calculateRow(this)">
+                                            <option value="PERCENT">%</option>
+                                            <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
+                                        </select>
                                         <input type="number" name="po_items[{{ $index }}][discount_value]" class="form-control text-end fw-bold text-danger disc-val" value="0" min="0" step="any" oninput="calculateRow(this)">
                                     </div>
                                     <input type="hidden" name="po_items[{{ $index }}][discount_amount]" class="disc-amt-hidden" value="0">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label small fw-bold text-dark">Pajak (VAT/PPN)</label>
+                                    <label class="form-label small fw-bold text-dark">Pajak</label>
                                     <div class="shadow-sm input-group-modern">
-                                        <select name="po_items[{{ $index }}][tax_type]" class="text-center form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleTaxUI(this); calculateRow(this)"><option value="PERCENT">%</option><option value="FIXED">IDR</option></select>
+                                        <select name="po_items[{{ $index }}][tax_type]" class="text-center form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleTaxUI(this); calculateRow(this)">
+                                            <option value="PERCENT">%</option>
+                                            <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
+                                        </select>
                                         <select name="po_items[{{ $index }}][tax_id]" class="form-select text-end fw-bold text-info tax-master-select" onchange="applyMasterTax(this); calculateRow(this)">
-                                            <option value="" data-rate="0">- Tanpa Pajak -</option><option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
-                                            @foreach($taxes as $tax)<option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }}</option>@endforeach
+                                            <option value="" data-rate="0">- Tanpa Pajak -</option>
+                                            <option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
+                                            @foreach($taxes as $tax)
+                                                <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }}</option>
+                                            @endforeach
                                         </select>
                                         <input type="number" name="po_items[{{ $index }}][tax_value]" class="form-control text-end fw-bold text-info tax-val-input d-none" value="0" min="0" step="any" oninput="calculateRow(this)">
                                     </div>
@@ -540,7 +538,7 @@
                 <div class="p-4 text-center text-white bg-primary">
                     <div class="mb-2 small fw-bolder text-white-50 text-uppercase" style="letter-spacing: 1.5px;">Estimasi Total PO</div>
                     <div class="d-flex justify-content-center align-items-center">
-                        <span class="opacity-75 currency-label fs-5 me-2 fw-bold">IDR</span>
+                        <span class="opacity-75 currency-label fs-5 me-2 fw-bold">{{ $defaultCurrencyCode }}</span>
                         <h1 class="mb-0 fw-bolder" id="lblGrandTotal" style="font-size: 2.5rem;">0</h1>
                     </div>
                 </div>
@@ -556,7 +554,7 @@
                                     </select>
                                     <select name="global_discounts[0][type]" class="px-1 text-center border-0 form-select bg-light fw-bold" style="flex: 0 0 75px;" onchange="calculateGrandTotal()">
                                         <option value="PERCENT">%</option>
-                                        <option value="FIXED" class="dynamic-currency-text">IDR</option>
+                                        <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                                     </select>
                                     <input type="number" name="global_discounts[0][value]" class="px-2 border-0 form-control text-end fw-bold text-danger global-disc-val" value="0" min="0" step="any" oninput="calculateGrandTotal()">
                                 </div>
@@ -575,13 +573,13 @@
                                     </select>
                                     <select name="global_taxes[0][type]" class="px-1 text-center bg-white border-0 form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 75px;" onchange="toggleTaxUI(this); calculateGrandTotal()">
                                         <option value="PERCENT">%</option>
-                                        <option value="FIXED" class="dynamic-currency-text">IDR</option>
+                                        <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                                     </select>
                                     <select name="global_taxes[0][tax_id]" class="bg-white border-0 form-select text-end fw-bold text-info tax-master-select" onchange="applyMasterTax(this); calculateGrandTotal()">
                                         <option value="" data-rate="0">- Tanpa Pajak -</option>
                                         <option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
                                         @foreach($taxes as $tax)
-                                            <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option>
+                                            <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
                                         @endforeach
                                     </select>
                                     <input type="number" name="global_taxes[0][value]" class="px-2 border-0 form-control text-end fw-bold text-primary tax-val-input global-tax-val d-none" value="0" min="0" step="any" oninput="calculateGrandTotal()">
@@ -594,7 +592,7 @@
                     {{-- Mode Pembulatan Dinamis dari System Settings --}}
                     <div class="p-3 mb-4 border bg-light rounded-3 border-secondary-subtle">
                         <label for="rounding_mode" class="mb-2 form-label small fw-bold text-dark">
-                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Item #1 / Vendor)
+                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Per PO Vendor)
                         </label>
                         <select name="rounding_mode"
                                 id="rounding_mode"
@@ -622,11 +620,11 @@
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Total Diskon Item (-)</span><span class="fw-bold" id="lblTotalItemDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-primary fw-bolder"><span>DPP (Dasar Pajak)</span><span id="lblDpp">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger fw-bolder"><span>Diskon Global (-)</span><span id="lblGlobalDisc">0</span></div>
-                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak PPN (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-success"><span>Biaya Tambahan (+)</span><span class="fw-bold" id="lblCharges">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Sebelum Pembulatan</span><span class="fw-semibold" id="lblRawTotal">0</span></div>
-                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan (Item #1)</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
+                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
 
                     <h6 class="pt-2 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal &amp; Pembayaran</h6>
                     <div class="mb-3">
@@ -806,7 +804,7 @@
     function addGlobalDiscRow() {
         gDiscIdx++;
         let vendorsHtml = document.querySelector('.dynamic-vendor-select').innerHTML;
-        let currentCurrency = document.getElementById('currencySelect').value || 'IDR';
+        let currentCurrency = document.getElementById('currencySelect').value || '';
         let template = `
             <div class="pb-2 mb-2 border-white global-disc-row border-bottom position-relative">
                 <div class="mb-1 overflow-hidden border shadow-sm input-group input-group-sm rounded-2 input-group-modern">
@@ -828,8 +826,8 @@
     function addGlobalTaxRow() {
         gTaxIdx++;
         let vendorsHtml = document.querySelector('.dynamic-vendor-select').innerHTML;
-        let currentCurrency = document.getElementById('currencySelect').value || 'IDR';
-        let taxesOptions = `<option value="" data-rate="0">- Tanpa Pajak -</option><option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>@foreach($taxes as $tax)<option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option>@endforeach`;
+        let currentCurrency = document.getElementById('currencySelect').value || '';
+        let taxesOptions = `<option value="" data-rate="0">- Tanpa Pajak -</option><option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>@foreach($taxes as $tax)<option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>@endforeach`;
 
         let template = `
             <div class="pb-2 mb-2 border-white global-tax-row border-bottom position-relative">
@@ -1119,8 +1117,6 @@
                 globalDiscAmt += amt;
             }
         });
-
-        let dppAfterGlobalDisc = totalDpp - globalDiscAmt;
 
         let globalTaxAmt = 0;
         let vendorGlobalTax = {};

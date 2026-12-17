@@ -261,7 +261,7 @@ Route::middleware('auth')->group(function () {
 
 
         Route::get('/{item_id}/uom-aliases', [InventoryController::class, 'getItemUomAndAliases'])->name('uom_aliases');
-        
+
         Route::get('/', [InventoryController::class, 'index'])->name('index');
         Route::post('/adjustment', [InventoryController::class, 'storeAdjustment'])->name('adjustment');
         Route::post('/usage', [InventoryController::class, 'storeUsage'])->name('usage');

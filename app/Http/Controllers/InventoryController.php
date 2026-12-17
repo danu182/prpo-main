@@ -374,108 +374,6 @@ class InventoryController extends Controller
 
 
 
-    // public function storeAdjustment(Request $request)
-    // {
-    //     $request->validate([
-    //         'item_id'      => 'required|exists:items,id',
-    //         'warehouse_id' => 'required|exists:warehouses,id',
-    //         'qty'          => 'required|numeric|min:0.1',
-    //         'currency_id'  => 'nullable|exists:currencies,id',
-    //         'unit_price'   => 'nullable|numeric|min:0',
-    //         'notes'        => 'required|string',
-    //     ]);
-
-    //     try {
-    //         DB::transaction(function () use ($request) {
-    //             $warehouseObj = Warehouse::findOrFail($request->warehouse_id);
-    //             $companyId    = $warehouseObj->company_id ?? auth()->user()->company_id ?? 1;
-    //             $item         = Item::lockForUpdate()->findOrFail($request->item_id);
-
-    //             $stock = InventoryStock::firstOrCreate(
-    //                 [
-    //                     'company_id'   => $companyId,
-    //                     'item_id'      => $request->item_id,
-    //                     'warehouse_id' => $request->warehouse_id,
-    //                 ],
-    //                 ['stock_qty' => 0]
-    //             );
-
-    //             $trueIn = StockMutation::where('item_id', $request->item_id)
-    //                 ->where('warehouse_id', $request->warehouse_id)
-    //                 ->where('type', 'IN')
-    //                 ->sum('qty');
-    //             $trueOut = StockMutation::where('item_id', $request->item_id)
-    //                 ->where('warehouse_id', $request->warehouse_id)
-    //                 ->where('type', '!=', 'IN')
-    //                 ->where('reference_number', 'not like', 'GI-AST%')
-    //                 ->sum('qty');
-    //             $trueQty = (float) ($trueIn - $trueOut);
-
-    //             $stock->update(['stock_qty' => $trueQty + (float) $request->qty]);
-
-    //             $balanceBefore = (float) $item->current_stock;
-    //             $balanceAfter  = $balanceBefore + (float) $request->qty;
-
-    //             $currencyObj = $request->filled('currency_id')
-    //                 ? \App\Models\Currency::find($request->currency_id)
-    //                 : \App\Models\Currency::where('code', 'IDR')->first();
-
-    //             $currCode   = strtoupper($currencyObj->code ?? 'IDR');
-    //             $currSymbol = $currencyObj->symbol ?? ($currCode === 'IDR' ? 'Rp' : $currCode);
-    //             $decimals   = in_array($currCode, ['IDR', 'JPY']) ? 0 : 2;
-
-    //             $updateItemData = ['current_stock' => $balanceAfter];
-    //             if ($request->filled('unit_price') && (float) $request->unit_price > 0) {
-    //                 $updateItemData['purchase_price'] = (float) $request->unit_price;
-
-    //                 $itemColumns = \Illuminate\Support\Facades\Schema::getColumnListing('items');
-    //                 if ($currencyObj && in_array('currency_id', $itemColumns)) {
-    //                     $updateItemData['currency_id'] = $currencyObj->id;
-    //                 }
-    //                 if (in_array('currency', $itemColumns)) {
-    //                     $updateItemData['currency'] = $currCode;
-    //                 }
-    //             }
-    //             $item->update($updateItemData);
-
-    //             $openingRef = DocumentNumberService::stockOpening();
-
-    //             $finalNotes = $request->notes;
-    //             if ($request->filled('unit_price') && (float) $request->unit_price > 0) {
-    //                 $finalNotes .= " | Harga Satuan: {$currSymbol} " . number_format((float) $request->unit_price, $decimals, ',', '.');
-    //             }
-
-    //             StockMutation::create([
-    //                 'item_id'          => $request->item_id,
-    //                 'warehouse_id'     => $request->warehouse_id,
-    //                 'type'             => 'IN',
-    //                 'qty'              => $request->qty,
-    //                 'balance_before'   => $trueQty,
-    //                 'balance_after'    => $trueQty + (float) $request->qty,
-    //                 'reference_number' => $openingRef,
-    //                 'notes'            => $finalNotes,
-    //                 'created_by'       => auth()->id(),
-    //             ]);
-
-    //             if (class_exists(InventoryMovement::class)) {
-    //                 InventoryMovement::create([
-    //                     'inventory_stock_id' => $stock->id,
-    //                     'warehouse_id'       => $request->warehouse_id,
-    //                     'type'               => 'IN',
-    //                     'qty'                => $request->qty,
-    //                     'reference_number'   => $openingRef,
-    //                     'notes'              => $finalNotes,
-    //                     'created_by'         => auth()->id(),
-    //                 ]);
-    //             }
-    //         });
-
-    //         return back()->with('success', 'Stok berhasil diregister ke Gudang!');
-    //     } catch (\Exception $e) {
-    //         return back()->with('error', 'Gagal mendaftar stok: ' . $e->getMessage());
-    //     }
-    // }
-
     public function downloadTemplate()
     {
         return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\InventoryTemplateExport, 'Template_Saldo_Awal_Stok.xlsx');
@@ -1703,10 +1601,10 @@ class InventoryController extends Controller
                 // 4. Konversi harga satuan input menjadi harga per satuan dasar (Base UoM)
                 $currencyObj = $request->filled('currency_id')
                     ? \App\Models\Currency::find($request->currency_id)
-                    : \App\Models\Currency::where('code', 'IDR')->first();
+                    : \App\Models\Currency::where('is_active', 1)->first();
 
-                $currCode   = strtoupper($currencyObj->code ?? 'IDR');
-                $currSymbol = $currencyObj->symbol ?? ($currCode === 'IDR' ? 'Rp' : $currCode);
+                $currCode   = strtoupper($currencyObj->code ?? '');
+                $currSymbol = $currencyObj->symbol ?? $currCode;
                 $decimals   = in_array($currCode, ['IDR', 'JPY']) ? 0 : 2;
 
                 $inputUnitPrice = $request->filled('unit_price') ? (float) $request->unit_price : null;

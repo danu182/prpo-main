@@ -291,8 +291,8 @@
                 {{-- RINCIAN LENGKAP SAAT FORMAT = DETAIL --}}
                 @if($hasItemDisc)
                     <tr>
-                        <td colspan="4" style="text-align: right; padding-right: 15px; color: #b91c1c;">Diskon Item</td>
-                        <td style="padding: 4px 6px; color: #b91c1c;">
+                        <td colspan="4" style="text-align: right; padding-right: 15px; color: #000;">Diskon Item</td>
+                        <td style="padding: 4px 6px; color: #000;">
                             <table class="amount-box">
                                 <tr>
                                     <td class="curr-txt">{{ $currency }}</td>
@@ -492,7 +492,7 @@
                         @if($approverSigBase64)
                             <img src="{{ $approverSigBase64 }}" style="max-height: 58px; max-width: 140px; object-fit: contain;">
                         @elseif($isApproved && $type === 'digital')
-                            <div style="padding-top: 20px; font-size: 7.5pt; font-weight: bold; color: #15803d;">
+                            <div style="padding-top: 20px; font-size: 7.5pt; font-weight: bold; color: #000;">
                                 [APPROVED DIGITALLY]
                             </div>
                         @endif

@@ -79,5 +79,10 @@ class BillRequest extends Model implements HasMedia
         return $this->hasMany(BillRounding::class, 'bill_request_id');
     }
 
+    public function creator()
+    {
+        return $this->belongsTo(\App\Models\User::class, 'user_id');
+    }
+
 
 }

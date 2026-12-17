@@ -23,6 +23,7 @@
 
 @section('content')
 @php
+    // 1. Peta Nama Alternatif / Varian Barang
     $itemAliasesMap = [];
     if (isset($masterItems)) {
         foreach ($masterItems as $mItem) {
@@ -30,22 +31,14 @@
         }
     }
 
-    // Paksa baca segar (fresh = true) agar tidak tertahan static cache
-    \App\Services\RoundingService::clearCache();
-    $serviceCfg = \App\Services\RoundingService::getConfig(true);
+    // 2. Mata Uang Default Dinamis dari Master Table `currencies` (Tanpa Hardcode IDR)
+    $defaultCurrencyObj  = $currencies->firstWhere('is_default', true) ?? $currencies->first();
+    $defaultCurrencyCode = strtoupper((string) old('currency', optional($defaultCurrencyObj)->code ?? ''));
 
-    // Fallback baca semua kemungkinan key rounding di system_settings
-    $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
-        ->where('setting_key', 'like', '%rounding%')
-        ->pluck('setting_value', 'setting_key');
+    // 3. Konfigurasi Pembulatan dari Controller `$roundingConfig` (Fallback ke RoundingService)
+    $serviceCfg = $roundingConfig ?? \App\Services\RoundingService::getConfig();
 
-    $rawDefault = ($serviceCfg['default_mode'] !== 'none' ? $serviceCfg['default_mode'] : null)
-        ?? $rSettings['rounding_default_mode']
-        ?? $rSettings['rounding_mode']
-        ?? $rSettings['opex_rounding_mode']
-        ?? $serviceCfg['default_mode']
-        ?? 'none';
-
+    $rawDefault  = $serviceCfg['default_mode'] ?? 'none';
     $defaultMode = strtolower(trim((string) $rawDefault));
 
     $modeMap = [
@@ -139,12 +132,9 @@
                             <label class="form-label small fw-bold text-dark">Mata Uang <span class="text-danger">*</span></label>
                             <select name="currency" id="currencySelect" class="form-select bg-light fw-bold text-primary form-input-custom" required onchange="updateCurrencySymbol()">
                                 @foreach($currencies as $curr)
-                                    @php
-                                        $isCurrSelected = old('currency')
-                                            ? (strtoupper(old('currency')) === strtoupper($curr->code))
-                                            : (strtoupper($curr->code) === 'IDR');
-                                    @endphp
-                                    <option value="{{ $curr->code }}" {{ $isCurrSelected ? 'selected' : '' }}>{{ $curr->code }} - {{ $curr->name }}</option>
+                                    <option value="{{ $curr->code }}" {{ strtoupper($curr->code) === $defaultCurrencyCode ? 'selected' : '' }}>
+                                        {{ $curr->code }} - {{ $curr->name }}
+                                    </option>
                                 @endforeach
                             </select>
                         </div>
@@ -254,33 +244,38 @@
                 <div class="p-4 text-center text-white bg-primary">
                     <div class="mb-2 small fw-bolder text-white-50 text-uppercase" style="letter-spacing: 1.5px;">Estimasi Total PO</div>
                     <div class="d-flex justify-content-center align-items-center">
-                        <span class="opacity-75 currency-label fs-5 me-2 fw-bold">IDR</span>
+                        <span class="opacity-75 currency-label fs-5 me-2 fw-bold">{{ $defaultCurrencyCode }}</span>
                         <h1 class="mb-0 fw-bolder" id="lblGrandTotal" style="font-size: 2.5rem;">0</h1>
                     </div>
                 </div>
 
                 <div class="p-4 card-body">
-                    {{-- Diskon & Pajak Global --}}
+                    {{-- Diskon Global --}}
                     <div class="p-3 mb-3 border bg-light rounded-3 border-warning-subtle">
                         <label class="mb-2 form-label small fw-bold text-dark"><i class="bi bi-tags-fill me-1 text-danger"></i> Diskon Global</label>
                         <div class="mb-1 overflow-hidden border shadow-sm input-group input-group-sm rounded-2 input-group-modern">
                             <select name="global_discount_type" id="globalDiscType" class="px-1 text-center bg-white border-0 form-select fw-bold tax-type-select" style="flex: 0 0 85px;" onchange="calculateGrandTotal()">
-                                <option value="PERCENT">%</option><option value="FIXED" class="dynamic-currency-text">IDR</option>
+                                <option value="PERCENT">%</option>
+                                <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                             </select>
                             <input type="number" name="global_discount_value" id="globalDiscValue" class="px-2 border-0 form-control text-end fw-bold text-danger" value="{{ old('global_discount_value', 0) }}" min="0" step="any" oninput="calculateGrandTotal()">
                         </div>
                     </div>
 
+                    {{-- Pajak Global (Dinamis dari Master Tabel taxes) --}}
                     <div class="p-3 mb-4 border bg-light rounded-3 border-primary-subtle">
-                        <label class="mb-2 form-label small fw-bold text-dark"><i class="bi bi-bank me-1 text-primary"></i> Pajak Global (PPN)</label>
+                        <label class="mb-2 form-label small fw-bold text-dark"><i class="bi bi-bank me-1 text-primary"></i> Pajak Global</label>
                         <div class="mb-1 overflow-hidden border shadow-sm input-group input-group-sm rounded-2 input-group-modern">
                             <select name="global_tax_type" id="globalTaxType" class="px-1 text-center bg-white border-0 form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleGlobalTaxUI(this); calculateGrandTotal()">
-                                <option value="PERCENT">%</option><option value="FIXED" class="dynamic-currency-text">IDR</option>
+                                <option value="PERCENT">%</option>
+                                <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                             </select>
                             <select class="bg-white border-0 form-select text-end fw-bold text-info" id="globalTaxMasterSelect" onchange="applyGlobalMasterTax(this); calculateGrandTotal()">
                                 <option value="" data-rate="0">- Tanpa Pajak -</option>
                                 <option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
-                                @foreach($taxes as $tax) <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option> @endforeach
+                                @foreach($taxes as $tax)
+                                    <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
+                                @endforeach
                             </select>
                             <input type="number" name="global_tax_value" id="globalTaxValue" class="px-2 border-0 form-control text-end fw-bold text-primary d-none" value="{{ old('global_tax_value', 0) }}" min="0" step="any" oninput="calculateGrandTotal()">
                         </div>
@@ -289,7 +284,7 @@
                     {{-- Mode Pembulatan Dinamis dari System Settings --}}
                     <div class="p-3 mb-4 border bg-light rounded-3 border-secondary-subtle">
                         <label for="rounding_mode" class="mb-2 form-label small fw-bold text-dark">
-                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Item #1)
+                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan
                         </label>
                         <select name="rounding_mode"
                                 id="rounding_mode"
@@ -318,11 +313,11 @@
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Total Diskon Item (-)</span><span class="fw-bold" id="lblTotalItemDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-primary fw-bolder"><span>DPP (Dasar Pajak)</span><span id="lblDpp">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger fw-bolder"><span>Diskon Global (-)</span><span id="lblGlobalDisc">0</span></div>
-                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak PPN (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak (+)</span><span class="fw-bold text-dark" id="lblTax">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-success"><span>Biaya Tambahan (+)</span><span class="fw-bold" id="lblCharges">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Sebelum Pembulatan</span><span class="fw-semibold" id="lblRawTotal">0</span></div>
-                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan (Item #1)</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
+                    <div class="pb-3 mb-4 d-flex justify-content-between small text-primary border-bottom"><span>Selisih Pembulatan</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
 
                     {{-- TANGGAL & TERMIN --}}
                     <h6 class="pt-2 pb-2 mb-3 fw-bold text-dark border-bottom">Jadwal &amp; Pembayaran</h6>
@@ -363,14 +358,14 @@
         <option value="">-- Pilih Barang Master --</option>
         @foreach($masterItems as $m)
             @php
-                $baseUomName = 'PCS';
+                $baseUomName = '';
                 if ($m->uom_id && $m->uom) {
-                    $baseUomName = $m->uom->name ?? $m->uom->uom_name ?? 'PCS';
+                    $baseUomName = $m->uom->name ?? $m->uom->uom_name ?? '';
                 } elseif (!empty($m->unit)) {
                     $baseUomName = $m->unit;
                 }
             @endphp
-            <option value="{{ $m->id }}" data-base-uom="{{ $baseUomName }}" data-uoms="{{ json_encode($m->itemUoms) }}">
+            <option value="{{ $m->id }}" data-base-uom="{{ $baseUomName }}" data-uoms="{{ json_encode($m->itemUoms ?? []) }}">
                 {{ $m->code }} - {{ $m->name }}
             </option>
         @endforeach
@@ -403,7 +398,7 @@
             <div class="text-end d-flex align-items-center">
                 <div class="me-4">
                     <div class="mb-1 small text-muted fw-bold text-uppercase">Netto Item</div>
-                    <h5 class="mb-0 fw-bolder text-primary"><span class="currency-label fs-6 text-muted me-1">IDR</span><span class="subtotal-display">0</span></h5>
+                    <h5 class="mb-0 fw-bolder text-primary"><span class="currency-label fs-6 text-muted me-1">{{ $defaultCurrencyCode }}</span><span class="subtotal-display">0</span></h5>
                     <input type="hidden" class="subtotal-input" value="0">
                 </div>
                 <button type="button" class="p-0 border-0 btn btn-link text-danger" onclick="removeRow(this)" title="Hapus Barang"><i class="bi bi-trash-fill fs-4"></i></button>
@@ -457,12 +452,12 @@
                     <select name="po_items[INDEX][uom_id]" id="uomSelect_INDEX" class="shadow-sm form-select border-primary text-primary fw-bold uom-selector" onchange="updateUomName(this, 'INDEX')">
                         <option value="">- Pilih Barang Dulu -</option>
                     </select>
-                    <input type="hidden" name="po_items[INDEX][uom]" id="uomName_INDEX" value="PCS">
+                    <input type="hidden" name="po_items[INDEX][uom]" id="uomName_INDEX" value="">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label small fw-bold text-dark">Harga Satuan <span class="text-danger">*</span></label>
                     <div class="shadow-sm input-group-modern">
-                        <span class="input-group-text currency-label">IDR</span>
+                        <span class="input-group-text currency-label">{{ $defaultCurrencyCode }}</span>
                         <input type="number" name="po_items[INDEX][unit_price]" class="form-control text-end fw-bold price-input" value="0" min="0" step="any" oninput="calculateRow(this)" required>
                     </div>
                 </div>
@@ -470,22 +465,26 @@
                     <label class="form-label small fw-bold text-dark">Diskon per Item</label>
                     <div class="shadow-sm input-group-modern">
                         <select name="po_items[INDEX][discount_type]" class="text-center form-select fw-bold text-secondary disc-type" style="flex: 0 0 85px;" onchange="calculateRow(this)">
-                            <option value="PERCENT">%</option><option value="FIXED" class="dynamic-currency-text">IDR</option>
+                            <option value="PERCENT">%</option>
+                            <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                         </select>
                         <input type="number" name="po_items[INDEX][discount_value]" class="form-control text-end fw-bold text-danger disc-val" value="0" min="0" step="any" oninput="calculateRow(this)">
                     </div>
                     <input type="hidden" name="po_items[INDEX][discount_amount]" class="disc-amt-hidden" value="0">
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-bold text-dark">Pajak (VAT/PPN)</label>
+                    <label class="form-label small fw-bold text-dark">Pajak</label>
                     <div class="shadow-sm input-group-modern">
                         <select name="po_items[INDEX][tax_type]" class="text-center form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleItemTaxUI(this); calculateRow(this)">
-                            <option value="PERCENT">%</option><option value="FIXED" class="dynamic-currency-text">IDR</option>
+                            <option value="PERCENT">%</option>
+                            <option value="FIXED" class="dynamic-currency-text">{{ $defaultCurrencyCode }}</option>
                         </select>
                         <select name="po_items[INDEX][tax_id]" class="form-select text-end fw-bold text-info tax-master-select" onchange="applyItemMasterTax(this); calculateRow(this)">
                             <option value="" data-rate="0">- Tanpa -</option>
                             <option value="MANUAL_PERCENT" data-rate="0">Mnl(%)</option>
-                            @foreach($taxes as $tax) <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option> @endforeach
+                            @foreach($taxes as $tax)
+                                <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
+                            @endforeach
                         </select>
                         <input type="number" name="po_items[INDEX][tax_value]" class="form-control text-end fw-bold text-info tax-val-input d-none" value="0" min="0" step="any" oninput="calculateRow(this)">
                     </div>
@@ -609,7 +608,7 @@
     function onItemSelect(selectObj, index) {
         let selectedOption = selectObj.options[selectObj.selectedIndex];
         let selectedItemId = selectObj.value;
-        let baseUom = selectedOption.getAttribute('data-base-uom') || 'PCS';
+        let baseUom = selectedOption.getAttribute('data-base-uom') || '';
         let uomsJson = selectedOption.getAttribute('data-uoms');
 
         let itemNameRaw = selectedOption.text;
@@ -637,7 +636,8 @@
         }
 
         let uomSelect = document.getElementById('uomSelect_' + index);
-        uomSelect.innerHTML = `<option value="" data-name="${baseUom}">${baseUom} (Dasar)</option>`;
+        let baseLabel = baseUom ? `${baseUom} (Dasar)` : '- Satuan Dasar -';
+        uomSelect.innerHTML = `<option value="" data-name="${baseUom}">${baseLabel}</option>`;
 
         if (uomsJson) {
             try {
@@ -652,12 +652,12 @@
     }
 
     function updateUomName(selectObj, index) {
-        let name = selectObj.options[selectObj.selectedIndex]?.getAttribute('data-name') || 'PCS';
+        let name = selectObj.options[selectObj.selectedIndex]?.getAttribute('data-name') || '';
         document.getElementById('uomName_' + index).value = name;
     }
 
     // ==========================================
-    // LOGIKA PERHITUNGAN (MEMBULATKAN KESELURUHAN PO TERMASUK PAJAK/DISKON GLOBAL)
+    // LOGIKA PERHITUNGAN
     // ==========================================
     function calculateRow(el) {
         let row = el.closest('.item-row');

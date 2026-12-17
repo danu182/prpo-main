@@ -41,7 +41,7 @@
         }
     }
 
-    // Ambil konfigurasi pembulatan dinamis dari database (system_settings)
+    // Ambil konfigurasi pembulatan dinamis dari controller atau database (system_settings)
     $rSettings = \Illuminate\Support\Facades\DB::table('system_settings')
         ->whereIn('setting_key', ['rounding_default_mode', 'rounding_up_step', 'rounding_down_step'])
         ->pluck('setting_value', 'setting_key');
@@ -156,13 +156,13 @@
             <div id="itemsContainer">
                 @foreach($po->items as $item)
                     @php
-                        $masterItem = $item->item;
-                        $baseUomId = optional($masterItem)->uom_id;
-                        $baseUomName = optional(optional($masterItem)->uom)->name ?? 'PCS';
+                        $masterItem  = $item->item;
+                        $baseUomId   = optional($masterItem)->uom_id;
+                        $baseUomName = optional(optional($masterItem)->uom)->name ?? optional($masterItem)->unit ?? '';
 
-                        $prItem = $item->purchaseRequestItem ?? \App\Models\PurchaseRequestItem::find($item->purchase_request_item_id);
+                        $prItem         = $item->purchaseRequestItem ?? \App\Models\PurchaseRequestItem::find($item->purchase_request_item_id);
                         $prItemConvRate = 1;
-                        $prUomId = optional($prItem)->uom_id ?? $baseUomId;
+                        $prUomId        = optional($prItem)->uom_id ?? $baseUomId;
 
                         if ($prUomId != $baseUomId && optional($masterItem)->itemUoms) {
                             $altUom = collect($masterItem->itemUoms)->where('id', $prUomId)->first()
@@ -170,11 +170,11 @@
                             if ($altUom) $prItemConvRate = (float) $altUom->conversion_qty;
                         }
 
-                        $prTargetBaseQty = (float)(optional($prItem)->qty ?? 0) * $prItemConvRate;
-                        $prOrderedBaseQty = (float)(optional($prItem)->ordered_qty ?? 0) * $prItemConvRate;
+                        $prTargetBaseQty  = (float) (optional($prItem)->qty ?? 0) * $prItemConvRate;
+                        $prOrderedBaseQty = (float) (optional($prItem)->ordered_qty ?? 0) * $prItemConvRate;
 
                         $currentConvRate = 1;
-                        $savedUomId = $item->uom_id ?? $item->item_uom_id ?? $baseUomId;
+                        $savedUomId      = $item->uom_id ?? $item->item_uom_id ?? $baseUomId;
 
                         if ($savedUomId != $baseUomId && optional($masterItem)->itemUoms) {
                             $poUomDb = collect($masterItem->itemUoms)->where('id', $savedUomId)->first()
@@ -182,15 +182,14 @@
                             if ($poUomDb) $currentConvRate = (float) $poUomDb->conversion_qty;
                         }
 
-                        $currentPoItemBaseQty = (float)($item->qty ?? $item->qty_ordered ?? 0) * $currentConvRate;
+                        $currentPoItemBaseQty = (float) ($item->qty ?? $item->qty_ordered ?? 0) * $currentConvRate;
 
                         if (empty($po->purchase_request_id)) {
                             $remainingNominal = 999999999;
-                            $sisaBaseQty = 999999999;
+                            $sisaBaseQty      = 999999999;
                         } else {
-                            $sisaBaseQty = max(0, $prTargetBaseQty - $prOrderedBaseQty + $currentPoItemBaseQty);
-                            $remainingNominal = $currentConvRate > 0 ? ($sisaBaseQty / $currentConvRate) : 0;
-                            $remainingNominal = round($remainingNominal, 2);
+                            $sisaBaseQty      = max(0, $prTargetBaseQty - $prOrderedBaseQty + $currentPoItemBaseQty);
+                            $remainingNominal = $currentConvRate > 0 ? round($sisaBaseQty / $currentConvRate, 2) : 0;
                         }
 
                         $existingAliases = optional($masterItem)->aliases ?? collect();
@@ -286,17 +285,17 @@
                                 <div class="col-md-3">
                                     <label class="form-label small fw-bold text-dark">Qty &amp; Satuan <span class="text-danger">*</span></label>
                                     <div class="mb-1 shadow-sm input-group-modern">
-                                        <input type="number" name="po_items[{{ $item->id }}][qty]" id="qty-input-{{ $item->id }}" class="text-center form-control fw-bolder qty-input text-primary" value="{{ (float)($item->qty ?? $item->qty_ordered) }}" max="{{ $remainingNominal }}" min="0.01" step="0.01" data-base-remaining="{{ $sisaBaseQty }}" oninput="calculateRow(this)" required>
+                                        <input type="number" name="po_items[{{ $item->id }}][qty]" id="qty-input-{{ $item->id }}" class="text-center form-control fw-bolder qty-input text-primary" value="{{ (float) ($item->qty ?? $item->qty_ordered) }}" max="{{ $remainingNominal }}" min="0.01" step="0.01" data-base-remaining="{{ $sisaBaseQty }}" oninput="calculateRow(this)" required>
                                     </div>
                                     <select name="po_items[{{ $item->id }}][uom_id]" class="shadow-sm form-select border-primary text-primary fw-bold uom-selector select2-init" data-current-conv="{{ $currentConvRate }}" onchange="updateRowUom(this, {{ $item->id }})">
                                         <option value="{{ $baseUomId }} " data-name="{{ $baseUomName }}" data-conv="1" {{ ($currentConvRate == 1) ? 'selected' : '' }}>
-                                            {{ $baseUomName }} (Dasar)
+                                            {{ $baseUomName ? $baseUomName . ' (Dasar)' : '- Satuan Dasar -' }}
                                         </option>
                                         @if(optional($masterItem)->itemUoms)
                                             @foreach($masterItem->itemUoms as $altUom)
                                                 @php
-                                                    $altVal = $altUom->uom_id ?? $altUom->id;
-                                                    $altConv = (float)$altUom->conversion_qty;
+                                                    $altVal     = $altUom->uom_id ?? $altUom->id;
+                                                    $altConv    = (float) $altUom->conversion_qty;
                                                     $safeAltVal = $altVal . str_repeat(' ', $loop->iteration + 1);
                                                     $isSelected = ($currentConvRate == $altConv && $altConv != 1);
                                                 @endphp
@@ -320,7 +319,7 @@
                                     <label class="form-label small fw-bold text-dark">Harga Satuan <span class="text-danger">*</span></label>
                                     <div class="shadow-sm input-group-modern">
                                         <span class="input-group-text currency-label">{{ $po->currency }}</span>
-                                        <input type="number" name="po_items[{{ $item->id }}][unit_price]" class="form-control text-end fw-bold price-input" value="{{ (float)$item->unit_price }}" min="0" step="any" oninput="calculateRow(this)" required>
+                                        <input type="number" name="po_items[{{ $item->id }}][unit_price]" class="form-control text-end fw-bold price-input" value="{{ (float) $item->unit_price }}" min="0" step="any" oninput="calculateRow(this)" required>
                                     </div>
                                 </div>
 
@@ -331,13 +330,13 @@
                                             <option value="PERCENT" {{ $item->discount_type == 'PERCENT' ? 'selected' : '' }}>%</option>
                                             <option value="FIXED" class="dynamic-currency-text" {{ $item->discount_type == 'FIXED' ? 'selected' : '' }}>{{ $po->currency }}</option>
                                         </select>
-                                        <input type="number" name="po_items[{{ $item->id }}][discount_value]" class="form-control text-end fw-bold text-danger disc-val" value="{{ (float)$item->discount_value }}" min="0" step="any" oninput="calculateRow(this)">
+                                        <input type="number" name="po_items[{{ $item->id }}][discount_value]" class="form-control text-end fw-bold text-danger disc-val" value="{{ (float) $item->discount_value }}" min="0" step="any" oninput="calculateRow(this)">
                                     </div>
-                                    <input type="hidden" name="po_items[{{ $item->id }}][discount_amount]" class="disc-amt-hidden" value="{{ (float)$item->discount_amount }}">
+                                    <input type="hidden" name="po_items[{{ $item->id }}][discount_amount]" class="disc-amt-hidden" value="{{ (float) $item->discount_amount }}">
                                 </div>
 
                                 <div class="col-md-3">
-                                    <label class="form-label small fw-bold text-dark">Pajak (VAT/PPN)</label>
+                                    <label class="form-label small fw-bold text-dark">Pajak</label>
                                     <div class="shadow-sm input-group-modern">
                                         <select name="po_items[{{ $item->id }}][tax_type]" class="text-center form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleTaxUI(this); calculateRow(this)">
                                             <option value="PERCENT" {{ ($item->tax_type ?? 'PERCENT') == 'PERCENT' ? 'selected' : '' }}>%</option>
@@ -345,8 +344,8 @@
                                         </select>
                                         @php
                                             $isManualPct = false; $matchedTaxId = "";
-                                            if (($item->tax_type ?? 'PERCENT') == 'PERCENT' && (float)($item->tax_value ?? 0) > 0) {
-                                                $taxMatch = collect($taxes)->where('percent', (float)$item->tax_value)->first();
+                                            if (($item->tax_type ?? 'PERCENT') == 'PERCENT' && (float) ($item->tax_value ?? 0) > 0) {
+                                                $taxMatch = collect($taxes)->where('percent', (float) $item->tax_value)->first();
                                                 if ($taxMatch) $matchedTaxId = $taxMatch->id; else $isManualPct = true;
                                             }
                                         @endphp
@@ -354,13 +353,14 @@
                                             <option value="" data-rate="0">- Tanpa Pajak -</option>
                                             <option value="MANUAL_PERCENT" data-rate="0" {{ $isManualPct ? 'selected' : '' }}>Manual (%)</option>
                                             @foreach($taxes as $tax)
-                                                <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}" {{ $matchedTaxId == $tax->id ? 'selected' : '' }}>{{ $tax->name }} ({{ (float)$tax->percent }}%)</option>
+                                                <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}" {{ $matchedTaxId == $tax->id ? 'selected' : '' }}>{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
                                             @endforeach
                                         </select>
-                                        <input type="number" name="po_items[{{ $item->id }}][tax_value]" class="form-control text-end fw-bold text-info tax-val-input" value="{{ (float)($item->tax_value ?? 0) }}" min="0" step="any" oninput="calculateRow(this)">
+                                        <input type="number" name="po_items[{{ $item->id }}][tax_value]" class="form-control text-end fw-bold text-info tax-val-input" value="{{ (float) ($item->tax_value ?? 0) }}" min="0" step="any" oninput="calculateRow(this)">
                                     </div>
-                                    <input type="hidden" name="po_items[{{ $item->id }}][tax_amount]" class="tax-amt-hidden" value="{{ (float)($item->tax_amount ?? 0) }}">
-                                    <input type="hidden" name="po_items[{{ $item->id }}][tax_type]" class="tax-type-hidden" value="{{ $item->tax_type ?? 'NONE' }}">
+                                    <input type="hidden" name="po_items[{{ $item->id }}][tax_amount]" class="tax-amt-hidden" value="{{ (float) ($item->tax_amount ?? 0) }}">
+                                    {{-- Tanpa atribut name agar tidak menduplikasi tax_type dari <select> di atas --}}
+                                    <input type="hidden" class="tax-type-hidden" value="{{ $item->tax_type ?? 'NONE' }}">
                                 </div>
                             </div>
                         </div>
@@ -385,7 +385,7 @@
                                                 <input type="text" name="charges[{{ $idx }}][charge_type_id]" class="form-control form-input-custom" list="chargeTypeList" value="{{ $charge->name }}" required>
                                             </td>
                                             <td width="35%" class="p-1 pb-2">
-                                                <input type="number" name="charges[{{ $idx }}][amount]" class="form-control form-input-custom text-end fw-bold text-success charge-input" value="{{ (float)$charge->amount }}" min="0" step="any" oninput="calculateGrandTotal()" required>
+                                                <input type="number" name="charges[{{ $idx }}][amount]" class="form-control form-input-custom text-end fw-bold text-success charge-input" value="{{ (float) $charge->amount }}" min="0" step="any" oninput="calculateGrandTotal()" required>
                                             </td>
                                             <td width="10%" class="p-1 pb-2 text-center">
                                                 <button type="button" class="p-0 mt-1 btn text-danger" onclick="removeRow(this)"><i class="bi bi-trash-fill fs-5"></i></button>
@@ -412,7 +412,7 @@
                                                 <input type="text" name="extra_discounts[{{ $idx }}][discount_type_id]" class="form-control form-input-custom" list="discountTypeList" value="{{ $disc->name }}" required>
                                             </td>
                                             <td width="35%" class="p-1 pb-2">
-                                                <input type="number" name="extra_discounts[{{ $idx }}][amount]" class="form-control form-input-custom text-end fw-bold text-danger extradisc-input" value="{{ (float)$disc->amount }}" min="0" step="any" oninput="calculateGrandTotal()" required>
+                                                <input type="number" name="extra_discounts[{{ $idx }}][amount]" class="form-control form-input-custom text-end fw-bold text-danger extradisc-input" value="{{ (float) $disc->amount }}" min="0" step="any" oninput="calculateGrandTotal()" required>
                                             </td>
                                             <td width="10%" class="p-1 pb-2 text-center">
                                                 <button type="button" class="p-0 mt-1 btn text-danger" onclick="removeRow(this)"><i class="bi bi-trash-fill fs-5"></i></button>
@@ -556,9 +556,9 @@
                                 <option value="PERCENT" {{ $po->global_discount_type == 'PERCENT' ? 'selected' : '' }}>%</option>
                                 <option value="FIXED" class="dynamic-currency-text" {{ $po->global_discount_type == 'FIXED' ? 'selected' : '' }}>{{ $po->currency }}</option>
                             </select>
-                            <input type="number" name="global_discount_value" id="globalDiscValue" class="px-2 border-0 form-control text-end fw-bold text-danger" value="{{ (float)$po->global_discount_value }}" min="0" step="any" oninput="calculateGrandTotal()">
+                            <input type="number" name="global_discount_value" id="globalDiscValue" class="px-2 border-0 form-control text-end fw-bold text-danger" value="{{ (float) $po->global_discount_value }}" min="0" step="any" oninput="calculateGrandTotal()">
                         </div>
-                        <input type="hidden" name="discount_total" id="globalDiscAmountHidden" value="{{ (float)$po->discount_total }}">
+                        <input type="hidden" name="discount_total" id="globalDiscAmountHidden" value="{{ (float) $po->discount_total }}">
                     </div>
 
                     <div class="p-3 mb-3 border bg-light rounded-3 border-primary-subtle">
@@ -573,8 +573,8 @@
 
                             @php
                                 $isGManualPct = false; $matchedGTaxId = "";
-                                if (($po->global_tax_type ?? 'PERCENT') == 'PERCENT' && (float)($po->global_tax_value ?? 0) > 0) {
-                                    $gtaxMatch = collect($taxes)->where('percent', (float)$po->global_tax_value)->first();
+                                if (($po->global_tax_type ?? 'PERCENT') == 'PERCENT' && (float) ($po->global_tax_value ?? 0) > 0) {
+                                    $gtaxMatch = collect($taxes)->where('percent', (float) $po->global_tax_value)->first();
                                     if ($gtaxMatch) $matchedGTaxId = $gtaxMatch->id; else $isGManualPct = true;
                                 }
                             @endphp
@@ -583,20 +583,20 @@
                                 <option value="" data-rate="0">- Tanpa Pajak -</option>
                                 <option value="MANUAL_PERCENT" data-rate="0" {{ $isGManualPct ? 'selected' : '' }}>Manual (%)</option>
                                 @foreach($taxes as $tax)
-                                    <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}" {{ $matchedGTaxId == $tax->id ? 'selected' : '' }}>{{ $tax->name }} ({{ (float)$tax->percent }}%)</option>
+                                    <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}" {{ $matchedGTaxId == $tax->id ? 'selected' : '' }}>{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
                                 @endforeach
                             </select>
 
-                            <input type="number" name="global_tax_value" id="globalTaxValue" class="px-2 border-0 form-control text-end fw-bold text-primary tax-val-input global-tax-val" value="{{ (float)$po->global_tax_value }}" min="0" step="any" oninput="calculateGrandTotal()">
+                            <input type="number" name="global_tax_value" id="globalTaxValue" class="px-2 border-0 form-control text-end fw-bold text-primary tax-val-input global-tax-val" value="{{ (float) $po->global_tax_value }}" min="0" step="any" oninput="calculateGrandTotal()">
                             <input type="hidden" id="globalTaxTypeHidden" class="tax-type-hidden" value="{{ $po->global_tax_type ?? 'NONE' }}">
                         </div>
-                        <input type="hidden" name="tax_total" id="globalTaxAmountHidden" value="{{ (float)$po->tax_total }}">
+                        <input type="hidden" name="tax_total" id="globalTaxAmountHidden" value="{{ (float) $po->tax_total }}">
                     </div>
 
                     {{-- Mode Pembulatan Dinamis dari System Settings --}}
                     <div class="p-3 mb-4 border bg-light rounded-3 border-secondary-subtle">
                         <label for="rounding_mode" class="mb-2 form-label small fw-bold text-dark">
-                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan (Item #1)
+                            <i class="bi bi-calculator me-1 text-primary"></i> Mode Pembulatan
                         </label>
                         <select name="rounding_mode"
                                 id="rounding_mode"
@@ -624,11 +624,11 @@
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Total Diskon Item (-)</span><span class="fw-bold" id="lblTotalItemDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-primary fw-bolder"><span>DPP (Dasar Pajak)</span><span id="lblDpp">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger fw-bolder"><span>Diskon Global (-)</span><span id="lblGlobalDisc">0</span></div>
-                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak PPN (+)</span><span class="text-dark fw-bold" id="lblTax">0</span></div>
+                    <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Pajak (+)</span><span class="text-dark fw-bold" id="lblTax">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-success"><span>Biaya Tambahan (+)</span><span class="fw-bold" id="lblCharges">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-danger"><span>Potongan Voucher (-)</span><span class="fw-bold" id="lblExtraDisc">0</span></div>
                     <div class="mb-2 d-flex justify-content-between small text-muted"><span>Total Sebelum Pembulatan</span><span class="fw-semibold" id="lblRawTotal">0</span></div>
-                    <div class="pb-3 mb-4 border-bottom d-flex justify-content-between small text-primary"><span>Selisih Pembulatan (Item #1)</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
+                    <div class="pb-3 mb-4 border-bottom d-flex justify-content-between small text-primary"><span>Selisih Pembulatan</span><span class="fw-bold" id="lblRoundingDiff">0</span></div>
 
                     <h6 class="pt-2 pb-2 mb-3 text-dark fw-bold border-bottom">Jadwal &amp; Pembayaran</h6>
                     <div class="mb-3">
@@ -696,16 +696,16 @@
                                 if (isset($mItem->itemUoms) && count($mItem->itemUoms) > 0) {
                                     foreach ($mItem->itemUoms as $alt) {
                                         $altUoms[] = [
-                                            'id' => $alt->uom_id ?? $alt->id,
+                                            'id'   => $alt->uom_id ?? $alt->id,
                                             'name' => $alt->uom_name,
-                                            'conv' => (float)$alt->conversion_qty
+                                            'conv' => (float) $alt->conversion_qty,
                                         ];
                                     }
                                 }
                             @endphp
                             <option value="{{ $mItem->id }}"
                                 data-name="{{ $mItem->name }}"
-                                data-uom="{{ optional($mItem->uom)->name }}"
+                                data-uom="{{ optional($mItem->uom)->name ?? $mItem->unit ?? '' }}"
                                 data-uom-id="{{ $mItem->uom_id }}"
                                 data-alt-uoms="{{ json_encode($altUoms) }}">
                                 {{ $mItem->name }} ({{ $mItem->code }})
@@ -798,7 +798,7 @@
                 </div>
 
                 <div class="col-md-3">
-                    <label class="form-label small fw-bold text-dark">Pajak (VAT/PPN)</label>
+                    <label class="form-label small fw-bold text-dark">Pajak</label>
                     <div class="shadow-sm input-group-modern">
                         <select name="new_items[NEW_INDEX][tax_type]" class="text-center form-select fw-bold text-secondary tax-type-select" style="flex: 0 0 85px;" onchange="toggleTaxUI(this); calculateRow(this)">
                             <option value="PERCENT">%</option>
@@ -808,7 +808,7 @@
                             <option value="" data-rate="0">- Tanpa Pajak -</option>
                             <option value="MANUAL_PERCENT" data-rate="0">Manual (%)</option>
                             @foreach($taxes as $tax)
-                                <option value="{{ $tax->id }}" data-rate="{{ (float)$tax->percent }}">{{ $tax->name }} ({{ (float)$tax->percent }}%)</option>
+                                <option value="{{ $tax->id }}" data-rate="{{ (float) $tax->percent }}">{{ $tax->name }} ({{ (float) $tax->percent }}%)</option>
                             @endforeach
                         </select>
                         <input type="number" name="new_items[NEW_INDEX][tax_value]" class="form-control text-end fw-bold text-info tax-val-input d-none" value="0" min="0" step="any" oninput="calculateRow(this)">
@@ -943,7 +943,7 @@
         }
 
         var selectedItemId = selected.value;
-        var baseUomName = selected.getAttribute('data-uom') || 'PCS';
+        var baseUomName = selected.getAttribute('data-uom') || '';
         var baseUomId = selected.getAttribute('data-uom-id') || '';
         var rawItemName = selected.getAttribute('data-name') || '';
         var altUomsRaw = selected.getAttribute('data-alt-uoms') || '[]';
@@ -969,7 +969,8 @@
         }
 
         var uomSelect = document.getElementById('new_uom_select_' + index);
-        var optionsHtml = '<option value="' + baseUomId + '" data-name="' + baseUomName + '" data-conv="1">' + baseUomName + ' (Dasar)</option>';
+        var baseLabel = baseUomName ? baseUomName + ' (Dasar)' : '- Satuan Dasar -';
+        var optionsHtml = '<option value="' + baseUomId + '" data-name="' + baseUomName + '" data-conv="1">' + baseLabel + '</option>';
 
         try {
             var altUoms = JSON.parse(altUomsRaw);
@@ -1103,8 +1104,6 @@
         var totalGross = 0;
         var totalItemDisc = 0;
         var totalTax = 0;
-        var activeLineIndex = 0;
-        var firstItemRoundingDiff = 0;
         var roundingMode = document.getElementById('rounding_mode') ? document.getElementById('rounding_mode').value : 'none';
 
         document.querySelectorAll('.item-row').forEach(function(row) {
@@ -1113,19 +1112,10 @@
                 var gross = (parseFloat(row.querySelector('.qty-input').value) || 0) * (parseFloat(row.querySelector('.price-input').value) || 0);
                 var itemDisc = parseFloat(row.querySelector('.disc-amt-hidden').value) || 0;
                 var itemTax = parseFloat(row.querySelector('.tax-amt-hidden').value) || 0;
-                var dppLine = gross - itemDisc;
-                var rawLineNet = Math.round((dppLine + itemTax) * 100) / 100;
-
-                // Pembulatan hanya berlaku pada baris item aktif pertama (activeLineIndex === 0)
-                if (activeLineIndex === 0) {
-                    var roundedLineNet = applyRounding(rawLineNet, roundingMode);
-                    firstItemRoundingDiff = Math.round((roundedLineNet - rawLineNet) * 100) / 100;
-                }
 
                 totalGross += gross;
                 totalItemDisc += itemDisc;
                 totalTax += itemTax;
-                activeLineIndex++;
             }
         });
 
@@ -1159,8 +1149,10 @@
         var hiddenTaxTotal = document.getElementById('globalTaxAmountHidden');
         if (hiddenTaxTotal) hiddenTaxTotal.value = globalTaxAmt;
 
-        var rawGrandTotal = Math.max(0, dppAfterGlobalDisc + totalTax + globalTaxAmt + totalCharges - totalExtraDisc);
-        var grandTotal = Math.max(0, rawGrandTotal + firstItemRoundingDiff);
+        // Pembulatan diterapkan pada Grand Total akhir PO (sinkron dengan create_direct & create_from_pr)
+        var rawGrandTotal = Math.round(Math.max(0, dppAfterGlobalDisc + totalTax + globalTaxAmt + totalCharges - totalExtraDisc) * 100) / 100;
+        var grandTotal = rawGrandTotal > 0 ? Math.max(0, applyRounding(rawGrandTotal, roundingMode)) : 0;
+        var roundingDiff = Math.round((grandTotal - rawGrandTotal) * 100) / 100;
 
         document.getElementById('lblSubtotal').innerText = formatCurrency(totalGross);
         document.getElementById('lblTotalItemDisc').innerText = "-" + formatCurrency(totalItemDisc);
@@ -1171,8 +1163,8 @@
         document.getElementById('lblExtraDisc').innerText = "-" + formatCurrency(totalExtraDisc);
         document.getElementById('lblRawTotal').innerText = formatCurrency(rawGrandTotal);
 
-        var diffPrefix = firstItemRoundingDiff > 0 ? '+' : '';
-        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(firstItemRoundingDiff);
+        var diffPrefix = roundingDiff > 0 ? '+' : '';
+        document.getElementById('lblRoundingDiff').innerText = diffPrefix + formatCurrency(roundingDiff);
         document.getElementById('lblGrandTotal').innerText = formatCurrency(grandTotal);
     }
 

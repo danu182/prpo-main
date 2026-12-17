@@ -336,14 +336,57 @@ class BillPaymentController extends Controller
             ->orderBy('id', 'asc')
             ->get();
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.print_statement', [
-            'bill' => $bill,
-            'payments' => $payments,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-        ])->setPaper('a4', 'portrait');
+        $rows = $payments->map(function ($pay) {
+            $rawNote   = trim((string) ($pay->note ?? ''));
+            $bankInfo  = $pay->bank_name ?? null;
+            $cleanNote = $rawNote;
 
-        $fileName = 'Rekap-Pembayaran-'.str_replace(['/', '\\'], '-', $bill->bill_number).'.pdf';
+            if (!$bankInfo && str_contains($rawNote, 'Bank:')) {
+                $parts          = explode('|', $rawNote);
+                $remainingNotes = [];
+                foreach ($parts as $p) {
+                    $pTrim = trim($p);
+                    if (str_starts_with($pTrim, 'Bank:')) {
+                        $bankInfo = trim(substr($pTrim, 5));
+                    } elseif ($pTrim !== '') {
+                        $remainingNotes[] = $pTrim;
+                    }
+                }
+                $cleanNote = implode(' | ', $remainingNotes);
+            }
+
+            return [
+                'date'      => $pay->payment_date,
+                'number'    => $pay->payment_number,
+                'reference' => $pay->transaction_reference,
+                'method'    => optional($pay->paymentMethod)->name ?? '-',
+                'bank'      => $bankInfo,
+                'note'      => $cleanNote,
+                'amount'    => (float) $pay->amount_paid,
+            ];
+        })->toArray();
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.statement_of_account', [
+            'docType'             => 'OPEX',
+            'companyName'         => optional($bill->company)->name ?? 'PERUSAHAAN INTERNAL',
+            'docNumber'           => $bill->bill_number,
+            'vendorName'          => $bill->vendor_name ?? '-',
+            'subject'             => $bill->title ?? '-',
+            'vendorInvoiceNumber' => $bill->vendor_invoice_number ?? null,
+            'invoiceDate'         => $bill->invoice_date,
+            'dueDate'             => $bill->due_date,
+            'statusName'          => strtoupper(optional($bill->status)->name ?? 'PROSES'),
+            'currency'            => $bill->currency ?? 'IDR',
+            'totalBilled'         => (float) $bill->amount,
+            'totalPaidAll'        => (float) $bill->payments->sum('amount_paid'),
+            'totalPaidFiltered'   => (float) $payments->sum('amount_paid'),
+            'start_date'          => $request->start_date,
+            'end_date'            => $request->end_date,
+            'rows'                => $rows,
+        ])->setPaper('a4', 'portrait')
+        ->setOptions(['isPhpEnabled' => true]);;
+
+        $fileName = 'Rekap-Pembayaran-' . str_replace(['/', '\\'], '-', $bill->bill_number) . '.pdf';
 
         return $pdf->stream($fileName);
     }
@@ -485,9 +528,26 @@ class BillPaymentController extends Controller
             }
         }
 
-        // 1. RENDER KUITANSI UTAMA + STATUS LAMPIRAN MENYATU (TIDAK BUAT HALAMAN EKSTRA)
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.receipt_pdf_with_attachments', compact('payment', 'attachmentStatus'))
-            ->setPaper('A4', 'portrait');
+        $company = $payment->paidByCompany ?? optional($payment->billRequest)->company;
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.payment_voucher', [
+            'payment'           => $payment,
+            'companyName'       => optional($company)->name ?? 'PERUSAHAAN INTERNAL',
+            'companyAddress'    => optional($company)->address ?? 'Finance & Accounting Department',
+            'docType'           => 'OPEX',
+            'payeeName'         => optional($payment->billRequest)->vendor_name ?? '-',
+            'refNumber'         => optional($payment->billRequest)->bill_number ?? '-',
+            'paymentMethodName' => optional($payment->paymentMethod)->name ?? '-',
+            'bankName'          => $payment->bank_name ?? null,
+            'referenceNumber'   => $payment->transaction_reference ?? null,
+            'description'       => 'Pembayaran tagihan OPEX: ' . (optional($payment->billRequest)->title ?? '-'),
+            'notes'             => $payment->note ?? null,
+            'currency'          => optional($payment->billRequest)->currency ?? 'IDR',
+            'amount'            => (float) $payment->amount_paid,
+            'remainingBalance'  => null, // atau isi sisa hutang OPEX jika ingin ditampilkan
+            'withAttachments'   => true,
+            'attachmentStatus'  => $attachmentStatus,
+        ])->setPaper('A4', 'portrait');
 
         $tempMainPdfPath = storage_path('app/temp_opex_payment_'.uniqid().'.pdf');
         $pdf->save($tempMainPdfPath);
@@ -514,179 +574,218 @@ class BillPaymentController extends Controller
         }
     }
 
+    
+
+
+    // =========================================================================
+    // HELPER: SIAPKAN DATA BPR OPEX (SATUAN / UOM KONSISTEN & ANTI-HARDCODE)
+    // =========================================================================
+    protected function prepareOpexBprData($slug)
+    {
+        $bill = BillRequest::with([
+            'company',
+            'items',
+            'payments',
+        ])->where('bill_number', $slug)->firstOrFail();
+
+        // Ambil user pembuat secara aman (menyesuaikan nama kolom di tabel bill_requests)
+        $creatorId = $bill->user_id ?? $bill->created_by ?? $bill->requester_id ?? null;
+        $creator   = $creatorId
+            ? \App\Models\User::with('department')->find($creatorId)
+            : null;
+
+        $approvals = \App\Models\DocumentApproval::with('role')
+            ->where('document_id', $bill->id)
+            ->whereIn('document_type', [BillRequest::class, 'BillRequest', 'OPEX'])
+            ->orderBy('step_order', 'asc')
+            ->get();
+
+        // 1. Siapkan cache Master Item (jika bill_request_items menyimpan item_id)
+        $itemUomIdMap = [];
+        $itemIds = $bill->items->pluck('item_id')->filter()->unique()->values()->toArray();
+        if (!empty($itemIds) && \Illuminate\Support\Facades\Schema::hasTable('items')) {
+            $itemUomIdMap = \Illuminate\Support\Facades\DB::table('items')
+                ->whereIn('id', $itemIds)
+                ->pluck('uom_id', 'id')
+                ->toArray();
+        }
+
+        // 2. Gabungkan uom_id dari bill_request_items DAN dari master items
+        $uomMap = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('uoms')) {
+            $directUomIds = $bill->items->pluck('uom_id')->filter()->toArray();
+            $masterUomIds = array_filter(array_values($itemUomIdMap));
+            $allUomIds    = array_unique(array_merge($directUomIds, $masterUomIds));
+
+            if (!empty($allUomIds)) {
+                $uomRows = \Illuminate\Support\Facades\DB::table('uoms')
+                    ->whereIn('id', $allUomIds)
+                    ->get();
+                foreach ($uomRows as $u) {
+                    $uomMap[$u->id] = $u->name ?? $u->uom_name ?? $u->code ?? '';
+                }
+            }
+        }
+
+        $items = $bill->items->map(function ($item) use ($uomMap, $itemUomIdMap) {
+            $uomName = null;
+
+            // 1. Cek kolom uom_id langsung di bill_request_items
+            if (!empty($item->uom_id) && !empty($uomMap[$item->uom_id])) {
+                $uomName = $uomMap[$item->uom_id];
+            }
+
+            // 2. Fallback ke uom_id milik Master Item (items.uom_id -> uoms.name)
+            if (!$uomName && !empty($item->item_id) && !empty($itemUomIdMap[$item->item_id])) {
+                $masterUomId = $itemUomIdMap[$item->item_id];
+                if (!empty($uomMap[$masterUomId])) {
+                    $uomName = $uomMap[$masterUomId];
+                }
+            }
+
+            // 3. Cek kolom teks langsung (uom_name / unit / uom)
+            if (!$uomName) {
+                $rawUom = $item->uom_name ?? $item->unit ?? $item->uom ?? null;
+                if (is_object($rawUom)) {
+                    $uomName = $rawUom->name ?? $rawUom->uom_name ?? $rawUom->code ?? null;
+                } elseif (is_string($rawUom) && trim($rawUom) !== '') {
+                    $uomName = trim($rawUom);
+                }
+            }
+
+            return [
+                'name'            => $item->name ?? $item->description ?? '-',
+                'description'     => $item->description ?? '',
+                'qty'             => (float) ($item->qty ?? 1),
+                'uom'             => $uomName ?: 'LS',
+                'discount_amount' => (float) ($item->discount_amount ?? 0),
+                'tax_amount'      => (float) ($item->tax_amount ?? 0),
+                'subtotal'        => (float) ($item->subtotal ?? $item->amount ?? 0),
+                'total'           => (float) ($item->amount ?? 0),
+            ];
+        })->toArray();
+
+        return [
+            'bill' => $bill,
+            'bpr'  => [
+                'company'        => $bill->company,
+                'creator'        => $creator,
+                'created_at'     => $bill->created_at,
+                'doc_number'     => $bill->bill_number,
+                'doc_date'       => $bill->invoice_date ?? $bill->created_at,
+                'due_date'       => $bill->due_date,
+                'vendor_name'    => $bill->vendor_name ?? '-',
+                'vendor_invoice' => $bill->vendor_invoice_number ?? null,
+                'account_number' => $bill->account_number ?? null,
+                'title'          => $bill->title ?? '-',
+                'notes'          => $bill->notes ?? $bill->description ?? '',
+                'currency'       => $bill->currency ?? 'IDR',
+                'items'          => $items,
+                'charges'        => [],
+                'discounts'      => [],
+                'total_tax'      => (float) ($bill->tax_amount ?? 0),
+                'grand_total'    => (float) $bill->amount,
+                'approvals'      => $approvals,
+            ],
+        ];
+    }
+
     // =========================================================================
     // CETAK BPR STANDAR (RINGKAS)
     // =========================================================================
     public function printBpr(Request $request, $slug)
     {
-        $type = $request->query('type', 'digital');
+        $type   = $request->query('type', 'digital');
+        $format = $request->query('format', 'standar');
+        $data   = $this->prepareOpexBprData($slug);
 
-        // 🔥 PERBAIKAN: Hapus eager load 'approvals' karena belum ada di Model BillRequest
-        $bill = BillRequest::with(['items', 'company', 'user', 'payments'])
-            ->where('bill_number', $slug)->firstOrFail();
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.bpr', [
+            'bpr'    => $data['bpr'],
+            'type'   => $type,
+            'format' => $format,
+        ])->setPaper('a4', 'portrait');
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.print_bpr', compact('bill', 'type'))
-            ->setPaper('A4', 'portrait');
-
-        $prefix = $type === 'manual' ? 'Manual_' : 'Digital_';
-
-        return $pdf->stream('BPR_OPEX_'.$prefix.str_replace(['/', '\\'], '_', $bill->bill_number).'.pdf');
+        $fileName = 'BPR-' . str_replace(['/', '\\'], '-', $slug) . '.pdf';
+        return $pdf->stream($fileName);
     }
 
     // =========================================================================
-    // CETAK BPR DETAIL (BIAYA & DISKON)
+    // CETAK BPR DETAIL (PAJAK, DISKON & BIAYA)
     // =========================================================================
     public function printBprDetail(Request $request, $slug)
     {
         $type = $request->query('type', 'digital');
+        $data = $this->prepareOpexBprData($slug);
 
-        // 🔥 PERBAIKAN: Hapus eager load 'approvals' karena belum ada di Model BillRequest
-        $bill = BillRequest::with(['items', 'company', 'user', 'payments', 'charges', 'discounts'])
-            ->where('bill_number', $slug)->firstOrFail();
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.bpr', [
+            'bpr'    => $data['bpr'],
+            'type'   => $type,
+            'format' => 'detail',
+        ])->setPaper('a4', 'portrait');
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('payments.print_bpr_detail', compact('bill', 'type'))
-            ->setPaper('A4', 'portrait');
-
-        $prefix = $type === 'manual' ? 'Manual_' : 'Digital_';
-
-        return $pdf->stream('BPR_OPEX_Detail_'.$prefix.str_replace(['/', '\\'], '_', $bill->bill_number).'.pdf');
+        $fileName = 'BPR-Detail-' . str_replace(['/', '\\'], '-', $slug) . '.pdf';
+        return $pdf->stream($fileName);
     }
 
     // =========================================================================
-    // CETAK BPR + LAMPIRAN (SMART MERGER SUPER OPEX)
+    // CETAK BPR + GABUNG LAMPIRAN PDF
     // =========================================================================
     public function printBprWithAttachments(Request $request, $slug)
     {
-        // 1. TAMBAH KAPASITAS MEMORI (PENTING UNTUK MERGE PDF & RENDER GAMBAR)
-        ini_set('memory_limit', '512M');
-        ini_set('max_execution_time', 300);
+        $type   = $request->query('type', 'digital');
+        $format = $request->query('format', 'standar');
+        $data   = $this->prepareOpexBprData($slug);
+        $bill   = $data['bill'];
 
-        // 2. Ambil Parameter dari URL UI
-        $format = $request->query('format', 'detail'); // summary / detail
-        $signatureMode = $request->query('signature', 'hybrid'); // manual / hybrid / digital
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('prints.bpr', [
+            'bpr'    => $data['bpr'],
+            'type'   => $type,
+            'format' => $format,
+        ])->setPaper('a4', 'portrait');
 
-        // 3. Tarik Data Utama
-        $bill = BillRequest::with([
-            'items', 'company', 'user', 'payments', 'charges', 'discounts', 'media',
-        ])->where('bill_number', $slug)->firstOrFail();
+        $tempMainPdfPath = storage_path('app/temp_bpr_opex_' . uniqid() . '.pdf');
+        $pdf->save($tempMainPdfPath);
 
-        // 4. Render Main PDF (Hanya panggil 1 Blade, karena Blade kita sudah pintar mendeteksi $format)
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('bills.pdf_bpr_digital', compact('bill'))
-            ->setPaper('A4', 'portrait');
+        try {
+            $merger = new Merger;
+            $merger->addFile($tempMainPdfPath);
 
-        $fileNamePrefix = $format === 'detail' ? 'BPR_OPEX_Detail_' : 'BPR_OPEX_Ringkas_';
+            // Gabungkan lampiran PDF tagihan OPEX jika ada
+            if ($bill->attachments && $bill->attachments->count() > 0) {
+                foreach ($bill->attachments as $att) {
+                    $attPath = storage_path('app/public/' . ltrim($att->file_path, '/'));
+                    if (!file_exists($attPath)) {
+                        $attPath = public_path('storage/' . ltrim($att->file_path, '/'));
+                    }
+                    if (!file_exists($attPath)) continue;
 
-        // 5. Siapkan Folder Temporary
-        $tempDir = storage_path('app/public/temp_pdf');
-        if (! file_exists($tempDir)) {
-            mkdir($tempDir, 0777, true);
-        }
-
-        $tempMainPdfPath = $tempDir.'/temp_opex_bpr_'.uniqid().'.pdf';
-        file_put_contents($tempMainPdfPath, $pdf->output());
-
-        // 6. Inisialisasi PDF Merger
-        $oMerger = PDFMergerFacade::init();
-        $oMerger->addPDF($tempMainPdfPath, 'all');
-        $tempFilesToDelete = [$tempMainPdfPath];
-
-        $totalLampiran = 0;
-        $allFiles = [];
-
-        // --- MENGUMPULKAN FILE DARI BERBAGAI SUMBER ---
-
-        // A. Spatie Media Library
-        if ($bill->media && $bill->media->count() > 0) {
-            foreach ($bill->media as $media) {
-                if (method_exists($media, 'getPath')) {
-                    $allFiles[] = ['path' => $media->getPath(), 'name' => $media->file_name];
-                } else {
-                    $allFiles[] = ['path' => storage_path('app/public/'.ltrim($media->id.'/'.$media->file_name, '/')), 'name' => $media->file_name];
-                }
-            }
-        }
-
-        // B. Custom Table 'bill_attachments'
-        if (Schema::hasTable('bill_attachments')) {
-            $dbAttachments = \DB::table('bill_attachments')->where('bill_request_id', $bill->id)->get();
-            foreach ($dbAttachments as $att) {
-                $allFiles[] = ['path' => storage_path('app/public/'.ltrim($att->file_path, '/')), 'name' => $att->file_name ?? 'Lampiran'];
-            }
-        }
-
-        // C. Bukti Transfer / Pembayaran
-        if (Schema::hasTable('payment_attachments') && $bill->payments && $bill->payments->count() > 0) {
-            $paymentAttachments = \DB::table('payment_attachments')->whereIn('bill_payment_id', $bill->payments->pluck('id')->toArray())->get();
-            foreach ($paymentAttachments as $att) {
-                $allFiles[] = ['path' => storage_path('app/public/'.ltrim($att->file_path, '/')), 'name' => 'Bukti_Transfer_'.($att->file_name ?? '')];
-            }
-        }
-
-        // --- PROSES PENGGABUNGAN FILE ---
-        if (count($allFiles) > 0) {
-            foreach ($allFiles as $file) {
-                $finalFilePath = $file['path'];
-                $fileName = $file['name'];
-
-                if (file_exists($finalFilePath)) {
-                    $totalLampiran++;
-                    $extension = strtolower(pathinfo($finalFilePath, PATHINFO_EXTENSION));
-
-                    if ($extension === 'pdf') {
+                    $ext = strtolower(pathinfo($att->file_path, PATHINFO_EXTENSION));
+                    if ($ext === 'pdf') {
                         try {
                             $fpdi = new Fpdi;
-                            $fpdi->setSourceFile($finalFilePath);
-                            $oMerger->addPDF($finalFilePath, 'all');
-                        } catch (\Exception $e) {
-                            // PDF Terkunci / Enkripsi
-                            $html = "<div style='border:2px solid #0d6efd; padding:20px; text-align:center; font-family:sans-serif; margin-top:50px;'>
-                                        <h2 style='color:#0d6efd;'>📄 LAMPIRAN PDF (TERENKRIPSI/TERKOMPRESI)</h2>
-                                        <p>File pendukung bernama: <b>{$fileName}</b></p>
-                                        <p>File ini menggunakan format PDF terkunci yang tidak bisa digabungkan secara otomatis.</p>
-                                        <p><i>Silakan lihat file ini langsung melalui sistem ProcureApp.</i></p>
-                                     </div>";
-                            $infoPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4', 'portrait');
-                            $infoPath = $tempDir.'/info_'.uniqid().'.pdf';
-                            file_put_contents($infoPath, $infoPdf->output());
-                            $oMerger->addPDF($infoPath, 'all');
-                            $tempFilesToDelete[] = $infoPath;
+                            $fpdi->setSourceFile($attPath);
+                            $merger->addFile($attPath);
+                        } catch (\Throwable $e) {
+                            // Lewati PDF dengan kompresi tidak didukung FPDI
                         }
-                    } elseif (in_array($extension, ['jpg', 'jpeg', 'png'])) {
-                        // Rendering Gambar menjadi Halaman PDF
-                        $imgPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML("<html><body style='margin:0;padding:20px;text-align:center;'><h3 style='font-family:sans-serif;'>LAMPIRAN GAMBAR</h3><img src='data:".mime_content_type($finalFilePath).';base64,'.base64_encode(file_get_contents($finalFilePath))."' style='max-width:100%; max-height:900px; object-fit:contain;'></body></html>")->setPaper('a4', 'portrait');
-                        $imgTempPath = $tempDir.'/img_'.uniqid().'.pdf';
-                        file_put_contents($imgTempPath, $imgPdf->output());
-                        $oMerger->addPDF($imgTempPath, 'all');
-                        $tempFilesToDelete[] = $imgTempPath;
                     }
                 }
             }
-        }
 
-        // --- JIKA TIDAK ADA LAMPIRAN FISIK SAMA SEKALI ---
-        if ($totalLampiran === 0) {
-            $noDataPdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML("<div style='border: 2px solid orange; padding: 20px; font-family: sans-serif; text-align:center; margin-top:50px;'><h2 style='color: orange;'>⚠️ INFO SISTEM ⚠️</h2><p>TIDAK ADA DATA LAMPIRAN (Dokumen atau Bukti Transfer) yang ditemukan di server.</p></div>")->setPaper('a4', 'portrait');
-            $noDataTempPath = $tempDir.'/err_nodata_'.uniqid().'.pdf';
-            file_put_contents($noDataTempPath, $noDataPdf->output());
-            $oMerger->addPDF($noDataTempPath, 'all');
-            $tempFilesToDelete[] = $noDataTempPath;
-        }
+            $mergedPdfData = $merger->merge();
+            $fileName = 'BPR-Lengkap-' . str_replace(['/', '\\'], '-', $slug) . '.pdf';
 
-        // 7. Eksekusi Gabungan Akhir
-        $oMerger->merge();
-        $finalPdfOutput = $oMerger->output();
-
-        // 8. Bersihkan Sampah File Sementara (Wajib agar disk server tidak penuh)
-        foreach ($tempFilesToDelete as $trashPath) {
-            if (file_exists($trashPath)) {
-                unlink($trashPath);
+            return response($mergedPdfData)
+                ->header('Content-Type', 'application/pdf')
+                ->header('Content-Disposition', 'inline; filename="' . $fileName . '"');
+        } finally {
+            if (file_exists($tempMainPdfPath)) {
+                @unlink($tempMainPdfPath);
             }
         }
-
-        $filename = $fileNamePrefix.ucfirst($signatureMode).'_'.str_replace(['/', '\\'], '_', $bill->bill_number).'.pdf';
-
-        return response($finalPdfOutput)
-            ->header('Content-Type', 'application/pdf')
-            ->header('Content-Disposition', 'inline; filename="'.$filename.'"');
     }
+    
+
+
+
 }

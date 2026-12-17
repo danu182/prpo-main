@@ -769,32 +769,113 @@ class VendorInvoiceController extends Controller
         }
     }
 
+    
+
     // ==========================================
     // 12. CETAK TAGIHAN RESMI (PDF)
     // ==========================================
     public function print($invoice_number)
     {
-        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'goodsReceipt', 'items.item', 'payments', 'company', 'creator'])
+        $invoice = VendorInvoice::with([
+            'vendor',
+            'purchaseOrder',
+            'goodsReceipt',
+            'items.item',
+            'payments',
+            'company',
+            'creator',
+        ])
             ->where('invoice_number', $invoice_number)
             ->firstOrFail();
 
         $pdf = Pdf::loadView('vendor_invoices.print', compact('invoice'))
-                  ->setPaper('a4', 'portrait');
+            ->setPaper('a4', 'portrait')
+            ->setOptions(['isPhpEnabled' => true]);
 
-        return $pdf->stream('Tagihan_Vendor_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
+        return $pdf->stream('Tagihan_Vendor_' . str_replace(['/', '\\'], '_', $invoice->invoice_number) . '.pdf');
     }
+
+
 
     // ==========================================
     // 13. HALAMAN DAFTAR SEMUA PEMBAYARAN (KAS KELUAR)
     // ==========================================
-    public function paymentList()
+    public function paymentList(Request $request)
     {
-        $payments = \App\Models\VendorPayment::with(['vendorInvoice.vendor', 'paidByCompany'])
-            ->orderBy('payment_date', 'desc')
-            ->orderBy('created_at', 'desc')
-            ->get();
+        $search        = $request->input('search');
+        $companyId     = $request->input('company_id');
+        $vendorId      = $request->input('vendor_id');
+        $paymentMethod = $request->input('payment_method');
+        $startDate     = $request->input('start_date');
+        $endDate       = $request->input('end_date');
 
-        return view('vendor_invoices.payment_list', compact('payments'));
+        $companies = \App\Models\Company::orderBy('name')->get();
+        $vendors   = \App\Models\Vendor::orderBy('name')->get();
+
+        $query = \App\Models\VendorPayment::with(['vendorInvoice.vendor', 'vendorInvoice.company'])
+            ->when($search, function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('payment_number', 'like', "%{$search}%")
+                        ->orWhere('bank_name', 'like', "%{$search}%")
+                        ->orWhereHas('vendorInvoice', function ($inv) use ($search) {
+                            $inv->where('invoice_number', 'like', "%{$search}%")
+                                ->orWhereHas('vendor', function ($v) use ($search) {
+                                    $v->where('name', 'like', "%{$search}%");
+                                });
+                        });
+                });
+            })
+            ->when($companyId, function ($q) use ($companyId) {
+                $q->whereHas('vendorInvoice', function ($inv) use ($companyId) {
+                    $inv->where('company_id', $companyId);
+                });
+            })
+            ->when($vendorId, function ($q) use ($vendorId) {
+                $q->whereHas('vendorInvoice', function ($inv) use ($vendorId) {
+                    $inv->where('vendor_id', $vendorId);
+                });
+            })
+            ->when($paymentMethod, function ($q) use ($paymentMethod) {
+                $q->where('payment_method', $paymentMethod);
+            })
+            ->when($startDate, function ($q) use ($startDate) {
+                $q->whereDate('payment_date', '>=', $startDate);
+            })
+            ->when($endDate, function ($q) use ($endDate) {
+                $q->whereDate('payment_date', '<=', $endDate);
+            });
+
+        // Hitung total nominal sesuai hasil filter (sebelum pagination)
+        $totalAmount = (clone $query)->sum('amount');
+
+        // Ambil daftar metode pembayaran yang ada di DB untuk isi dropdown filter
+        $paymentMethods = \App\Models\VendorPayment::select('payment_method')
+            ->whereNotNull('payment_method')
+            ->where('payment_method', '!=', '')
+            ->distinct()
+            ->orderBy('payment_method')
+            ->pluck('payment_method');
+
+        $payments = $query->orderBy('payment_date', 'desc')
+            ->orderBy('id', 'desc')
+            ->paginate(20)
+            ->withQueryString();
+
+        return view('vendor_invoices.payment_list', compact(
+            'payments',
+            'totalAmount',
+            'paymentMethods',
+            'companies',
+            'vendors',
+            'search',
+            'companyId',
+            'vendorId',
+            'paymentMethod',
+            'startDate',
+            'endDate'
+        ));
+        
+        // return view('vendor_invoices.payment_list', compact('payments'));
     }
 
     // ==========================================

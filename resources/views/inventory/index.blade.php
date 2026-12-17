@@ -398,19 +398,19 @@
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-dark">Harga per Satuan Terpilih (Opsional)</label>
                         <div class="shadow-sm input-group">
-                            <select name="currency_id" class="bg-white form-select fw-bold text-dark" style="max-width: 115px;">
-                                @forelse($currencies ?? [] as $curr)
-                                    <option value="{{ $curr->id }}" {{ strtoupper($curr->code) === 'IDR' ? 'selected' : '' }}>
-                                        {{ $curr->code }} ({{ $curr->symbol ?? $curr->code }})
-                                    </option>
-                                @empty
-                                    <option value="">IDR (Rp)</option>
-                                @endforelse
-                            </select>
-                            <input type="number" name="unit_price" class="form-control" min="0" step="any" placeholder="Kosongkan jika ikut master / 0 jika hadiah">
+                                <select name="currency_id" id="regCurrencySelect" class="bg-white form-select fw-bold text-dark" style="max-width: 115px;">
+                                    @foreach($currencies as $curr)
+                                        <option value="{{ $curr->id }}"
+                                                data-code="{{ $curr->code }}"
+                                                {{ ($curr->is_default ?? $loop->first) ? 'selected' : '' }}>
+                                            {{ $curr->code }} ({{ $curr->symbol ?? $curr->code }})
+                                        </option>
+                                    @endforeach
+                                </select>
+                            <input type="number" name="unit_price" id="regUnitPriceInput" class="form-control" min="0" step="any" placeholder="Kosongkan jika ikut master / 0 jika hadiah">
                         </div>
-                        <div class="form-text text-muted" style="font-size: 0.72rem;">
-                            Jika memilih <strong>Pack (Isi 10)</strong>, harga otomatis dibagi 10 untuk harga satuan dasar.
+                        <div id="regPriceHint" class="form-text text-muted" style="font-size: 0.72rem;">
+                            Harga berlaku langsung per <strong>Pieces (Dasar)</strong>. Kosongkan jika ikut harga master item.
                         </div>
                     </div>
 
@@ -574,6 +574,7 @@
             });
     }
 
+    
     $(document).ready(function() {
         const $itemSelect = $('#regItemSelect').select2({
             dropdownParent: $('#modalRegisterStok'),
@@ -584,7 +585,12 @@
 
         function syncUomConversion() {
             const qty = parseFloat($('#regQtyInput').val()) || 0;
+            const unitPrice = parseFloat($('#regUnitPriceInput').val()) || 0;
             const selectedVal = $('#regUomSelect').val();
+
+            const selectedCurrOpt = $('#regCurrencySelect option:selected');
+            const currCode = selectedCurrOpt.data('code') || selectedCurrOpt.text().trim().split(' ')[0] || '';
+
             let mult = 1;
             let uomName = currentBaseUom;
 
@@ -601,6 +607,7 @@
             $('#regHiddenUomName').val(uomName);
             $('#regHiddenUomMult').val(mult);
 
+            // 1. Update Pratinjau Konversi Kuantitas
             if (mult !== 1 && qty > 0) {
                 const totalBase = qty * mult;
                 $('#regConversionPreview')
@@ -609,9 +616,25 @@
             } else {
                 $('#regConversionPreview').addClass('d-none').text('');
             }
+
+            // 2. Update Teks Bantuan Harga Dinamis Sesuai UoM Terpilih
+            if (mult === 1) {
+                $('#regPriceHint').html(
+                    `Harga berlaku langsung per <strong>${uomName} (Dasar)</strong>. Kosongkan jika ikut harga master item.`
+                );
+            } else {
+                let hintText = `Karena memilih <strong>${uomName} (Isi: ${mult} ${currentBaseUom})</strong>, harga otomatis dibagi <strong>${mult}</strong> untuk harga dasar per <strong>${currentBaseUom}</strong>`;
+                if (unitPrice > 0) {
+                    const basePrice = unitPrice / mult;
+                    const formattedBase = basePrice.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+                    hintText += ` (= <strong>${currCode} ${formattedBase} / ${currentBaseUom}</strong>)`;
+                }
+                hintText += '.';
+                $('#regPriceHint').html(hintText);
+            }
         }
 
-        // Langsung baca data-base-uom, data-uoms, dan data-aliases dari option terpilih (seperti di Create PO Direct)
+        // Langsung baca data-base-uom, data-uoms, dan data-aliases dari option terpilih
         $itemSelect.on('change', function() {
             const selectedOption = this.options[this.selectedIndex];
             if (!selectedOption || !this.value) return;
@@ -656,7 +679,8 @@
             syncUomConversion();
         });
 
-        $('#regUomSelect, #regQtyInput, #regCustomUomName, #regCustomUomMult').on('change keyup', syncUomConversion);
+        $('#regUomSelect, #regQtyInput, #regCustomUomName, #regCustomUomMult, #regUnitPriceInput, #regCurrencySelect').on('change keyup', syncUomConversion);
     });
+
 </script>
 @endpush
