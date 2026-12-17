@@ -28,6 +28,30 @@ class PurchaseRequestController extends Controller
     use InteractsWithMedia;
 
     // =========================================================================
+    // HELPER: AUTO-HEAL KOLOM UOM, WAREHOUSE_ID & ALLOCATION_NOTES
+    // =========================================================================
+    protected function ensurePrItemColumnsExist(): void
+    {
+        if (!Schema::hasColumn('purchase_request_items', 'uom')) {
+            Schema::table('purchase_request_items', function (Blueprint $table) {
+                $table->string('uom')->nullable()->after('uom_id');
+            });
+        }
+
+        if (!Schema::hasColumn('purchase_request_items', 'warehouse_id')) {
+            Schema::table('purchase_request_items', function (Blueprint $table) {
+                $table->unsignedBigInteger('warehouse_id')->nullable()->after('item_id');
+            });
+        }
+
+        if (!Schema::hasColumn('purchase_request_items', 'allocation_notes')) {
+            Schema::table('purchase_request_items', function (Blueprint $table) {
+                $table->text('allocation_notes')->nullable()->after('status');
+            });
+        }
+    }
+
+    // =========================================================================
     // DAFTAR PR (DENGAN GEMBOK PRIVASI, SMART LOOKUP & SEQUENTIAL APPROVAL)
     // =========================================================================
     public function index(\Illuminate\Http\Request $request)
@@ -189,18 +213,12 @@ class PurchaseRequestController extends Controller
         return response()->json($formattedItems);
     }
 
-
-
     // =========================================================================
     // 🔥 STORE PR (MENGANDUNG AUTO-HEAL DATABASE, ANTI-TABRAKAN UOM & SMART LOOKUP) 🔥
     // =========================================================================
     public function store(Request $request, \App\Services\SystemSettingService $settingService)
     {
-        if (!\Illuminate\Support\Facades\Schema::hasColumn('purchase_request_items', 'uom')) {
-            \Illuminate\Support\Facades\Schema::table('purchase_request_items', function (\Illuminate\Database\Schema\Blueprint $table) {
-                $table->string('uom')->nullable()->after('uom_id');
-            });
-        }
+        $this->ensurePrItemColumnsExist();
 
         $request->validate([
             'user_id'         => 'required|exists:users,id',
@@ -222,7 +240,6 @@ class PurchaseRequestController extends Controller
         try {
             \Illuminate\Support\Facades\DB::transaction(function () use ($request, $settingService) {
                 $newPrNumber = \App\Services\DocumentNumberService::pr($request->company_id, $request->request_date);
-// Hasil: PR-HO-20261126-0001
 
                 $estimasiGrandTotal = 0;
                 foreach ($request->items as $itemData) {
@@ -283,13 +300,15 @@ class PurchaseRequestController extends Controller
                     $prItem = \App\Models\PurchaseRequestItem::create([
                         'purchase_request_id' => $pr->id,
                         'item_id'             => $itemData['item_id'],
+                        'warehouse_id'        => $itemData['warehouse_id'] ?? null,
                         'item_name'           => $itemData['item_name'] ?? null,
                         'specification'       => $itemData['specification'] ?? null,
                         'qty'                 => $itemData['qty'],
                         'uom_id'              => $finalUomId,
                         'uom'                 => $uomName,
                         'estimated_price'     => 0,
-                        'status'              => 'PENDING'
+                        'status'              => 'PENDING',
+                        'allocation_notes'    => $itemData['allocation_notes'] ?? null,
                     ]);
 
                     if (isset($itemData['vendors']) && is_array($itemData['vendors'])) {
@@ -338,9 +357,6 @@ class PurchaseRequestController extends Controller
                 $customWorkflowId = $request->input('custom_workflow_id');
                 $needsApproval = false;
 
-                // =========================================================
-                // 🔥 KUNCI UTAMA HIRARKI BERURUTAN (SEQUENTIAL APPROVAL) 🔥
-                // =========================================================
                 if ($customWorkflowId) {
                     $workflow = \App\Models\ApprovalWorkflow::with('steps')->find($customWorkflowId);
 
@@ -358,7 +374,6 @@ class PurchaseRequestController extends Controller
                                 'target_department_id' => $targetDept,
                                 'user_id'              => $specificUserId,
                                 'step_order'           => $step->step_order,
-                                // 🔥 Lapis 1 = PENDING. Lapis 2, 3 dst = LANGSUNG WAITING! 🔥
                                 'status'               => $isFirstStep ? 'PENDING' : 'WAITING'
                             ]);
                             $isFirstStep = false;
@@ -385,9 +400,6 @@ class PurchaseRequestController extends Controller
                     }
                 }
 
-                // =========================================================
-                // 🔥 KUNCI ROBUST STATUS: UPDATE STATUS PR SECARA AMAN 🔥
-                // =========================================================
                 if ($needsApproval) {
                     $pendingStatus = \App\Models\Status::where('type', 'PR')->whereIn('slug', ['pending_approval', 'pending'])->first();
                     $pr->update(['status_id' => $pendingStatus ? $pendingStatus->id : 1]);
@@ -405,15 +417,11 @@ class PurchaseRequestController extends Controller
     }
 
     // =========================================================================
-    // 6. UPDATE (SIMPAN REVISI + OVERRIDE WORKFLOW)
+    // 6. UPDATE (SIMPAN REVISI + PERTAHANKAN WAREHOUSE_ID & ALLOCATION_NOTES)
     // =========================================================================
     public function update(Request $request, $slug, \App\Services\SystemSettingService $settingService)
     {
-        if (!\Illuminate\Support\Facades\Schema::hasColumn('purchase_request_items', 'uom')) {
-            \Illuminate\Support\Facades\Schema::table('purchase_request_items', function (\Illuminate\Database\Schema\Blueprint $table) {
-                $table->string('uom')->nullable()->after('uom_id');
-            });
-        }
+        $this->ensurePrItemColumnsExist();
 
         $request->validate([
             'user_id'         => 'required|exists:users,id',
@@ -449,6 +457,18 @@ class PurchaseRequestController extends Controller
                         $hargaTermurah = !empty($daftarHarga) ? min($daftarHarga) : 0;
                     }
                     $estimasiGrandTotal += ($itemData['qty'] * $hargaTermurah);
+                }
+
+                // 🔥 SIMPAN BACKUP WAREHOUSE_ID & ALLOCATION_NOTES LAMA SEBELUM ITEM LAMA DIHAPUS 🔥
+                $oldWarehouseMap = [];
+                $oldAllocationMap = [];
+                foreach ($pr->items as $oldItem) {
+                    if (!empty($oldItem->warehouse_id)) {
+                        $oldWarehouseMap[$oldItem->item_id] = $oldItem->warehouse_id;
+                    }
+                    if (!empty($oldItem->allocation_notes)) {
+                        $oldAllocationMap[$oldItem->item_id] = $oldItem->allocation_notes;
+                    }
                 }
 
                 $keptFileIds = [];
@@ -515,15 +535,21 @@ class PurchaseRequestController extends Controller
                         }
                     }
 
+                    // 🔥 PULIHKAN WAREHOUSE_ID & ALLOCATION_NOTES JIKA TIDAK DIKIRIM DARI FORM EDIT 🔥
+                    $preservedWarehouseId = $itemData['warehouse_id'] ?? ($oldWarehouseMap[$itemData['item_id']] ?? null);
+                    $preservedAllocation  = $itemData['allocation_notes'] ?? ($oldAllocationMap[$itemData['item_id']] ?? null);
+
                     $prItem = \App\Models\PurchaseRequestItem::create([
                         'purchase_request_id' => $pr->id,
                         'item_id'             => $itemData['item_id'],
+                        'warehouse_id'        => $preservedWarehouseId,
                         'item_name'           => $itemData['item_name'] ?? null,
                         'specification'       => $itemData['specification'] ?? null,
                         'qty'                 => $itemData['qty'],
                         'uom_id'              => $finalUomId,
                         'uom'                 => $uomName,
-                        'status'              => 'PENDING'
+                        'status'              => 'PENDING',
+                        'allocation_notes'    => $preservedAllocation,
                     ]);
 
                     if (isset($itemData['vendors'])) {
@@ -627,9 +653,6 @@ class PurchaseRequestController extends Controller
                     }
                 }
 
-                // =========================================================
-                // 🔥 KUNCI ROBUST STATUS: UPDATE STATUS PR SECARA AMAN 🔥
-                // =========================================================
                 if ($needsApproval) {
                     $pendingStatus = \App\Models\Status::where('type', 'PR')->whereIn('slug', ['pending_approval', 'pending'])->first();
                     $pr->update(['status_id' => $pendingStatus ? $pendingStatus->id : 1]);
@@ -674,7 +697,6 @@ class PurchaseRequestController extends Controller
                       ->orWhere('document_type', 'PurchaseRequest');
                 })->get();
 
-            // 🔥 STRATEGI 1: BACA DARI TABEL DOCUMENT_APPROVALS (REVERSE ENGINEER CERDAS) 🔥
             $currentApprovals = \App\Models\DocumentApproval::where('document_id', $pr->id)
                 ->whereIn('document_type', [get_class($pr), 'App\Models\PurchaseRequest', 'PR', 'PurchaseRequest'])
                 ->orderBy('step_order', 'asc')
@@ -682,7 +704,7 @@ class PurchaseRequestController extends Controller
 
             if ($currentApprovals->count() > 0) {
                 $prRoles = $currentApprovals->pluck('role_id')->toArray();
-                $prUsers = $currentApprovals->pluck('user_id')->toArray(); // Lacak juga spesifik usernya
+                $prUsers = $currentApprovals->pluck('user_id')->toArray();
 
                 foreach ($customWorkflows as $cw) {
                     if ($cw->steps && $cw->steps->count() === count($prRoles)) {
@@ -691,7 +713,6 @@ class PurchaseRequestController extends Controller
                             return $step->user_id ?? $step->specific_user_id ?? $step->approver_id ?? null;
                         })->toArray();
 
-                        // Jika kombinasi Role DAN User Spesifik-nya persis sama
                         if ($prRoles === $cwRoles && $prUsers === $cwUsers) {
                             $selectedWorkflowId = $cw->id;
                             break;
@@ -700,7 +721,6 @@ class PurchaseRequestController extends Controller
                 }
             }
 
-            // 🔥 STRATEGI 2: BACA DARI HISTORY LOG JIKA STRATEGI 1 GAGAL 🔥
             if (!$selectedWorkflowId) {
                 $historyLog = \App\Models\PurchaseRequestHistory::where('purchase_request_id', $pr->id)
                     ->where('action', 'SYSTEM')
@@ -756,7 +776,6 @@ class PurchaseRequestController extends Controller
         if ($currentApproval) {
             $uid = $currentApproval->user_id ?? $currentApproval->approver_id ?? $currentApproval->specific_user_id ?? null;
 
-            // 🔥 LOGIKA SMART LOOKUP (CEK SPESIFIK USER DULU) 🔥
             if (!empty($uid)) {
                 $specificUser = \App\Models\User::find($uid);
                 $roleDisplay = $specificUser ? $specificUser->name : 'User Spesifik';
@@ -765,7 +784,6 @@ class PurchaseRequestController extends Controller
                     $canApprove = true;
                 }
             } else {
-                // LOGIKA JABATAN STANDAR
                 $currentRoleName = optional($currentApproval->role)->name ?? 'Atasan';
                 $targetDeptId = $currentApproval->target_department_id;
 
@@ -812,7 +830,6 @@ class PurchaseRequestController extends Controller
             }
         }
 
-        // 1. Cari antrean persetujuan saat ini
         $currentApproval = \App\Models\DocumentApproval::with('role')
             ->where('document_id', $pr->id)
             ->whereIn('document_type', [get_class($pr), 'App\Models\PurchaseRequest', 'PR', 'PurchaseRequest'])
@@ -824,7 +841,6 @@ class PurchaseRequestController extends Controller
             return redirect()->back()->with('error', 'Dokumen ini tidak sedang menunggu persetujuan Anda.');
         }
 
-        // 🔥 2. LOGIKA SMART LOOKUP (SATPAM CERDAS BACKEND) 🔥
         $user = auth()->user();
         $isSuperAdmin = $user->hasAnyRole(['Super Admin', 'Super Administrator', 'super-admin']) || $user->id === 1;
         $isAuthorized = false;
@@ -835,12 +851,10 @@ class PurchaseRequestController extends Controller
             $uid = $currentApproval->user_id ?? $currentApproval->approver_id ?? $currentApproval->specific_user_id ?? null;
 
             if (!empty($uid)) {
-                // A. Jika jalur diarahkan ke spesifik user (Misal: Anwar)
                 if ($isSuperAdmin || $user->id == $uid) {
                     $isAuthorized = true;
                 }
             } else {
-                // B. Jika jalur menggunakan Jabatan Standar
                 $reqRoleName = optional($currentApproval->role)->name;
                 $targetDeptId = $currentApproval->target_department_id;
 
@@ -860,11 +874,9 @@ class PurchaseRequestController extends Controller
             }
         }
 
-        // 3. Eksekusi Penolakan Jika Gagal Lewat Satpam Cerdas
         if ($currentApproval && !$isAuthorized) {
             return redirect()->back()->with('error', "AKSES DITOLAK: Giliran persetujuan saat ini adalah wewenang {$approverRoleName} dari departemen terkait. Anda tidak memiliki hak akses!");
         }
-
 
         if ($request->global_action === 'REJECT') {
             if ($currentApproval) {
@@ -930,10 +942,9 @@ class PurchaseRequestController extends Controller
         $currentApproval->update(['status' => 'APPROVED', 'approved_by' => auth()->id(), 'approved_at' => now()]);
         $pr->update(['current_approval_level' => $currentApproval->step_order]);
 
-        // 🔥 KUNCI KETIGA: CARI APPROVER BERIKUTNYA YANG STATUSNYA 'WAITING' 🔥
         $nextApproval = \App\Models\DocumentApproval::where('document_id', $pr->id)
             ->where('document_type', get_class($pr))
-            ->where('status', 'WAITING') // <-- Ini yang diganti dari PENDING jadi WAITING
+            ->where('status', 'WAITING')
             ->orderBy('step_order', 'asc')
             ->first();
 
@@ -941,9 +952,7 @@ class PurchaseRequestController extends Controller
         $catatan = "Dokumen disetujui pada tahap ini.\n";
 
         if ($nextApproval) {
-            // 🔥 AKTIFKAN STATUSNYA JADI PENDING AGAR MUNCUL DI NOTIFIKASI RADIT! 🔥
             $nextApproval->update(['status' => 'PENDING']);
-
             $nextRoleName = optional($nextApproval->role)->name ?? 'Lapis Lanjutan';
 
             $nextUid = $nextApproval->user_id ?? $nextApproval->approver_id ?? $nextApproval->specific_user_id ?? null;
@@ -1171,16 +1180,11 @@ class PurchaseRequestController extends Controller
     }
 
     // =========================================================================
-    // 🔥 GENERATE PR DARI SMART RESTOCK (PASTIKAN UOM STRING TERSIMPAN) 🔥
+    // 🔥 GENERATE PR DARI SMART RESTOCK (SIMPAN WAREHOUSE_ID + UOM + ALOKASI) 🔥
     // =========================================================================
     public function generateMassPr(\Illuminate\Http\Request $request)
     {
-        // 🔥 AUTO-HEAL DATABASE: Jika kolom uom belum ada, sistem akan otomatis membuatnya! 🔥
-        if (!Schema::hasColumn('purchase_request_items', 'uom')) {
-            Schema::table('purchase_request_items', function (Blueprint $table) {
-                $table->string('uom')->nullable()->after('uom_id');
-            });
-        }
+        $this->ensurePrItemColumnsExist();
 
         $request->validate(['items' => 'required|array']);
 
@@ -1194,19 +1198,34 @@ class PurchaseRequestController extends Controller
                 throw new \Exception('Gagal: Anda harus mencentang minimal 1 barang untuk dibuatkan PR!');
             }
 
+            // Cache daftar gudang (nama lowercase -> id) agar bisa lookup otomatis jika form hanya mengirim warehouse_name
+            $warehouseNameMap = [];
+            if (Schema::hasTable('warehouses')) {
+                $whRows = DB::table('warehouses')->get();
+                foreach ($whRows as $wh) {
+                    $warehouseNameMap[strtolower(trim($wh->name))] = $wh->id;
+                }
+            }
+
             $consolidatedItems = [];
             foreach ($selectedItems as $item) {
                 $itemId = $item['item_id'];
-                $qty = (float)$item['qty'];
-                $warehouseName = $item['warehouse_name'] ?? 'Gudang Utama / Default';
+                $qty = (float) $item['qty'];
+                $warehouseName = trim($item['warehouse_name'] ?? 'Gudang Utama / Default');
 
-                $groupKey = $itemId . '_' . $warehouseName;
+                // Ambil warehouse_id langsung dari form, atau cari berdasarkan nama gudang
+                $warehouseId = !empty($item['warehouse_id'])
+                    ? (int) $item['warehouse_id']
+                    : ($warehouseNameMap[strtolower($warehouseName)] ?? null);
+
+                $groupKey = $itemId . '_' . ($warehouseId ?? $warehouseName);
 
                 if (!isset($consolidatedItems[$groupKey])) {
                     $consolidatedItems[$groupKey] = [
-                        'item_id'   => $itemId,
-                        'warehouse' => $warehouseName,
-                        'total_qty' => 0,
+                        'item_id'      => $itemId,
+                        'warehouse_id' => $warehouseId,
+                        'warehouse'    => $warehouseName,
+                        'total_qty'    => 0,
                     ];
                 }
                 $consolidatedItems[$groupKey]['total_qty'] += $qty;
@@ -1233,15 +1252,17 @@ class PurchaseRequestController extends Controller
                 $masterItem = \App\Models\Item::with('uom')->find($data['item_id']);
                 if (!$masterItem) continue;
 
-                $alokasiTeks = "Rincian Alokasi:\n- " . $data['total_qty'] . " Pcs dialokasikan untuk " . $data['warehouse'];
+                $uomStr = strtoupper(optional($masterItem->uom)->name ?? 'PCS');
+                $alokasiTeks = "Rincian Alokasi:\n- " . $data['total_qty'] . " " . $uomStr . " dialokasikan untuk " . $data['warehouse'];
 
                 \Illuminate\Support\Facades\DB::table('purchase_request_items')->insert([
                     'purchase_request_id' => $pr->id,
                     'item_id'             => $masterItem->id,
+                    'warehouse_id'        => $data['warehouse_id'], // <-- WAREHOUSE_ID TERSIMPAN!
                     'item_name'           => $masterItem->name,
                     'qty'                 => $data['total_qty'],
                     'uom_id'              => $masterItem->uom_id ?? null,
-                    'uom'                 => strtoupper(optional($masterItem->uom)->name ?? 'PCS'), // 🔥 PASTIKAN STRING TERSIMPAN!
+                    'uom'                 => $uomStr,
                     'status'              => 'PENDING',
                     'allocation_notes'    => $alokasiTeks,
                     'created_at'          => now(),
