@@ -1005,7 +1005,15 @@ class VendorInvoiceController extends Controller
     // ==========================================
     public function finalReceipt($slug)
     {
-        $invoice = VendorInvoice::with(['vendor', 'purchaseOrder', 'payments.bank', 'payments.paidByCompany', 'status'])
+        $invoice = VendorInvoice::with([
+            'company',
+            'vendor',
+            'purchaseOrder',
+            'payments.bank',
+            'payments.paidByCompany',
+            'status',
+            'creator',
+        ])
             ->where('invoice_number', $slug)
             ->firstOrFail();
 
@@ -1014,9 +1022,10 @@ class VendorInvoiceController extends Controller
         }
 
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vendor_invoices.pdf_final_receipt', compact('invoice'))
-                  ->setPaper('a4', 'portrait');
+            ->setPaper('a4', 'portrait')
+            ->setOptions(['isPhpEnabled' => true]);
 
-        return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace('/', '_', $invoice->invoice_number) . '.pdf');
+        return $pdf->stream('Kwitansi_Lunas_Final_' . str_replace(['/', '\\'], '_', $invoice->invoice_number) . '.pdf');
     }
 
     // ==========================================

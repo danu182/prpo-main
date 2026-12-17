@@ -4,103 +4,357 @@
     <meta charset="UTF-8">
     <title>Kwitansi Pelunasan - {{ $invoice->invoice_number }}</title>
     <style>
-        body { font-family: 'Helvetica', 'Arial', sans-serif; font-size: 12px; color: #333; line-height: 1.5; }
-        .receipt-box { border: 2px dashed #15803d; padding: 30px; position: relative; background: #fff; }
-        .header { text-align: center; border-bottom: 3px double #15803d; padding-bottom: 10px; margin-bottom: 20px; }
-        .header h1 { margin: 0; font-size: 22px; color: #15803d; letter-spacing: 2px; }
-        .header p { margin: 5px 0 0 0; font-size: 10px; text-transform: uppercase; color: #555; }
+        @page {
+            margin: 32px 36px 54px 36px;
+        }
+        body {
+            font-family: 'Helvetica', 'Arial', sans-serif;
+            font-size: 9pt;
+            color: #000000;
+            margin: 0;
+            padding: 0;
+            line-height: 1.4;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
 
-        .meta-section { width: 100%; margin-bottom: 25px; }
-        .meta-section td { vertical-align: top; }
+        /* Watermark Lunas Monokrom Halus */
+        .watermark {
+            position: fixed;
+            top: 38%;
+            left: 18%;
+            font-size: 62pt;
+            color: rgba(0, 0, 0, 0.045);
+            transform: rotate(-28deg);
+            z-index: -1;
+            text-transform: uppercase;
+            letter-spacing: 8px;
+            font-weight: bold;
+        }
 
-        .details-table { width: 100%; border-collapse: collapse; margin-bottom: 25px; }
-        .details-table th { background-color: #f0fdf4; color: #15803d; text-align: left; padding: 8px; font-weight: bold; border-bottom: 2px solid #15803d; font-size: 11px; }
-        .details-table td { padding: 8px; border-bottom: 1px solid #e5e7eb; vertical-align: middle; }
+        /* Header Dokumen */
+        .header-table {
+            border-bottom: 2px solid #000000;
+            margin-bottom: 14px;
+        }
+        .header-table td {
+            vertical-align: top;
+            padding-bottom: 10px;
+        }
+        .company-name {
+            font-size: 13.5pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            margin: 0;
+            color: #000000;
+        }
+        .company-address {
+            font-size: 8pt;
+            color: #333333;
+            margin-top: 2px;
+        }
+        .doc-title {
+            font-size: 14pt;
+            font-weight: bold;
+            text-align: right;
+            text-transform: uppercase;
+            margin: 0;
+            letter-spacing: 0.5px;
+        }
+        .doc-subtitle {
+            font-size: 8pt;
+            text-align: right;
+            color: #333333;
+            margin-top: 2px;
+            text-transform: uppercase;
+        }
 
-        .grand-total-box { border: 2px solid #15803d; background-color: #f0fdf4; padding: 15px; text-align: center; font-size: 22px; font-weight: bold; color: #15803d; margin-bottom: 30px; }
+        /* Kotak Info 2 Kolom */
+        .info-box {
+            border: 1px solid #000000;
+            margin-bottom: 16px;
+        }
+        .info-box td {
+            padding: 5px 9px;
+            vertical-align: top;
+            font-size: 8.8pt;
+        }
+        .info-left {
+            width: 52%;
+            border-right: 1px solid #000000;
+            background-color: #f9fafb;
+        }
+        .info-right {
+            width: 48%;
+        }
+        .info-label {
+            font-size: 7.5pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            color: #333333;
+            margin-bottom: 3px;
+            letter-spacing: 0.3px;
+        }
+        .meta-table td {
+            border: none;
+            padding: 2px 0;
+            font-size: 8.5pt;
+        }
 
-        .signatures { width: 100%; margin-top: 40px; }
-        .signatures td { text-align: center; width: 50%; font-size: 12px; }
-        .sign-line { border-bottom: 1px solid #333; margin-top: 60px; margin-bottom: 5px; width: 60%; margin-left: auto; margin-right: auto; }
+        /* Judul Bagian */
+        .section-title {
+            font-size: 8.5pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            margin: 14px 0 6px 0;
+        }
 
-        .stamp-paid { position: absolute; top: 15%; right: 5%; border: 4px double #15803d; color: #15803d; font-size: 24px; font-weight: bold; padding: 8px 20px; transform: rotate(15deg); border-radius: 4px; text-transform: uppercase; background: rgba(240, 253, 244, 0.8); }
+        /* Tabel Rincian Pembayaran */
+        .main-table {
+            border: 1px solid #000000;
+            margin-bottom: 14px;
+        }
+        .main-table th,
+        .main-table td {
+            border: 1px solid #000000;
+            padding: 6px 8px;
+            font-size: 8.5pt;
+            vertical-align: top;
+        }
+        .main-table th {
+            background-color: #f3f4f6;
+            font-weight: bold;
+            text-transform: uppercase;
+            font-size: 7.8pt;
+            text-align: center;
+        }
+        .main-table tfoot td {
+            background-color: #f3f4f6;
+            font-weight: bold;
+            font-size: 9pt;
+        }
+
+        /* Kotak Nominal Total Pelunasan */
+        .grand-total-box {
+            border: 1.5px solid #000000;
+            background-color: #f3f4f6;
+            padding: 10px 14px;
+            margin: 12px 0 22px 0;
+            text-align: center;
+        }
+        .grand-total-label {
+            font-size: 7.8pt;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            color: #333333;
+        }
+        .grand-total-value {
+            font-size: 13pt;
+            font-weight: bold;
+            color: #000000;
+            margin-top: 2px;
+        }
+
+        /* Tanda Tangan */
+        .signatures {
+            width: 100%;
+            margin-top: 28px;
+            page-break-inside: avoid;
+        }
+        .signatures td {
+            text-align: center;
+            width: 50%;
+            vertical-align: top;
+            font-size: 8.8pt;
+        }
+        .sign-line {
+            border-top: 1px solid #000000;
+            width: 58%;
+            margin: 56px auto 0 auto;
+            padding-top: 4px;
+            font-weight: bold;
+            font-size: 8.8pt;
+        }
+        .sign-role {
+            font-size: 7.8pt;
+            color: #444444;
+            margin-top: 2px;
+        }
+
+        /* Footer */
+        footer {
+            position: fixed;
+            bottom: -36px;
+            left: 0;
+            right: 0;
+            height: 24px;
+            padding-top: 6px;
+            padding-right: 95px;
+            border-top: 1px dashed #666666;
+            font-size: 7pt;
+            color: #555555;
+            font-style: italic;
+            white-space: nowrap;
+        }
+
+        .text-right { text-align: right; }
+        .text-left { text-align: left; }
+        .text-center { text-align: center; }
+        .fw-bold { font-weight: bold; }
+        .nowrap { white-space: nowrap; }
     </style>
 </head>
 <body>
 
-    <div class="receipt-box">
-        <!-- CAP LUNAS RESMI -->
-        <div class="stamp-paid">LUNAS / PAID</div>
+    @php
+        $currencyCode = strtoupper(optional($invoice->purchaseOrder)->currency ?? 'IDR');
+        $decimals     = in_array($currencyCode, ['IDR', 'JPY']) ? 0 : 2;
+        $lastPayment  = $invoice->payments->sortBy('payment_date')->last();
+        $paidDate     = $lastPayment && $lastPayment->payment_date
+            ? \Carbon\Carbon::parse($lastPayment->payment_date)->locale('id')->translatedFormat('d M Y')
+            : \Carbon\Carbon::now()->locale('id')->translatedFormat('d M Y');
+        $defaultCompanyName = optional($invoice->company)->name ?? 'PERUSAHAAN INTERNAL';
+    @endphp
 
-        <div class="header">
-            <h1>KWITANSI PELUNASAN TOTAL</h1>
-            <p>(OFFICIAL RECEIPT OF FULL PAYMENT)</p>
-        </div>
+    <footer>
+        Kwitansi Pelunasan Final ini digenerate otomatis pada {{ \Carbon\Carbon::now()->locale('id')->translatedFormat('d M Y H:i:s') }} WIB
+        | Dicetak oleh: {{ auth()->user()->name ?? 'System' }}
+    </footer>
 
-        <table class="meta-section">
+    <div class="watermark">LUNAS / PAID</div>
+
+    {{-- HEADER --}}
+    <table class="header-table">
+        <tr>
+            <td width="56%">
+                <div class="company-name">{{ $defaultCompanyName }}</div>
+                <div class="company-address">{{ optional($invoice->company)->address ?? 'Finance & Accounting Department' }}</div>
+            </td>
+            <td width="44%">
+                <div class="doc-title">KWITANSI PELUNASAN</div>
+                <div class="doc-subtitle">Official Receipt of Full Payment &bull; LUNAS</div>
+            </td>
+        </tr>
+    </table>
+
+    {{-- INFORMASI PENERIMA & DOKUMEN --}}
+    <table class="info-box">
+        <tr>
+            <td class="info-left">
+                <div class="info-label">Dibayarkan Kepada (Vendor / Penerima)</div>
+                <div style="font-size: 10pt; font-weight: bold;">{{ optional($invoice->vendor)->name ?? 'Vendor Internal' }}</div>
+                <div style="font-size: 8.2pt; color: #333333; margin-top: 2px;">{{ optional($invoice->vendor)->address ?? '-' }}</div>
+            </td>
+            <td class="info-right">
+                <table class="meta-table">
+                    <tr>
+                        <td width="42%">No. Kwitansi</td>
+                        <td width="4%">:</td>
+                        <td><strong>RECEIPT/{{ str_replace('/', '-', $invoice->invoice_number) }}</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Tanggal Pelunasan</td>
+                        <td>:</td>
+                        <td><strong>{{ $paidDate }}</strong></td>
+                    </tr>
+                    <tr>
+                        <td>No. Invoice Induk</td>
+                        <td>:</td>
+                        <td>{{ $invoice->invoice_number }}</td>
+                    </tr>
+                    <tr>
+                        <td>No. Faktur Vendor</td>
+                        <td>:</td>
+                        <td>{{ $invoice->vendor_invoice_number ?? '-' }}</td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+
+    <p style="margin: 0 0 8px 0; font-size: 8.8pt;">
+        Rincian seluruh tahapan pembayaran yang telah diselesaikan untuk faktur vendor
+        <strong>{{ $invoice->vendor_invoice_number ?? '-' }}</strong>
+        (Referensi PO: <strong>{{ optional($invoice->purchaseOrder)->po_number ?? '-' }}</strong>) adalah sebagai berikut:
+    </p>
+
+    {{-- TABEL RIWAYAT PEMBAYARAN --}}
+    <div class="section-title">Rincian Pembayaran</div>
+    <table class="main-table">
+        <thead>
             <tr>
-                <td style="width: 50%;">
-                    <strong>Telah Diterima Dari / Dibayarkan Kepada:</strong><br>
-                    <span style="font-size: 14px; font-weight: bold; color: #111827;">{{ optional($invoice->vendor)->name ?? 'Vendor Internal' }}</span><br>
-                    {{ optional($invoice->vendor)->address }}
-                </td>
-                <td style="width: 50%; text-align: right; line-height: 1.6;">
-                    <strong>No. Kwitansi:</strong> RECEPT/{{ str_replace('/', '-', $invoice->invoice_number) }}<br>
-                    <strong>Tanggal Pelunasan:</strong> {{ \Carbon\Carbon::parse($invoice->payments->last()->payment_date ?? now())->format('d F Y') }}<br>
-                    <strong>No. Invoice Induk:</strong> {{ $invoice->invoice_number }}
-                </td>
+                <th width="5%">No</th>
+                <th width="19%" class="text-left">No. Transaksi</th>
+                <th width="12%">Tgl Bayar</th>
+                <th width="20%" class="text-left">PT Pembayar</th>
+                <th width="24%" class="text-left">Bank &amp; No. Referensi</th>
+                <th width="20%" class="text-right">Nominal ({{ $currencyCode }})</th>
             </tr>
-        </table>
-
-        <p style="margin-bottom: 10px;">Rincian tahapan pembayaran/cicilan yang telah diselesaikan untuk nomor faktur vendor <strong>{{ $invoice->vendor_invoice_number ?? '-' }}</strong> adalah sebagai berikut:</p>
-
-        <!-- TABEL RIWAYAT CICILAN -->
-        <table class="details-table">
-            <thead>
+        </thead>
+        <tbody>
+            @foreach($invoice->payments as $index => $pay)
+                @php
+                    $bankLabel = $pay->bank_name ?? optional($pay->bank)->name ?? '-';
+                    $payerCompany = optional($pay->paidByCompany)->name ?? $defaultCompanyName;
+                @endphp
                 <tr>
-                    <th>No. Transaksi</th>
-                    <th>Tanggal Bayar</th>
-                    <th>Metode</th>
-                    <th>Bank / Ref</th>
-                    <th style="text-align: right;">Nominal Dicairkan</th>
+                    <td class="text-center">{{ $index + 1 }}</td>
+                    <td class="nowrap fw-bold" style="font-size: 8pt;">{{ $pay->payment_number ?? '-' }}</td>
+                    <td class="text-center nowrap">{{ \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') }}</td>
+                    <td>{{ $payerCompany }}</td>
+                    <td>
+                        {{ $bankLabel }} ({{ strtoupper($pay->payment_method ?? '-') }})<br>
+                        <span style="font-size: 7.5pt; color: #444444;">Ref: {{ $pay->reference_number ?? '-' }}</span>
+                    </td>
+                    <td class="text-right fw-bold nowrap">{{ number_format($pay->amount, $decimals, ',', '.') }}</td>
                 </tr>
-            </thead>
-            <tbody>
-                @foreach($invoice->payments as $pay)
-                <tr>
-                    <td style="font-family: monospace; font-weight: bold;">{{ $pay->payment_number }}</td>
-                    <td>{{ \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') }}</td>
-                    <td>{{ strtoupper($pay->payment_method) }}</td>
-                    <td>{{ $pay->bank_name ?? '-' }} <span style="font-size: 10px; color: #666;">({{ $pay->reference_number ?? '-' }})</span></td>
-                    <td style="text-align: right; font-weight: bold;">IDR {{ number_format($pay->amount, 0, ',', '.') }}</td>
-                </tr>
-                @endforeach
-                <tr style="background-color: #f9fafb;">
-                    <td colspan="4" style="text-align: right; font-weight: bold; border-top: 2px solid #15803d;">TOTAL PELUNASAN Bersih:</td>
-                    <td style="text-align: right; font-weight: bold; color: #15803d; border-top: 2px solid #15803d;">IDR {{ number_format($invoice->grand_total, 0, ',', '.') }}</td>
-                </tr>
-            </tbody>
-        </table>
-
-        <div class="grand-total-box">
-            ## TERBILANG LUNAS: IDR {{ number_format($invoice->grand_total, 0, ',', '.') }} ##
-        </div>
-
-        <table class="signatures">
+            @endforeach
+        </tbody>
+        <tfoot>
             <tr>
-                <td>
-                    Akuntan / Kasir Perusahaan,
-                    <div class="sign-line"></div>
-                    Finance Department
-                </td>
-                <td>
-                    Mengetahui / Menyetujui,
-                    <div class="sign-line"></div>
-                    Finance & Admin Manager
-                </td>
+                <td colspan="5" class="text-right">TOTAL PELUNASAN BERSIH :</td>
+                <td class="text-right nowrap">{{ $currencyCode }} {{ number_format($invoice->grand_total, $decimals, ',', '.') }}</td>
             </tr>
-        </table>
+        </tfoot>
+    </table>
+
+    {{-- KOTAK NOMINAL LUNAS --}}
+    <div class="grand-total-box">
+        <div class="grand-total-label">Total Telah Dibayar Lunas</div>
+        <div class="grand-total-value">{{ $currencyCode }} {{ number_format($invoice->grand_total, $decimals, ',', '.') }}</div>
     </div>
+
+    {{-- BLOK TANDA TANGAN --}}
+    <table class="signatures">
+        <tr>
+            <td>
+                Akuntan / Kasir Perusahaan,
+                <div class="sign-line">{{ optional($invoice->creator)->name ?? 'Admin Finance' }}</div>
+                <div class="sign-role">Finance Department</div>
+            </td>
+            <td>
+                Mengetahui / Menyetujui,
+                <div class="sign-line">Finance &amp; Admin Manager</div>
+                <div class="sign-role">Authorized Signature</div>
+            </td>
+        </tr>
+    </table>
+
+    {{-- NOMOR HALAMAN OTOMATIS (DOMPDF) --}}
+    <script type="text/php">
+        if (isset($pdf)) {
+            $font = $fontMetrics->getFont("Helvetica", "italic");
+            $size = 7;
+            $text = "Halaman {PAGE_NUM} dari {PAGE_COUNT}";
+            $width = $fontMetrics->getTextWidth("Halaman 00 dari 00", $font, $size);
+            $x = $pdf->get_width() - $width - 36;
+            $y = $pdf->get_height() - 30;
+            $pdf->page_text($x, $y, $text, $font, $size, [0.33, 0.33, 0.33]);
+        }
+    </script>
 
 </body>
 </html>
