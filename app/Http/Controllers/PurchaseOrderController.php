@@ -1547,8 +1547,8 @@ class PurchaseOrderController extends Controller
 
                 try {
                     $sheetService = new \App\Services\GoogleSheetService();
-                    $tabName      = env('GOOGLE_SHEET_OPEX_TAB_NAME', 'Sheet1');
-                    $sheetService->deleteRowsByBillNumber($tabName, $po->po_number);
+                    $tabPo   = $sheetService->getPoTabName();
+                    $tabOpex = $sheetService->getOpexTabName();
                 } catch (\Exception $e) {
                 }
 
@@ -2641,8 +2641,8 @@ class PurchaseOrderController extends Controller
 
             try {
                 $sheetService = new \App\Services\GoogleSheetService();
-                $tabName      = env('GOOGLE_SHEET_OPEX_TAB_NAME', 'Sheet1');
-                $sheetService->deleteRowsByBillNumber($tabName, $po->po_number);
+                $tabPo   = $sheetService->getPoTabName();
+                $tabOpex = $sheetService->getOpexTabName();
             } catch (\Exception $e) {
             }
 

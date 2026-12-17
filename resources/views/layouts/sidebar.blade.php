@@ -275,7 +275,7 @@
         @php
             $accessSettingsRoutes   = ['users.*', 'roles.*'];
             $workflowSettingsRoutes = ['workflows.*', 'document-types.*', 'statuses.*'];
-            $systemSettingsRoutes   = ['system-settings.*', 'settings.mail.*', 'admin.backups.*'];
+            $systemSettingsRoutes   = ['system-settings.*', 'settings.mail.*', 'settings.google_sheet.*', 'admin.backups.*'];
 
             $isAccessSettingsActive   = request()->routeIs(...$accessSettingsRoutes);
             $isWorkflowSettingsActive = request()->routeIs(...$workflowSettingsRoutes);
@@ -320,9 +320,9 @@
                         </a>
                     </div>
 
-                    {{-- GRUP 3: SISTEM & EMAIL --}}
+                    {{-- GRUP 3: SISTEM & INTEGRASI --}}
                     <a href="#subSettingsSystem" class="settings-group-btn {{ $isSystemSettingsActive ? 'active-group' : '' }}" data-bs-toggle="collapse" aria-expanded="{{ $isSystemSettingsActive ? 'true' : 'false' }}">
-                        <span><i class="bi bi-sliders me-2 text-warning"></i>Sistem &amp; Email</span>
+                        <span><i class="bi bi-sliders me-2 text-warning"></i>Sistem &amp; Integrasi</span>
                         <i class="bi bi-chevron-down" style="font-size: 0.7rem;"></i>
                     </a>
                     <div class="collapse {{ $isSystemSettingsActive ? 'show' : '' }}" id="subSettingsSystem">
@@ -331,6 +331,9 @@
                         </a>
                         <a href="{{ route('settings.mail.edit') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('settings.mail.*') ? 'active' : '' }}">
                             <i class="bi bi-envelope-at"></i><span>Pengaturan Email (SMTP)</span>
+                        </a>
+                        <a href="{{ route('settings.google_sheet.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('settings.google_sheet.*') ? 'active' : '' }}">
+                            <i class="bi bi-file-earmark-spreadsheet"></i><span>Pengaturan Google Sheet</span>
                         </a>
                         <a href="{{ route('admin.backups.index') }}" class="sidebar-sublink settings-sub-item {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
                             <i class="bi bi-hdd-stack"></i><span>Monitoring Backup</span>

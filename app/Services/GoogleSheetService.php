@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AppSetting;
 use Google_Client;
 use Google_Service_Sheets;
 use Google_Service_Sheets_ValueRange;
@@ -25,13 +26,57 @@ class GoogleSheetService
         $this->client->setHttpClient($guzzleClient);
 
         $this->service = new Google_Service_Sheets($this->client);
-        $this->spreadsheetId = env('GOOGLE_SHEET_OPEX_ID');
+
+        // Prioritas baca dari Database, fallback ke .env jika kosong
+        $this->spreadsheetId = AppSetting::getValue(
+            'google_sheet_opex_id',
+            env('GOOGLE_SHEET_OPEX_ID')
+        );
+    }
+
+    public function getPoTabName(): string
+    {
+        return (string) AppSetting::getValue(
+            'google_sheet_po_tab_name',
+            env('GOOGLE_SHEET_PO_TAB_NAME', 'PO')
+        );
+    }
+
+    public function getOpexTabName(): string
+    {
+        return (string) AppSetting::getValue(
+            'google_sheet_opex_tab_name',
+            env('GOOGLE_SHEET_OPEX_TAB_NAME', 'OPEX')
+        );
+    }
+
+    // Method tambahan untuk tombol "Tes Koneksi" di UI
+    public function testConnection(): array
+    {
+        if (empty($this->spreadsheetId)) {
+            return ['ok' => false, 'message' => 'Spreadsheet ID belum diisi.'];
+        }
+
+        try {
+            $spreadsheet = $this->service->spreadsheets->get($this->spreadsheetId);
+            $title = $spreadsheet->getProperties()->getTitle();
+            $tabs = collect($spreadsheet->getSheets())
+                ->map(fn ($s) => $s->getProperties()->getTitle())
+                ->toArray();
+
+            return [
+                'ok'      => true,
+                'message' => "Terhubung ke \"{$title}\". Tab tersedia: " . implode(', ', $tabs),
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'message' => $e->getMessage()];
+        }
     }
 
     public function appendRow($tabName, $rowData)
     {
         try {
-            $body = new \Google_Service_Sheets_ValueRange([
+            $body = new Google_Service_Sheets_ValueRange([
                 'values' => [$rowData]
             ]);
 
@@ -40,9 +85,6 @@ class GoogleSheetService
                 'insertDataOption' => 'INSERT_ROWS'
             ];
 
-            // 🔥 KUNCI PERBAIKANNYA DI SINI 🔥
-            // Tambahkan '!A:A' di belakang nama tab.
-            // Ini memaksa Google Sheet untuk selalu memulai sisipan dari Kolom A.
             $range = $tabName . '!A:A';
 
             $this->service->spreadsheets_values->append(
@@ -51,80 +93,132 @@ class GoogleSheetService
                 $body,
                 $params
             );
-
         } catch (\Exception $e) {
             \Log::error("Gagal Append ke Google Sheet: " . $e->getMessage());
         }
     }
 
-    // 🔥 FITUR BARU: PENGHAPUS BARIS OTOMATIS 🔥
     public function deleteRowsByBillNumber(string $range, string $billNumber)
     {
-        // 1. Ambil semua data baris yang ada di tab
-        $response = $this->service->spreadsheets_values->get($this->spreadsheetId, $range);
-        $rows = $response->getValues();
-
-        if (empty($rows)) {
+        if (empty($this->spreadsheetId)) {
             return;
         }
 
-        // 2. 🔥 PERBAIKAN: Cari Sheet ID secara otomatis berdasarkan nama tab 🔥
-        $spreadsheet = $this->service->spreadsheets->get($this->spreadsheetId);
-        $sheetId = null;
-        foreach ($spreadsheet->getSheets() as $sheet) {
-            if ($sheet->getProperties()->getTitle() == $range) {
-                $sheetId = $sheet->getProperties()->getSheetId();
-                break;
-            }
-        }
+        try {
+            $response = $this->service->spreadsheets_values->get($this->spreadsheetId, $range);
+            $rows = $response->getValues();
 
-        if ($sheetId === null) {
-            throw new \Exception("Sheet dengan nama '$range' tidak ditemukan.");
-        }
-
-        $requests = [];
-
-        // 3. Loop dari bawah ke atas agar indeks baris tidak bergeser saat ada yang dihapus
-        for ($i = count($rows) - 1; $i >= 0; $i--) {
-            $row = $rows[$i];
-
-            $foundMatch = false;
-
-            // Cek Kolom K (Indeks 10) - Biasanya di sinilah No BPR/PO berada
-            if (isset($row[10]) && trim($row[10]) === $billNumber) {
-                $foundMatch = true;
-            }
-            // Cek Kolom L (Indeks 11) - Berjaga-jaga jika letaknya bergeser
-            elseif (isset($row[11]) && trim($row[11]) === $billNumber) {
-                $foundMatch = true;
-            }
-            // Cek Kolom J (Indeks 9) - Berjaga-jaga
-            elseif (isset($row[9]) && trim($row[9]) === $billNumber) {
-                $foundMatch = true;
+            if (empty($rows)) {
+                return;
             }
 
-            // Jika ada yang cocok, masukkan ke dalam antrean perintah penghapusan
-            if ($foundMatch) {
-                $requests[] = new \Google_Service_Sheets_Request([
-                    'deleteDimension' => [
-                        'range' => [
-                            'sheetId' => $sheetId,
-                            'dimension' => 'ROWS',
-                            'startIndex' => $i,
-                            'endIndex' => $i + 1
+            $spreadsheet = $this->service->spreadsheets->get($this->spreadsheetId);
+            $sheetId = null;
+            foreach ($spreadsheet->getSheets() as $sheet) {
+                if ($sheet->getProperties()->getTitle() == $range) {
+                    $sheetId = $sheet->getProperties()->getSheetId();
+                    break;
+                }
+            }
+
+            if ($sheetId === null) {
+                \Log::warning("Google Sheet tab '$range' tidak ditemukan saat hapus baris $billNumber.");
+                return;
+            }
+
+            $requests = [];
+
+            for ($i = count($rows) - 1; $i >= 0; $i--) {
+                $row = $rows[$i];
+                $foundMatch = false;
+
+                if (isset($row[10]) && trim($row[10]) === $billNumber) {
+                    $foundMatch = true;
+                } elseif (isset($row[11]) && trim($row[11]) === $billNumber) {
+                    $foundMatch = true;
+                } elseif (isset($row[9]) && trim($row[9]) === $billNumber) {
+                    $foundMatch = true;
+                }
+
+                if ($foundMatch) {
+                    $requests[] = new \Google_Service_Sheets_Request([
+                        'deleteDimension' => [
+                            'range' => [
+                                'sheetId'    => $sheetId,
+                                'dimension'  => 'ROWS',
+                                'startIndex' => $i,
+                                'endIndex'   => $i + 1
+                            ]
                         ]
-                    ]
-                ]);
+                    ]);
+                }
             }
+
+            if (!empty($requests)) {
+                $batchUpdateRequest = new \Google_Service_Sheets_BatchUpdateSpreadsheetRequest([
+                    'requests' => $requests
+                ]);
+
+                $this->service->spreadsheets->batchUpdate($this->spreadsheetId, $batchUpdateRequest);
+            }
+        } catch (\Throwable $e) {
+            \Log::error("Gagal menghapus baris di Google Sheet ($billNumber): " . $e->getMessage());
+        }
+    }
+
+    public function getSpreadsheetInfo(): array
+    {
+        if (empty($this->spreadsheetId)) {
+            return ['ok' => false, 'title' => null, 'tabs' => [], 'url' => null];
         }
 
-        // 4. Eksekusi penghapusan massal sekaligus ke Google Sheet
-        if (!empty($requests)) {
-            $batchUpdateRequest = new \Google_Service_Sheets_BatchUpdateSpreadsheetRequest([
-                'requests' => $requests
+        try {
+            $spreadsheet = $this->service->spreadsheets->get($this->spreadsheetId);
+            $title = $spreadsheet->getProperties()->getTitle();
+            $tabs = collect($spreadsheet->getSheets())
+                ->map(fn ($s) => $s->getProperties()->getTitle())
+                ->toArray();
+
+            return [
+                'ok'    => true,
+                'title' => $title,
+                'tabs'  => $tabs,
+                'url'   => "https://docs.google.com/spreadsheets/d/{$this->spreadsheetId}/edit",
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'title' => null, 'tabs' => [], 'url' => null, 'error' => $e->getMessage()];
+        }
+    }
+
+
+
+
+    public function renameSpreadsheet(string $newTitle): array
+    {
+        if (empty($this->spreadsheetId)) {
+            return ['ok' => false, 'message' => 'Spreadsheet ID belum diisi.'];
+        }
+
+        try {
+            $request = new \Google_Service_Sheets_BatchUpdateSpreadsheetRequest([
+                'requests' => [
+                    [
+                        'updateSpreadsheetProperties' => [
+                            'properties' => [
+                                'title' => trim($newTitle),
+                            ],
+                            'fields' => 'title',
+                        ],
+                    ],
+                ],
             ]);
 
-            $this->service->spreadsheets->batchUpdate($this->spreadsheetId, $batchUpdateRequest);
+            $this->service->spreadsheets->batchUpdate($this->spreadsheetId, $request);
+
+            return ['ok' => true, 'message' => "Nama file Google Sheet berhasil diubah menjadi \"{$newTitle}\"."];
+        } catch (\Throwable $e) {
+            \Log::error("Gagal rename Google Sheet: " . $e->getMessage());
+            return ['ok' => false, 'message' => 'Gagal mengubah nama file di Google Drive: ' . $e->getMessage()];
         }
     }
 

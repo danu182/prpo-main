@@ -25,6 +25,7 @@ use App\Http\Controllers\StockTransferController;
 use App\Http\Controllers\VendorController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\MailSettingController;
+use App\Http\Controllers\GoogleSheetSettingController;
 
 /*
 |--------------------------------------------------------------------------
@@ -581,6 +582,13 @@ Route::middleware('auth')->group(function () {
             $i->save();
         }
         return "Selesai Komandan! Sisa 6.5 Pack sudah kembali normal menjadi 1 Pack utuh.";
+    });
+
+
+    Route::prefix('settings/google-sheet')->name('settings.google_sheet.')->middleware(['auth'])->group(function () {
+        Route::get('/', [GoogleSheetSettingController::class, 'index'])->name('index');
+        Route::post('/', [GoogleSheetSettingController::class, 'update'])->name('update');
+        Route::post('/test', [GoogleSheetSettingController::class, 'test'])->name('test');
     });
 
 }); // <--- PENUTUP GEMBOK UTAMA (AUTH)
