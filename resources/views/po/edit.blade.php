@@ -56,18 +56,71 @@
     $activeRoundingMode  = strtolower(trim((string) old('rounding_mode', $savedPoRoundingMode)));
     $upStepFormatted     = fmod($rConfig['up_step'], 1) == 0 ? number_format($rConfig['up_step'], 0, ',', '.') : number_format($rConfig['up_step'], 2, ',', '.');
     $downStepFormatted   = fmod($rConfig['down_step'], 1) == 0 ? number_format($rConfig['down_step'], 0, ',', '.') : number_format($rConfig['down_step'], 2, ',', '.');
+
+    // Cache daftar gudang untuk badge Gudang Tujuan
+    $warehousesMap = \Illuminate\Support\Facades\Schema::hasTable('warehouses')
+        ? \Illuminate\Support\Facades\DB::table('warehouses')->pluck('name', 'id')->toArray()
+        : [];
+
+    // Data Referensi PR (hanya dimuat jika PO berasal dari PR)
+    $prRef = null;
+    $prApprovals = collect();
+    $vendorQuotesDb = collect();
+    $quoteAttachmentsMap = collect();
+    $vendorsById = $vendors->keyBy('id');
+    $currenciesById = $currencies->keyBy('id');
+
+    if (!empty($po->purchase_request_id)) {
+        $prRef = \App\Models\PurchaseRequest::with(['items.item', 'user', 'company'])
+            ->find($po->purchase_request_id);
+
+        if ($prRef) {
+            $prApprovals = \App\Models\DocumentApproval::with(['role'])
+                ->where('document_id', $prRef->id)
+                ->whereIn('document_type', [get_class($prRef), 'App\Models\PurchaseRequest', 'PR', 'PurchaseRequest'])
+                ->orderBy('step_order', 'asc')
+                ->get();
+
+            $prItemIds = $prRef->items->pluck('id')->toArray();
+            if (!empty($prItemIds)) {
+                $vendorQuotesDb = \Illuminate\Support\Facades\DB::table('purchase_request_item_vendors')
+                    ->whereIn('pr_item_id', $prItemIds)
+                    ->get();
+                $quoteIds = $vendorQuotesDb->pluck('id')->toArray();
+                if (!empty($quoteIds)) {
+                    $quoteAttachmentsMap = \Illuminate\Support\Facades\DB::table('pr_vendor_attachments')
+                        ->whereIn('pr_item_vendor_id', $quoteIds)
+                        ->get()
+                        ->groupBy('pr_item_vendor_id');
+                }
+            }
+        }
+    }
 @endphp
 
 <form action="{{ route('po.update', $po->po_number) }}" method="POST" id="poForm" enctype="multipart/form-data" novalidate>
     @csrf
 
     {{-- HEADER --}}
-    <div class="pb-3 mb-4 border-bottom d-flex justify-content-between align-items-center">
+    <div class="pb-3 mb-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
             <h4 class="mb-1 text-dark fw-bolder"><i class="bi bi-pencil-square me-2 text-warning"></i> Edit Purchase Order</h4>
-            <div class="text-muted small">Mengubah dokumen PO <strong class="text-primary">{{ $po->po_number }}</strong>.</div>
+            <div class="text-muted small">
+                Mengubah dokumen PO <strong class="text-primary">{{ $po->po_number }}</strong>
+                @if($prRef)
+                    &bull; Ref PR:
+                    <a href="{{ route('pr.show', $prRef->pr_number) }}" target="_blank" class="fw-bold text-primary text-decoration-none">
+                        {{ $prRef->pr_number }} <i class="bi bi-box-arrow-up-right" style="font-size: 0.7rem;"></i>
+                    </a>
+                @endif
+            </div>
         </div>
-        <div class="gap-2 d-flex">
+        <div class="gap-2 d-flex flex-wrap">
+            @if($prRef)
+                <button type="button" class="px-3 btn btn-outline-primary fw-bold rounded-pill" data-bs-toggle="modal" data-bs-target="#modalIntipPr">
+                    <i class="bi bi-eye me-1"></i> Intip PR &amp; Approval
+                </button>
+            @endif
             <a href="{{ route('po.index') }}" class="px-4 border btn btn-light fw-bold rounded-pill"><i class="bi bi-arrow-left me-1"></i> Kembali</a>
             <button type="submit" class="px-4 shadow-sm btn btn-success fw-bold rounded-pill"><i class="bi bi-save-fill me-1"></i> Simpan Perubahan</button>
         </div>
@@ -166,7 +219,7 @@
 
                         if ($prUomId != $baseUomId && optional($masterItem)->itemUoms) {
                             $altUom = collect($masterItem->itemUoms)->where('id', $prUomId)->first()
-                                   ?? collect($masterItem->itemUoms)->where('uom_id', $prUomId)->first();
+                                ?? collect($masterItem->itemUoms)->where('uom_id', $prUomId)->first();
                             if ($altUom) $prItemConvRate = (float) $altUom->conversion_qty;
                         }
 
@@ -193,16 +246,34 @@
                         }
 
                         $existingAliases = optional($masterItem)->aliases ?? collect();
+                        $itemWarehouseId = $item->warehouse_id ?? optional($prItem)->warehouse_id ?? null;
+                        $itemWarehouseName = ($itemWarehouseId && isset($warehousesMap[$itemWarehouseId])) ? $warehousesMap[$itemWarehouseId] : null;
+                        $itemAllocationNotes = $item->allocation_notes ?? optional($prItem)->allocation_notes ?? null;
+                        $itemQuoteCount = $prItem ? $vendorQuotesDb->where('pr_item_id', $prItem->id)->count() : 0;
                     @endphp
 
-                    <div class="mb-4 border-0 shadow-sm card item-row" style="border-radius: 12px; overflow: hidden;">
+                    <div class="mb-4 border-0 shadow-sm card item-row" data-pr-item-id="{{ $item->purchase_request_item_id }}" style="border-radius: 12px; overflow: hidden;">
                         <div class="px-4 py-3 bg-light border-bottom card-header d-flex justify-content-between align-items-center">
                             <div>
                                 <div class="text-dark fw-bolder fs-6">{{ $item->item_name ?? optional($item->item)->name ?? 'Item Terhapus' }}</div>
-                                <span class="mt-1 border badge bg-secondary-subtle text-secondary">{{ optional($item->item)->code }}</span>
-                                <span class="mt-1 text-muted small ms-1">(Master: {{ optional($item->item)->name ?? '-' }})</span>
+                                <div class="d-flex flex-wrap gap-1 mt-1 align-items-center">
+                                    <span class="border badge bg-secondary-subtle text-secondary">{{ optional($item->item)->code }}</span>
+                                    <span class="text-muted small ms-1">(Master: {{ optional($item->item)->name ?? '-' }})</span>
+                                    @if($itemWarehouseName)
+                                        <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle">
+                                            <i class="bi bi-building me-1"></i>Tujuan: {{ $itemWarehouseName }}
+                                        </span>
+                                    @endif
+                                    @if($prRef && $itemQuoteCount > 0)
+                                        <button type="button" class="px-2 py-0 btn btn-sm btn-outline-primary rounded-pill fw-bold" style="font-size: 0.68rem;" onclick="openIntipPrModal({{ $item->purchase_request_item_id }})">
+                                            <i class="bi bi-shop me-1"></i>{{ $itemQuoteCount }} Penawaran PR
+                                        </button>
+                                    @endif
+                                </div>
                                 <input type="hidden" name="po_items[{{ $item->id }}][pr_item_id]" value="{{ $item->purchase_request_item_id }}">
                                 <input type="hidden" name="po_items[{{ $item->id }}][vendor_id]" value="{{ $po->vendor_id }}">
+                                <input type="hidden" name="po_items[{{ $item->id }}][warehouse_id]" value="{{ $itemWarehouseId }}">
+                                <input type="hidden" name="po_items[{{ $item->id }}][allocation_notes]" value="{{ $itemAllocationNotes }}">
                             </div>
                             <div class="gap-3 text-end d-flex align-items-center justify-content-end">
                                 <div>
@@ -229,11 +300,11 @@
                                             <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle ms-1" style="font-size: 0.68rem;">Auto-Simpan Kamus Varian</span>
                                         </label>
                                         <input type="text"
-                                               name="po_items[{{ $item->id }}][item_name_override]"
-                                               list="existing_alias_list_{{ $item->id }}"
-                                               class="form-control form-input-custom fw-bold text-primary"
-                                               value="{{ $item->item_name ?? optional($item->item)->name }}"
-                                               placeholder="Pilih dari saran varian atau ketik nama alternatif...">
+                                            name="po_items[{{ $item->id }}][item_name_override]"
+                                            list="existing_alias_list_{{ $item->id }}"
+                                            class="form-control form-input-custom fw-bold text-primary"
+                                            value="{{ $item->item_name ?? optional($item->item)->name }}"
+                                            placeholder="Pilih dari saran varian atau ketik nama alternatif...">
                                         <datalist id="existing_alias_list_{{ $item->id }}">
                                             @foreach($existingAliases as $al)
                                                 <option value="{{ $al->alias_name }}"></option>
@@ -274,9 +345,14 @@
                                         @endif
                                         <div id="fileListContainer_{{ $item->id }}" class="gap-1 mb-2 d-flex flex-column"></div>
                                         <div id="hiddenFileInputs_{{ $item->id }}" style="display: none;"></div>
-                                        <button type="button" class="py-2 mb-3 bg-white btn btn-sm btn-outline-primary w-100 fw-bold" style="border-style: dashed; border-width: 2px;" onclick="triggerFilePicker('{{ $item->id }}')">
+                                        <button type="button" class="py-2 mb-2 bg-white btn btn-sm btn-outline-primary w-100 fw-bold" style="border-style: dashed; border-width: 2px;" onclick="triggerFilePicker('{{ $item->id }}')">
                                             <i class="bi bi-plus-lg me-1"></i> Tambah File Baru
                                         </button>
+                                        @if($prRef)
+                                            <button type="button" class="btn btn-sm btn-outline-dark w-100 rounded-pill fw-bold" style="font-size: 0.72rem;" onclick="openIntipPrModal({{ $item->purchase_request_item_id }})">
+                                                <i class="bi bi-eye me-1"></i> Lihat Referensi PR
+                                            </button>
+                                        @endif
                                     </div>
                                 </div>
                             </div>
@@ -359,7 +435,6 @@
                                         <input type="number" name="po_items[{{ $item->id }}][tax_value]" class="form-control text-end fw-bold text-info tax-val-input" value="{{ (float) ($item->tax_value ?? 0) }}" min="0" step="any" oninput="calculateRow(this)">
                                     </div>
                                     <input type="hidden" name="po_items[{{ $item->id }}][tax_amount]" class="tax-amt-hidden" value="{{ (float) ($item->tax_amount ?? 0) }}">
-                                    {{-- Tanpa atribut name agar tidak menduplikasi tax_type dari <select> di atas --}}
                                     <input type="hidden" class="tax-type-hidden" value="{{ $item->tax_type ?? 'NONE' }}">
                                 </div>
                             </div>
@@ -479,7 +554,6 @@
                         <i class="bi bi-info-circle me-1"></i> Biarkan kosong jika ingin menggunakan rute standar departemen. <strong class="text-danger">Perhatian: Mengubah rute di sini saat Edit akan me-reset persetujuan atasan dari awal!</strong>
                     </div>
 
-                    {{-- MENAMPILKAN STATUS APPROVER SAAT INI --}}
                     @php
                         $currentApprovals = \App\Models\DocumentApproval::with(['role'])
                             ->where('document_id', $po->id)
@@ -658,6 +732,182 @@
     </div>
 </form>
 
+{{-- ================= MODAL POP-UP INTIP PR, APPROVAL & REFERENSI VENDOR ================= --}}
+@if($prRef)
+<div class="modal fade" id="modalIntipPr" tabindex="-1" aria-labelledby="modalIntipPrLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="border-0 shadow-lg modal-content rounded-4">
+            <div class="px-4 py-3 text-white modal-header bg-primary">
+                <div>
+                    <h5 class="mb-0 modal-title fw-bold" id="modalIntipPrLabel">
+                        <i class="bi bi-file-earmark-text me-2"></i>Referensi Purchase Request: {{ $prRef->pr_number }}
+                    </h5>
+                    <div class="small text-white-50">
+                        Peminta: {{ optional($prRef->user)->name ?? '-' }} &bull;
+                        PT: {{ optional($prRef->company)->name ?? '-' }} &bull;
+                        Tgl Request: {{ \Carbon\Carbon::parse($prRef->request_date)->format('d M Y') }}
+                    </div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+
+            <div class="p-4 modal-body bg-light">
+                <div class="py-2 mb-3 border-0 shadow-sm alert alert-info small rounded-3">
+                    <i class="bi bi-info-circle-fill me-1"></i>
+                    Seluruh data vendor &amp; rekomendasi dari approver PR di bawah ini bersifat <strong>referensi (tidak mengikat)</strong>. Keputusan akhir tetap berada di bagian Pengadaan.
+                </div>
+
+                {{-- 1. TINGKAT APPROVAL PR --}}
+                <div class="mb-4 border-0 shadow-sm card rounded-4">
+                    <div class="py-2 bg-white card-header border-bottom">
+                        <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-shield-check text-success me-2"></i>Riwayat &amp; Tingkat Approval PR</h6>
+                    </div>
+                    <div class="p-3 card-body">
+                        @if($prApprovals->count() > 0)
+                            <div class="flex-wrap gap-2 d-flex align-items-center">
+                                @foreach($prApprovals as $appr)
+                                    @php
+                                        $uid = $appr->user_id ?? $appr->approver_id ?? $appr->specific_user_id ?? null;
+                                        $namaAppr = $uid ? (optional(\App\Models\User::find($uid))->name ?? 'User #' . $uid) : (optional($appr->role)->name ?? 'Approver');
+                                        $badgeColor = $appr->status === 'APPROVED' ? 'success' : ($appr->status === 'REJECTED' ? 'danger' : ($appr->status === 'PENDING' ? 'warning' : 'secondary'));
+                                        $tglAppr = $appr->approved_at ? \Carbon\Carbon::parse($appr->approved_at)->format('d/m/Y H:i') : null;
+                                    @endphp
+                                    <div class="px-3 py-2 bg-white border rounded-3 border-{{ $badgeColor }} shadow-sm">
+                                        <div class="fw-bold text-dark small">{{ $loop->iteration }}. {{ $namaAppr }}</div>
+                                        <div class="mt-1 d-flex align-items-center gap-2">
+                                            <span class="badge bg-{{ $badgeColor }} bg-opacity-10 text-{{ $badgeColor }} border border-{{ $badgeColor }}" style="font-size: 0.65rem;">{{ $appr->status }}</span>
+                                            @if($tglAppr)
+                                                <span class="text-muted" style="font-size: 0.68rem;">{{ $tglAppr }}</span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                    @if(!$loop->last)
+                                        <i class="bi bi-arrow-right text-muted"></i>
+                                    @endif
+                                @endforeach
+                            </div>
+                        @else
+                            <div class="small text-muted fst-italic">Tidak ada riwayat approval bertingkat tercatat untuk PR ini.</div>
+                        @endif
+                    </div>
+                </div>
+
+                {{-- 2. REFERENSI VENDOR & PENAWARAN PER ITEM --}}
+                @foreach($prRef->items as $mItem)
+                    @php
+                        $mQuotes = $vendorQuotesDb->where('pr_item_id', $mItem->id)->values();
+                        $mLowest = $mQuotes->count() > 0 ? $mQuotes->min(fn($q) => (float) ($q->quoted_price ?? 0)) : 0;
+                        $mRecVendor = $mItem->suggested_vendor_id ? $vendorsById->get($mItem->suggested_vendor_id) : null;
+                        $mWhName = (!empty($mItem->warehouse_id) && isset($warehousesMap[$mItem->warehouse_id])) ? $warehousesMap[$mItem->warehouse_id] : null;
+                    @endphp
+                    <div class="mb-3 border-0 shadow-sm card rounded-4 modal-pr-item-card" id="modal-pr-item-{{ $mItem->id }}">
+                        <div class="px-4 py-2 bg-white card-header border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div>
+                                <div class="fw-bold text-dark">{{ optional($mItem->item)->name ?? $mItem->item_name ?? 'Item #' . $mItem->id }}</div>
+                                <div class="small text-muted">
+                                    Qty PR: <strong>{{ (float) $mItem->qty }} {{ $mItem->uom ?? '' }}</strong>
+                                    @if($mWhName)
+                                        &bull; Gudang Tujuan: <span class="badge bg-info-subtle text-info-emphasis border">{{ $mWhName }}</span>
+                                    @endif
+                                </div>
+                            </div>
+                            @if($mRecVendor)
+                                <span class="px-3 py-1 badge bg-primary-subtle text-primary border border-primary-subtle">
+                                    <i class="bi bi-star-fill me-1"></i>Rekomendasi PR: {{ $mRecVendor->name }}
+                                </span>
+                            @endif
+                        </div>
+
+                        <div class="p-3 card-body">
+                            @if($mQuotes->count() > 0)
+                                <div class="row g-3">
+                                    @foreach($mQuotes as $mq)
+                                        @php
+                                            $vObj = $vendorsById->get($mq->vendor_id);
+                                            $mqCurr = optional($currenciesById->get($mq->currency_id))->code ?? $po->currency;
+                                            $mqPrice = (float) ($mq->quoted_price ?? 0);
+                                            $isLowest = $mQuotes->count() > 1 && $mqPrice > 0 && $mqPrice == $mLowest;
+                                            $isRec = !empty($mItem->suggested_vendor_id) && $mItem->suggested_vendor_id == $mq->vendor_id;
+                                            $mqFiles = $quoteAttachmentsMap->get($mq->id, collect());
+                                        @endphp
+                                        <div class="col-md-6">
+                                            <div class="p-3 bg-white border rounded-3 h-100 {{ $isRec ? 'border-primary' : ($isLowest ? 'border-success' : 'border-secondary-subtle') }}">
+                                                <div class="pb-2 mb-2 d-flex justify-content-between align-items-start border-bottom gap-2">
+                                                    <div>
+                                                        <div class="fw-bold text-dark"><i class="bi bi-shop text-muted me-1"></i>{{ optional($vObj)->name ?? 'Vendor #' . $mq->vendor_id }}</div>
+                                                        <div class="mt-1 d-flex flex-wrap gap-1">
+                                                            @if($isRec)
+                                                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.65rem;">Rekomendasi PR</span>
+                                                            @endif
+                                                            @if($isLowest)
+                                                                <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.65rem;">Termurah</span>
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                    <div class="text-end text-success fw-bolder text-nowrap">
+                                                        {{ $mqCurr }} {{ number_format($mqPrice, 0, ',', '.') }}
+                                                    </div>
+                                                </div>
+
+                                                <div class="mb-2 small">
+                                                    <div class="mb-1">
+                                                        <span class="fw-bold text-muted">Link Produk:</span>
+                                                        @if(!empty($mq->reference_link))
+                                                            <a href="{{ $mq->reference_link }}" target="_blank" class="text-decoration-none fw-bold text-primary">
+                                                                Buka Link <i class="bi bi-box-arrow-up-right" style="font-size: 0.7rem;"></i>
+                                                            </a>
+                                                        @else
+                                                            <span class="text-muted fst-italic">-</span>
+                                                        @endif
+                                                    </div>
+                                                    <div class="mb-1">
+                                                        <span class="fw-bold text-muted">Catatan untuk Vendor:</span>
+                                                        <div class="text-dark fst-italic">{{ $mq->notes ?: '-' }}</div>
+                                                    </div>
+                                                    <div>
+                                                        <span class="fw-bold text-muted">Lampiran Penawaran:</span>
+                                                        @if($mqFiles->count() > 0)
+                                                            <div class="mt-1 d-flex flex-wrap gap-1">
+                                                                @foreach($mqFiles as $att)
+                                                                    <a href="{{ asset('storage/' . $att->file_path) }}" target="_blank" class="px-2 py-1 btn btn-sm btn-outline-secondary" style="font-size: 0.7rem;">
+                                                                        <i class="bi bi-paperclip me-1"></i>{{ $att->file_name }}
+                                                                    </a>
+                                                                @endforeach
+                                                            </div>
+                                                        @else
+                                                            <span class="text-muted fst-italic">-</span>
+                                                        @endif
+                                                    </div>
+                                                </div>
+
+                                                <button type="button"
+                                                        class="mt-2 btn btn-sm btn-outline-success w-100 fw-bold rounded-pill"
+                                                        onclick="applyPrPriceFromModal('{{ $mItem->id }}', '{{ $mqPrice }}')">
+                                                    <i class="bi bi-check2-circle me-1"></i> Pakai Harga Ini
+                                                </button>
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @else
+                                <div class="small text-muted fst-italic">Belum ada data referensi vendor &amp; penawaran untuk item ini.</div>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="px-4 py-2 bg-white modal-footer border-top">
+                <a href="{{ route('pr.show', $prRef->pr_number) }}" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill fw-bold">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> Buka Halaman Penuh PR
+                </a>
+                <button type="button" class="btn btn-secondary btn-sm rounded-pill px-4" data-bs-dismiss="modal">Tutup</button>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
+
 <datalist id="chargeTypeList">
     @foreach($chargeTypes as $type) <option value="{{ $type->name }}"></option> @endforeach
 </datalist>
@@ -682,7 +932,6 @@
 </template>
 
 @if(empty($po->purchase_request_id))
-
 <template id="newItemTemplate">
     <div class="mb-4 border-0 shadow-sm card item-row new-item-row" style="border-radius: 12px; overflow: hidden;">
         <div class="px-4 py-3 bg-light border-bottom card-header d-flex justify-content-between align-items-center">
@@ -734,11 +983,11 @@
                             <span class="border badge bg-info-subtle text-info-emphasis border-info-subtle ms-1" style="font-size: 0.68rem;">Auto-Simpan Kamus Varian</span>
                         </label>
                         <input type="text"
-                               name="new_items[NEW_INDEX][item_name_override]"
-                               id="new_item_name_override_NEW_INDEX"
-                               list="new_alias_list_NEW_INDEX"
-                               class="form-control form-input-custom fw-bold text-primary"
-                               placeholder="Pilih dari saran varian atau ketik nama alternatif baru...">
+                            name="new_items[NEW_INDEX][item_name_override]"
+                            id="new_item_name_override_NEW_INDEX"
+                            list="new_alias_list_NEW_INDEX"
+                            class="form-control form-input-custom fw-bold text-primary"
+                            placeholder="Pilih dari saran varian atau ketik nama alternatif baru...">
                         <datalist id="new_alias_list_NEW_INDEX"></datalist>
                         <div class="form-text text-muted" style="font-size: 0.72rem;" id="newAliasHint_NEW_INDEX">
                             Pilih barang master di atas untuk melihat daftar nama alternatif yang pernah dipakai.
@@ -820,7 +1069,6 @@
         </div>
     </div>
 </template>
-
 @endif
 
 @endsection
@@ -846,6 +1094,47 @@
                 .then(function(editor) { myEditors[selectorId] = editor; domElement.ckeditorInstance = editor; })
                 .catch(function(err) { console.error(err); });
         }
+    }
+
+    function openIntipPrModal(prItemId) {
+        var modalEl = document.getElementById('modalIntipPr');
+        if (!modalEl) return;
+        var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        modal.show();
+        if (prItemId) {
+            setTimeout(function() {
+                var target = document.getElementById('modal-pr-item-' + prItemId);
+                if (target) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    target.classList.add('border', 'border-primary', 'border-2');
+                    setTimeout(function() { target.classList.remove('border', 'border-primary', 'border-2'); }, 1800);
+                }
+            }, 250);
+        }
+    }
+
+    function applyPrPriceFromModal(prItemId, price) {
+        var card = $('.item-row[data-pr-item-id="' + prItemId + '"]').first();
+        if (card.length) {
+            var priceInput = card.find('.price-input');
+            if (priceInput.length) {
+                priceInput.val(parseFloat(price) || 0);
+                calculateRow(priceInput[0]);
+            }
+        }
+
+        var modalEl = document.getElementById('modalIntipPr');
+        var modalInstance = bootstrap.Modal.getInstance(modalEl);
+        if (modalInstance) modalInstance.hide();
+
+        Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: 'Harga referensi PR berhasil diterapkan!',
+            showConfirmButton: false,
+            timer: 1800
+        });
     }
 
     function updateShippingAddress(forceReset) {
@@ -886,7 +1175,6 @@
 
     function removeRow(btn) { btn.closest('tr').remove(); calculateGrandTotal(); }
 
-    // Fungsi Pembulatan Dinamis (sinkron dengan RoundingService)
     function applyRounding(amount, mode) {
         var cleanAmount = Math.round(amount * 10000) / 10000;
         var selectEl    = document.getElementById('rounding_mode');
@@ -950,7 +1238,6 @@
 
         document.getElementById('uom-name-' + index).value = baseUomName;
 
-        // Isi Datalist Saran Nama Alternatif dari Kamus ItemAlias
         var aliasList = document.getElementById('new_alias_list_' + index);
         var aliasHint = document.getElementById('newAliasHint_' + index);
         if (aliasList) {
@@ -1149,7 +1436,6 @@
         var hiddenTaxTotal = document.getElementById('globalTaxAmountHidden');
         if (hiddenTaxTotal) hiddenTaxTotal.value = globalTaxAmt;
 
-        // Pembulatan diterapkan pada Grand Total akhir PO (sinkron dengan create_direct & create_from_pr)
         var rawGrandTotal = Math.round(Math.max(0, dppAfterGlobalDisc + totalTax + globalTaxAmt + totalCharges - totalExtraDisc) * 100) / 100;
         var grandTotal = rawGrandTotal > 0 ? Math.max(0, applyRounding(rawGrandTotal, roundingMode)) : 0;
         var roundingDiff = Math.round((grandTotal - rawGrandTotal) * 100) / 100;

@@ -23,6 +23,7 @@ use App\Models\Status;
 use App\Models\DiscountType;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -33,6 +34,25 @@ use Webklex\PDFMerger\Facades\PDFMergerFacade as PDFMerger;
 
 class PurchaseOrderController extends Controller
 {
+    /**
+     * Auto-heal kolom warehouse_id & allocation_notes pada purchase_order_items
+     * agar data Gudang Tujuan dari Smart Restock / PR selalu terbawa ke PO dan GR.
+     */
+    private function ensurePoItemColumnsExist(): void
+    {
+        if (!Schema::hasColumn('purchase_order_items', 'warehouse_id')) {
+            Schema::table('purchase_order_items', function (Blueprint $table) {
+                $table->unsignedBigInteger('warehouse_id')->nullable()->after('item_id');
+            });
+        }
+
+        if (!Schema::hasColumn('purchase_order_items', 'allocation_notes')) {
+            Schema::table('purchase_order_items', function (Blueprint $table) {
+                $table->text('allocation_notes')->nullable()->after('remark');
+            });
+        }
+    }
+
     /**
      * Helper internal untuk mengambil mode default pembulatan dari RoundingService / system_settings.
      */
@@ -122,6 +142,8 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function store(Request $request)
     {
+        $this->ensurePoItemColumnsExist();
+
         $request->validate([
             'billing_company_id'   => 'required|exists:companies,id',
             'payment_term_id'      => 'required|exists:payment_terms,id',
@@ -176,8 +198,10 @@ class PurchaseOrderController extends Controller
                 $qty = (float) ($itemData['qty'] ?? 0);
                 if ($qty <= 0) continue;
 
+                $prItem = null;
                 if (!empty($itemData['pr_item_id'])) {
                     $prItemIdsToHeal[] = $itemData['pr_item_id'];
+                    $prItem = DB::table('purchase_request_items')->where('id', $itemData['pr_item_id'])->first();
                 }
 
                 $price    = (float) $itemData['price'];
@@ -203,6 +227,7 @@ class PurchaseOrderController extends Controller
                 $createdPoItem = PurchaseOrderItem::create([
                     'purchase_order_id'        => $po->id,
                     'item_id'                  => $itemData['item_id'],
+                    'warehouse_id'             => $itemData['warehouse_id'] ?? ($prItem->warehouse_id ?? null),
                     'item_name'                => $itemName,
                     'purchase_request_item_id' => $itemData['pr_item_id'] ?? null,
                     'qty_ordered'              => $qty,
@@ -211,6 +236,7 @@ class PurchaseOrderController extends Controller
                     'uom'                      => $itemData['uom'] ?? ($masterItem->unit ?? 'Unit'),
                     'description'              => $itemData['notes'] ?? ($masterItem->name ?? '-'),
                     'remark'                   => $itemData['remark'] ?? null,
+                    'allocation_notes'         => $itemData['allocation_notes'] ?? ($prItem->allocation_notes ?? null),
                     'discount_amount'          => $discAmt,
                     'tax_amount'               => $taxAmt,
                     'tax_id'                   => $taxId,
@@ -297,6 +323,8 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function storeFromPr(Request $request, $slug, \App\Services\SystemSettingService $settingService)
     {
+        $this->ensurePoItemColumnsExist();
+
         $request->validate([
             'billing_company_id' => 'required|exists:companies,id',
             'payment_term_id'    => 'required|exists:payment_terms,id',
@@ -325,8 +353,10 @@ class PurchaseOrderController extends Controller
                 $prItemIdsToHeal = [];
 
                 foreach ($itemsByVendor as $vendorId => $items) {
-                    $newPoNumber = \App\Services\DocumentNumberService::po($request->billing_company_id, $request->po_date);
-                    $storagePath = (DB::table('system_settings')->where('setting_key', 'path_po_attachment')->value('setting_value') ?: 'attachments/purchase_orders') . '/' . str_replace(['/', '\\'], '-', $newPoNumber);
+                    $firstItemForVendor = reset($items);
+    $vendorSubName = trim((string) ($firstItemForVendor['vendor_sub_name'] ?? $request->input('vendor_sub_name', '')));
+    $vendorSubName = $vendorSubName !== '' ? $vendorSubName : null;
+
 
                     $poSubtotalGross     = 0;
                     $poTotalItemDiscount = 0;
@@ -433,7 +463,8 @@ class PurchaseOrderController extends Controller
                         'po_number'             => $newPoNumber,
                         'purchase_request_id'   => $prRecord->id,
                         'vendor_id'             => $vendorId,
-                        'vendor_sub_name'       => $request->vendor_sub_name,
+                        // 'vendor_sub_name'       => $request->vendor_sub_name,
+                        'vendor_sub_name'       => $vendorSubName, // <-- GANTI BARIS INI
                         'bill_to_company_id'    => $request->billing_company_id,
                         'status_id'             => 1,
                         'po_date'               => $request->po_date ?? now(),
@@ -512,12 +543,14 @@ class PurchaseOrderController extends Controller
                         $newPoItem = \App\Models\PurchaseOrderItem::create([
                             'purchase_order_id'        => $po->id,
                             'item_id'                  => $itemData['item_id'],
+                            'warehouse_id'             => $itemData['warehouse_id'] ?? ($prItem->warehouse_id ?? null), // <-- DIBAWA DARI PR!
                             'item_name'                => $itemData['item_name_override'] ?? ($prItem->item_name ?? null),
                             'purchase_request_item_id' => $itemData['pr_item_id'],
                             'uom_id'                   => $uomIdSafe,
                             'uom'                      => $uomTextSafe,
                             'description'              => $itemData['notes'] ?? (\App\Models\Item::find($itemData['item_id'])->name ?? '-'),
                             'remark'                   => $itemData['remark'] ?? null,
+                            'allocation_notes'         => $itemData['allocation_notes'] ?? ($prItem->allocation_notes ?? null), // <-- DIBAWA DARI PR!
                             'tax_id'                   => null,
                             'qty_ordered'              => $line['qty'],
                             'unit_price'               => $line['price'],
@@ -737,6 +770,8 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function update(Request $request, $slug, \App\Services\SystemSettingService $settingService)
     {
+        $this->ensurePoItemColumnsExist();
+
         $request->validate([
             'billing_company_id' => 'required|exists:companies,id',
             'payment_term_id'    => 'required|exists:payment_terms,id',
@@ -822,23 +857,25 @@ class PurchaseOrderController extends Controller
                         $itemName = $itemData['item_name_override'] ?? $poItem->item_name;
 
                         $poItem->update([
-                            'item_name'       => $itemName,
-                            'uom_id'          => $uomIdSafe,
-                            'uom'             => $uomTextSafe,
-                            'description'     => $itemData['notes'] ?? $poItem->description,
-                            'remark'          => $itemData['remark'] ?? $poItem->remark,
-                            'vendor_id'       => $itemData['vendor_id'] ?? $poItem->vendor_id,
-                            'tax_id'          => null,
-                            'qty_ordered'     => $newQty,
-                            'qty'             => $newQty,
-                            'unit_price'      => $price,
-                            'discount_type'   => $discType,
-                            'discount_value'  => $discVal,
-                            'discount_amount' => $discAmt,
-                            'subtotal'        => $dpp,
-                            'tax_type'        => $taxType,
-                            'tax_value'       => $taxVal,
-                            'tax_amount'      => $taxAmt,
+                            'item_name'        => $itemName,
+                            'warehouse_id'     => $itemData['warehouse_id'] ?? $poItem->warehouse_id,
+                            'uom_id'           => $uomIdSafe,
+                            'uom'              => $uomTextSafe,
+                            'description'      => $itemData['notes'] ?? $poItem->description,
+                            'remark'           => $itemData['remark'] ?? $poItem->remark,
+                            'allocation_notes' => $itemData['allocation_notes'] ?? $poItem->allocation_notes,
+                            'vendor_id'        => $itemData['vendor_id'] ?? $poItem->vendor_id,
+                            'tax_id'           => null,
+                            'qty_ordered'      => $newQty,
+                            'qty'              => $newQty,
+                            'unit_price'       => $price,
+                            'discount_type'    => $discType,
+                            'discount_value'   => $discVal,
+                            'discount_amount'  => $discAmt,
+                            'subtotal'         => $dpp,
+                            'tax_type'         => $taxType,
+                            'tax_value'        => $taxVal,
+                            'tax_amount'       => $taxAmt,
                         ]);
 
                         if ($firstPoItemId === null) {
@@ -880,12 +917,14 @@ class PurchaseOrderController extends Controller
                         $createdNewPoItem = \App\Models\PurchaseOrderItem::create([
                             'purchase_order_id' => $po->id,
                             'item_id'           => $newItemData['item_id'],
+                            'warehouse_id'      => $newItemData['warehouse_id'] ?? null,
                             'vendor_id'         => $newItemData['vendor_id'] ?? $po->vendor_id,
                             'item_name'         => $newItemData['item_name_override'] ?? null,
                             'uom_id'            => $uomIdSafe,
                             'uom'               => $newItemData['uom'] ?? 'PCS',
                             'description'       => $newItemData['notes'] ?? null,
                             'remark'            => $newItemData['remark'] ?? null,
+                            'allocation_notes'  => $newItemData['allocation_notes'] ?? null,
                             'qty_ordered'       => $newQty,
                             'qty'               => $newQty,
                             'unit_price'        => $price,
@@ -1265,13 +1304,22 @@ class PurchaseOrderController extends Controller
     // =========================================================================
     public function processPr($slug)
     {
-        $pr = \App\Models\PurchaseRequest::with(['items.item.uom', 'items.item.itemUoms', 'items.item.aliases', 'items.vendorQuotes.vendor', 'user', 'company'])->where('pr_number', $slug)->firstOrFail();
-        $prStatusSlug = strtolower(optional($pr->status)->slug ?? '');
+        $pr = \App\Models\PurchaseRequest::with([
+            'items.item.uom',
+            'items.item.itemUoms',
+            'items.item.aliases',
+            'items.vendorQuotes.vendor',
+            'items.vendorQuotes.attachments',
+            'user.department',
+            'company',
+            'status',
+        ])->where('pr_number', $slug)->firstOrFail();
 
+        $prStatusSlug = strtolower(optional($pr->status)->slug ?? '');
         if (!in_array($prStatusSlug, ['approved', 'partial_po'])) {
-            $prStatusText = strtoupper(trim(optional($pr->status)->name ?? $pr->status ?? ''));
+            $prStatusText = strtoupper(trim(optional($pr->status)->name ?? ''));
             $isAllowed = false;
-            foreach (['APPROVED', 'PARSIAL', 'DISETUJUI'] as $keyword) {
+            foreach (['APPROVED', 'PARSIAL', 'DISETUJUI', 'FINAL'] as $keyword) {
                 if (str_contains($prStatusText, $keyword)) {
                     $isAllowed = true;
                     break;
@@ -1292,13 +1340,12 @@ class PurchaseOrderController extends Controller
 
         $selectedVendor = null;
         $firstQuote     = $pr->items->flatMap->vendorQuotes->first();
-
         if ($firstQuote && $firstQuote->vendor) {
             $selectedVendor = $firstQuote->vendor;
         }
 
         $defaultCurrency = 'IDR';
-        if ($firstQuote && !empty($firstQuote->currency)) {
+        if ($firstQuote && !empty($firstQuote->currency_id)) {
             $currObj = \App\Models\Currency::find($firstQuote->currency_id);
             if ($currObj) $defaultCurrency = $currObj->code;
         }
@@ -1822,6 +1869,8 @@ class PurchaseOrderController extends Controller
 
     public function storeDirect(Request $request)
     {
+        $this->ensurePoItemColumnsExist();
+
         $request->validate([
             'vendor_id'          => 'required|exists:vendors,id',
             'billing_company_id' => 'required|exists:companies,id',
@@ -2000,12 +2049,14 @@ class PurchaseOrderController extends Controller
                     $newPoItem = \App\Models\PurchaseOrderItem::create([
                         'purchase_order_id'        => $po->id,
                         'item_id'                  => $itemData['item_id'],
+                        'warehouse_id'             => $itemData['warehouse_id'] ?? null,
                         'item_name'                => $itemData['item_name_override'] ?? ($masterItem->name ?? '-'),
                         'purchase_request_item_id' => null,
                         'uom_id'                   => $uomIdSafe,
                         'uom'                      => $uomTextSafe,
                         'description'              => $itemData['notes'] ?? '-',
                         'remark'                   => $itemData['remark'] ?? null,
+                        'allocation_notes'         => $itemData['allocation_notes'] ?? null,
                         'tax_id'                   => null,
                         'qty_ordered'              => $line['qty'],
                         'unit_price'               => $line['price'],

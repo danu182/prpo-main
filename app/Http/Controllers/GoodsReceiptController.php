@@ -278,6 +278,7 @@ class GoodsReceiptController extends Controller
 
 
 
+
     public function create($slug)
     {
         $this->healDatabaseColumns();
@@ -288,7 +289,10 @@ class GoodsReceiptController extends Controller
             'items.item.uom'
         ])->where('po_number', $slug)->firstOrFail();
 
-        $pendingItems = $po->items->filter(function ($item) use ($po) {
+        $warehouses = \App\Models\Warehouse::orderBy('name')->get();
+        $warehouseById = $warehouses->keyBy('id');
+
+        $pendingItems = $po->items->filter(function ($item) use ($po, $warehouses, $warehouseById) {
             $masterItem = $item->item;
             $baseUomId = $masterItem->uom_id ?? null;
             $baseUomDb = \Illuminate\Support\Facades\DB::table('uoms')->where('id', $baseUomId)->first();
@@ -360,7 +364,11 @@ class GoodsReceiptController extends Controller
             $item->uom = $safePoUom;
             $item->uom_id_safe = $poUomId;
 
+            // =========================================================================
+            // 🔥 PELACAKAN GUDANG TUJUAN: PO ITEM -> PR ITEM -> ALLOCATION NOTES 🔥
+            // =========================================================================
             $prItemDesc = null;
+            $prItemRow = null;
             $prItemId = $item->purchase_request_item_id;
 
             if (empty($prItemId) && !empty($po->purchase_request_id)) {
@@ -378,6 +386,32 @@ class GoodsReceiptController extends Controller
                 }
             }
 
+            // 1. Cek warehouse_id dari PO Item terlebih dahulu, lalu PR Item
+            $expectedWhId = null;
+            if (!empty($nativePoItem->warehouse_id)) {
+                $expectedWhId = (int) $nativePoItem->warehouse_id;
+            } elseif ($prItemRow && !empty($prItemRow->warehouse_id)) {
+                $expectedWhId = (int) $prItemRow->warehouse_id;
+            }
+
+            // 2. Fallback: jika warehouse_id masih kosong, cocokkan nama gudang dari teks allocation_notes
+            $allocationSourceText = $nativePoItem->allocation_notes ?? $prItemDesc ?? '';
+            if (empty($expectedWhId) && !empty($allocationSourceText)) {
+                foreach ($warehouses as $w) {
+                    if (stripos($allocationSourceText, $w->name) !== false) {
+                        $expectedWhId = $w->id;
+                        break;
+                    }
+                }
+            }
+
+            $expectedWhName = ($expectedWhId && $warehouseById->has($expectedWhId))
+                ? $warehouseById->get($expectedWhId)->name
+                : null;
+
+            $item->expected_warehouse_id = $expectedWhId;
+            $item->expected_warehouse_name = $expectedWhName;
+
             $isFromSmartRestock = false;
             $poNotes = strtolower($po->notes ?? '');
             $poDesc = strtolower($po->description ?? '');
@@ -385,14 +419,16 @@ class GoodsReceiptController extends Controller
             if (str_contains($poNotes, 'auto-restock') || str_contains($poDesc, 'auto-restock') || str_contains($poNotes, 'smart restock') || str_contains($poNotes, 'rombongan')) {
                 $isFromSmartRestock = true;
             }
-            if (!empty($prItemDesc) && str_contains(strtolower($prItemDesc), 'alokasi')) {
+            if (!empty($allocationSourceText) && str_contains(strtolower($allocationSourceText), 'alokasi')) {
                 $isFromSmartRestock = true;
             }
 
             if ($isFromSmartRestock) {
                 $item->is_smart_restock = true;
-                if (!empty($prItemDesc) && str_contains(strtolower($prItemDesc), 'alokasi')) {
-                    $item->final_description = $prItemDesc;
+                if (!empty($allocationSourceText) && str_contains(strtolower($allocationSourceText), 'alokasi')) {
+                    $item->final_description = $allocationSourceText;
+                } elseif (!empty($expectedWhName)) {
+                    $item->final_description = "Rincian Alokasi:\n- Dialokasikan untuk " . $expectedWhName;
                 } else {
                     $item->final_description = "Rincian Alokasi:\n- Dialokasikan untuk Gudang Utama";
                 }
@@ -409,10 +445,12 @@ class GoodsReceiptController extends Controller
         }
 
         $conditions = \App\Models\ItemCondition::where('is_active', true)->get();
-        $warehouses = \App\Models\Warehouse::orderBy('name')->get();
 
         return view('gr.create', compact('po', 'pendingItems', 'conditions', 'warehouses'));
     }
+
+
+
 
     // =========================================================================
     // STORE: SIMPAN PENERIMAAN BARANG (ANTI FOREIGN KEY CRASH)

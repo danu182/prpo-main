@@ -1377,4 +1377,8 @@ class PurchaseRequestController extends Controller
                 ->header('Content-Type', 'application/pdf')
                 ->header('Content-Disposition', 'inline; filename="' . $filename . '"');
     }
-}
+
+
+
+
+    }

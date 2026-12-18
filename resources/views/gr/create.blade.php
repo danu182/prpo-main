@@ -85,12 +85,12 @@
                 <table class="table mb-0 align-middle table-hover">
                     <thead class="bg-light text-muted small text-uppercase fw-bold border-bottom">
                         <tr>
-                            <th class="py-3 ps-4" width="25%">Nama Barang & Status</th>
+                            <th class="py-3 ps-4" width="25%">Nama Barang &amp; Status</th>
                             <th class="py-3 text-center" width="8%">Pesan</th>
                             <th class="py-3 text-center" width="8%">Sisa</th>
-                            <th class="py-3 text-center" width="20%">Qty & Satuan Terima</th>
-                            <th class="py-3" width="15%">Gudang & Kondisi</th>
-                            <th class="py-3 pe-4" width="24%">Catatan Item & Serial Number</th>
+                            <th class="py-3 text-center" width="20%">Qty &amp; Satuan Terima</th>
+                            <th class="py-3" width="15%">Gudang &amp; Kondisi</th>
+                            <th class="py-3 pe-4" width="24%">Catatan Item &amp; Serial Number</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -135,11 +135,11 @@
                                 $fullItemTitle = $altName !== '' ? $altName : 'Unknown Item';
                             }
 
-                            $expectedWhId = '';
                             $warehousesList = isset($warehouses) ? $warehouses : [];
-                            if (!empty($finalDesc) && count($warehousesList) > 0) {
+                            $expectedWhId = $item->expected_warehouse_id ?? '';
+                            if (empty($expectedWhId) && !empty($finalDesc) && count($warehousesList) > 0) {
                                 foreach ($warehousesList as $w) {
-                                    if (str_contains($finalDesc, $w->name)) {
+                                    if (stripos($finalDesc, $w->name) !== false) {
                                         $expectedWhId = $w->id;
                                         break;
                                     }
@@ -158,7 +158,7 @@
 
                                 @if(!empty($finalDesc) && $finalDesc !== '-' && $finalDesc !== ($masterItem->name ?? ''))
                                     <div class="p-2 mt-2 border rounded shadow-sm border-info-subtle bg-info-subtle text-dark" style="font-size: 0.75rem;">
-                                        <div class="mb-1 fw-bold text-info-emphasis"><i class="bi bi-info-circle-fill me-1"></i> Catatan & Alokasi:</div>
+                                        <div class="mb-1 fw-bold text-info-emphasis"><i class="bi bi-info-circle-fill me-1"></i> Catatan &amp; Alokasi:</div>
                                         {!! nl2br(e($finalDesc)) !!}
                                     </div>
                                 @endif
@@ -269,7 +269,7 @@
             <div class="p-4 bg-opacity-50 card-body bg-light">
                 <div class="mb-0 border-0 shadow-sm alert alert-success rounded-3 text-dark d-flex align-items-center">
                     <i class="bi bi-info-circle-fill fs-3 me-3 text-success"></i>
-                    <div>Pastikan fisik barang dan satuannya sudah sesuai. Sistem akan otomatis menghitung konversi barang ke Kartu Stok & Registrasi Serial Number. <strong>Transaksi ini tidak dapat dibatalkan.</strong></div>
+                    <div>Pastikan fisik barang dan satuannya sudah sesuai. Sistem akan otomatis menghitung konversi barang ke Kartu Stok &amp; Registrasi Serial Number. <strong>Transaksi ini tidak dapat dibatalkan.</strong></div>
                 </div>
 
                 <div class="mt-4 d-flex justify-content-end">
@@ -337,7 +337,7 @@
         if (helpMax) helpMax.innerText = newMaxVal;
         if (sisaText) sisaText.innerText = newMaxVal;
 
-        let cleanUomName = selectedOption.text.replace(/ [PO]|\(Ecer\)/gi, '').trim();
+        let cleanUomName = selectedOption.text.replace(/ \[PO\]|\(Ecer\)/gi, '').trim();
         if (helpUom) helpUom.innerText = cleanUomName;
 
         let isTrackable = document.getElementById(`sn-container-${index}`) !== null;
